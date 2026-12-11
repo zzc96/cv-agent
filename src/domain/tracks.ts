@@ -240,4 +240,5 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   temperature: 0.35,
   companionUrl: 'http://127.0.0.1:8787',
   useCompanionProxy: false,
+  magpieWebUrl: 'http://127.0.0.1:3430',
 };

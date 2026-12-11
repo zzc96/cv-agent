@@ -1,0 +1,17 @@
+services:
+  magpie:
+    image: ghcr.io/yetone/magpie:latest
+    container_name: cv-agent-magpie
+    restart: unless-stopped
+    ports:
+      - "3425:3425"
+      - "3430:3430"
+    environment:
+      # 建议替换为至少 16 位的随机密钥，用于保护 Magpie Web 面板（3430 端口）
+      MAGPIE_WEB_KEY: "${MAGPIE_WEB_KEY:-replace-with-a-long-random-web-key}"
+    volumes:
+      - magpie-config:/config
+    command: ["web", "--addr", "0.0.0.0:3430", "--no-open"]
+
+volumes:
+  magpie-config:

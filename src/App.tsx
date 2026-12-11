@@ -126,6 +126,7 @@ export default function App() {
         onLoadDemo={handleLoadDemo}
         onOpenSettings={() => setSettingsOpen(true)}
         llmConfigured={llmConfigured}
+        magpieWebUrl={state.settings.magpieWebUrl}
       />
 
       {/* Floating Toast Notification */}

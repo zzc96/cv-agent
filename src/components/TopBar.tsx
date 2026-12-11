@@ -1,6 +1,7 @@
 import {
   Briefcase,
   CheckCircle2,
+  ExternalLink,
   FileDiff,
   FileText,
   FlaskConical,
@@ -26,6 +27,7 @@ interface TopBarProps {
   onLoadDemo: () => void;
   onOpenSettings: () => void;
   llmConfigured: boolean;
+  magpieWebUrl: string;
 }
 
 const STEP_ITEMS: Array<{
@@ -55,7 +57,12 @@ export function TopBar({
   onLoadDemo,
   onOpenSettings,
   llmConfigured,
+  magpieWebUrl,
 }: TopBarProps) {
+  const safeMagpieHref = /^https?:\/\//i.test(magpieWebUrl.trim())
+    ? magpieWebUrl.trim()
+    : 'http://127.0.0.1:3430';
+
   return (
     <header className="no-print sticky top-0 z-30 border-b border-[#e5e5e0] bg-[#ffffff]/95 backdrop-blur-xs">
       <div className="mx-auto max-w-[1440px] px-4 sm:px-6">
@@ -125,6 +132,17 @@ export function TopBar({
               </span>
               <RefreshCw className={`h-3 w-3 ${checkingCompanion ? 'animate-spin' : ''}`} />
             </button>
+
+            <a
+              href={safeMagpieHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#0f766e]/30 bg-[#0f766e]/5 px-2.5 py-1.5 text-xs font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/10"
+              title={`打开 Magpie Web 面板登录 WorkBuddy / Trae 等插件（${safeMagpieHref}，可在模型配置中修改地址）`}
+            >
+              <span>Magpie 面板</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
 
             <button
               type="button"

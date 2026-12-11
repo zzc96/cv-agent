@@ -20,6 +20,7 @@ export interface LlmSettings {
   temperature: number;
   companionUrl: string;
   useCompanionProxy: boolean;
+  magpieWebUrl: string;
 }
 
 export interface ResumeProfile {

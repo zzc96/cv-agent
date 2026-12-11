@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Loader2,
@@ -218,6 +219,47 @@ export function SettingsModal({
 
           {/* Endpoint + Key + Model */}
           <section className="space-y-4">
+            {settings.providerPreset === 'magpie' && (
+              <div className="rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/[0.04] p-3.5">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="magpie-web-url"
+                    className="text-xs font-medium text-[#171717]"
+                  >
+                    Magpie Web 面板地址（用于登录 WorkBuddy / Trae 插件，同时决定顶部「Magpie 面板」跳转目标）
+                  </label>
+                  <a
+                    href={
+                      /^https?:\/\//i.test(settings.magpieWebUrl.trim())
+                        ? settings.magpieWebUrl.trim()
+                        : 'http://127.0.0.1:3430'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded bg-[#0f766e] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#115e59]"
+                  >
+                    <span>打开 Magpie 去登录</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                <input
+                  id="magpie-web-url"
+                  type="url"
+                  value={settings.magpieWebUrl}
+                  onChange={(e) => onUpdateSettings({ magpieWebUrl: e.target.value })}
+                  placeholder="http://127.0.0.1:3430 或你自托管的 https://magpie.example.com"
+                  className="w-full rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 font-mono text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                />
+                <p className="mt-1.5 text-[11px] text-[#57534e]">
+                  Magpie 为后端网关（Go + 插件运行时），无法托管在纯静态 GitHub Pages 上。可在你本机运行（默认 3430 端口）或用仓库内的{' '}
+                  <code className="rounded bg-white px-1 py-0.5 font-mono text-[10px]">
+                    companion/docker-compose.magpie.yml
+                  </code>{' '}
+                  自托管到服务器/NAS 后把地址填在这里。
+                </p>
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="llm-base-url"
