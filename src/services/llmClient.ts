@@ -1,0 +1,364 @@
+import type { LlmSettings } from '../domain/types';
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatCompletionOptions {
+  jsonMode?: boolean;
+  temperature?: number;
+  signal?: AbortSignal;
+}
+
+function findBalancedJson(text: string): string | null {
+  for (let start = 0; start < text.length; start += 1) {
+    const ch = text[start];
+    if (ch !== '{' && ch !== '[') continue;
+
+    const stack: string[] = [ch === '{' ? '}' : ']'];
+    let inString = false;
+    let escaped = false;
+
+    for (let i = start + 1; i < text.length; i += 1) {
+      const cur = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (cur === '\\') {
+          escaped = true;
+        } else if (cur === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (cur === '"') {
+        inString = true;
+      } else if (cur === '{') {
+        stack.push('}');
+      } else if (cur === '[') {
+        stack.push(']');
+      } else if (cur === '}' || cur === ']') {
+        if (stack.length > 0 && stack[stack.length - 1] === cur) {
+          stack.pop();
+          if (stack.length === 0) {
+            const candidate = text.slice(start, i + 1);
+            try {
+              JSON.parse(candidate);
+              return candidate;
+            } catch {
+              break;
+            }
+          }
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function extractJsonFromText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  try {
+    JSON.parse(trimmed);
+    return trimmed;
+  } catch {
+    // Continue to fence and balanced extraction.
+  }
+
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(trimmed)) !== null) {
+    const inner = match[1].trim();
+    if (!inner) continue;
+    try {
+      JSON.parse(inner);
+      return inner;
+    } catch {
+      const balanced = findBalancedJson(inner);
+      if (balanced) return balanced;
+    }
+  }
+
+  const balanced = findBalancedJson(trimmed);
+  return balanced ?? trimmed;
+}
+
+export function parseJsonBoundary<T>(
+  raw: string,
+  validator: (val: unknown) => val is T,
+  label: string,
+): T {
+  const extracted = extractJsonFromText(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(extracted);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(`${label} JSON 解析失败：${detail}`);
+  }
+
+  if (!validator(parsed)) {
+    throw new Error(`${label} 返回的 JSON 结构不符合预期字段要求。`);
+  }
+  return parsed;
+}
+
+function isLocalEndpoint(baseUrl: string): boolean {
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(baseUrl);
+}
+
+function extractErrorDetail(bodyText: string): string {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return '';
+  try {
+    const obj = JSON.parse(trimmed) as {
+      error?: { message?: string } | string;
+      detail?: string;
+      message?: string;
+    };
+    if (typeof obj.error === 'string') return obj.error;
+    if (obj.error && typeof obj.error.message === 'string') return obj.error.message;
+    if (typeof obj.detail === 'string') return obj.detail;
+    if (typeof obj.message === 'string') return obj.message;
+  } catch {
+    // Plain text fallback.
+  }
+  return trimmed.slice(0, 240);
+}
+
+function formatHttpError(status: number, detail: string): string {
+  const suffix = detail ? `（${detail}）` : '';
+  if (status === 401) {
+    return `API Key 无效或未通过认证（HTTP 401），请检查模型设置${suffix}。`;
+  }
+  if (status === 403) {
+    return `当前账号无权调用该模型或接口（HTTP 403）${suffix}。`;
+  }
+  if (status === 404) {
+    return `接口路径或模型名称不存在（HTTP 404），请确认 API Base URL 与 Model${suffix}。`;
+  }
+  if (status === 429) {
+    return `模型请求触发限流或额度不足（HTTP 429），请稍后重试${suffix}。`;
+  }
+  if (status >= 500) {
+    return `模型服务端返回异常（HTTP ${status}），请稍后重试${suffix}。`;
+  }
+  return `模型请求失败（HTTP ${status}）${suffix}。`;
+}
+
+function readAssistantContent(data: unknown): string {
+  if (!data || typeof data !== 'object') {
+    throw new Error('模型返回结果格式异常：响应体不是有效 JSON 对象。');
+  }
+  const choices = (data as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) {
+    throw new Error('模型返回结果中缺少 choices 内容。');
+  }
+  const first = choices[0] as { message?: { content?: unknown } };
+  const content = first?.message?.content;
+
+  if (typeof content === 'string') {
+    const trimmed = content.trim();
+    if (!trimmed) throw new Error('模型返回了空内容，请重试。');
+    return trimmed;
+  }
+
+  if (Array.isArray(content)) {
+    const joined = content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') {
+          return part.text;
+        }
+        return '';
+      })
+      .join('')
+      .trim();
+    if (joined) return joined;
+  }
+
+  throw new Error('模型返回内容无法解析为文本。');
+}
+
+async function sendRequest(
+  settings: LlmSettings,
+  payload: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const apiBaseUrl = settings.apiBaseUrl.trim().replace(/\/$/, '');
+  const apiKey = settings.apiKey.trim();
+
+  if (settings.useCompanionProxy) {
+    const companionBase = settings.companionUrl.trim().replace(/\/$/, '');
+    if (!companionBase) {
+      throw new Error('已开启本地代理转发，请先填写本地辅助服务地址（默认 http://127.0.0.1:8787）。');
+    }
+    try {
+      return await fetch(`${companionBase}/api/llm/proxy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_base_url: apiBaseUrl,
+          api_key: apiKey,
+          payload,
+        }),
+        signal,
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error('模型请求已取消。');
+      }
+      throw new Error(
+        `无法连接本地辅助服务（${companionBase}），请先在本地运行 companion/server.py 或关闭本地代理模式。`,
+      );
+    }
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  try {
+    return await fetch(`${apiBaseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('模型请求已取消。');
+    }
+    throw new Error(
+      '浏览器直连模型接口失败（通常是目标 API 未开放 CORS 跨域或网络不可达）。建议启动本地 Python 辅助服务并在设置中开启「通过本地代理转发 LLM 请求」。',
+    );
+  }
+}
+
+export async function chatCompletion(
+  settings: LlmSettings,
+  messages: ChatMessage[],
+  options: ChatCompletionOptions = {},
+): Promise<string> {
+  const apiBaseUrl = settings.apiBaseUrl.trim();
+  const model = settings.model.trim();
+
+  if (!apiBaseUrl) {
+    throw new Error('请先在模型设置中填写 API Base URL。');
+  }
+  if (!model) {
+    throw new Error('请先在模型设置中填写模型名称（Model）。');
+  }
+  if (!settings.apiKey.trim() && !isLocalEndpoint(apiBaseUrl)) {
+    throw new Error('请先在模型设置中填写 API Key（本地 Ollama 接口可留空）。');
+  }
+
+  const payload: Record<string, unknown> = {
+    model,
+    messages,
+    temperature: options.temperature ?? settings.temperature,
+  };
+  if (options.jsonMode) {
+    payload.response_format = { type: 'json_object' };
+  }
+
+  let response = await sendRequest(settings, payload, options.signal);
+
+  if (!response.ok && response.status === 400 && options.jsonMode) {
+    const errBody = await response.text();
+    if (/response_format|json_object/i.test(errBody)) {
+      const fallbackPayload = { ...payload };
+      delete fallbackPayload.response_format;
+      response = await sendRequest(settings, fallbackPayload, options.signal);
+    } else {
+      throw new Error(formatHttpError(response.status, extractErrorDetail(errBody)));
+    }
+  }
+
+  if (!response.ok) {
+    const errBody = await response.text();
+    throw new Error(formatHttpError(response.status, extractErrorDetail(errBody)));
+  }
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('模型接口返回的响应不是合法 JSON。');
+  }
+
+  return readAssistantContent(data);
+}
+
+export async function chatCompletionJson<T>(
+  settings: LlmSettings,
+  messages: ChatMessage[],
+  validator: (val: unknown) => val is T,
+  label: string,
+  options: { temperature?: number; signal?: AbortSignal } = {},
+): Promise<T> {
+  const firstRaw = await chatCompletion(settings, messages, {
+    ...options,
+    jsonMode: true,
+  });
+
+  try {
+    return parseJsonBoundary(firstRaw, validator, label);
+  } catch (firstErr) {
+    const errMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+    const repairMessages: ChatMessage[] = [
+      ...messages,
+      { role: 'assistant', content: firstRaw },
+      {
+        role: 'user',
+        content:
+          `你上一次的输出未通过严格 JSON 校验（原因：${errMsg}）。` +
+          '请不要输出任何解释文字或 Markdown 代码块，仅返回一个严格合法、字段完整的 JSON 对象。',
+      },
+    ];
+
+    const repairedRaw = await chatCompletion(settings, repairMessages, {
+      ...options,
+      jsonMode: true,
+      temperature: 0.1,
+    });
+    return parseJsonBoundary(repairedRaw, validator, `${label}（自动修复后）`);
+  }
+}
+
+export async function testLlmConnection(
+  settings: LlmSettings,
+): Promise<{ ok: boolean; latencyMs: number; reply: string; error?: string }> {
+  const startedAt = Date.now();
+  try {
+    const reply = await chatCompletion(
+      settings,
+      [
+        { role: 'system', content: '你是一个连通性测试助手，请用最简短的一句话回复。' },
+        { role: 'user', content: '请只回复 OK' },
+      ],
+      { temperature: 0 },
+    );
+    return {
+      ok: true,
+      latencyMs: Date.now() - startedAt,
+      reply,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      reply: '',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

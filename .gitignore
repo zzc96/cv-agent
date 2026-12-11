@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vite/
+coverage/
+*.local
+.env
+.env.*
+companion/.venv/
+companion/__pycache__/
+companion/**/__pycache__/
+companion/.pytest_cache/
+companion/.cv-agent-browser/
+.DS_Store
+*.tsbuildinfo

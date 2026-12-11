@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { createDemoState, workspaceReducer } from '../state/workspaceStore';
+import {
+  buildProjectDiffSummary,
+  exportWorkspaceJson,
+  renderResumeMarkdown,
+} from './exportResume';
+
+describe('exportResume', () => {
+  it('renders only projects with decision === keep into Markdown and omits drop/pending projects', () => {
+    let state = createDemoState();
+    // Demo state starts with demo_proj_crud in 'pending'; confirm drop on it and check both states.
+    const mdWhilePending = renderResumeMarkdown(state);
+    expect(mdWhilePending).toContain('企业级工单与文档智能检索问答系统');
+    expect(mdWhilePending).toContain('电商搜索相关性排序与长尾 Query 改写');
+    expect(mdWhilePending).not.toContain('校园二手书交易小程序');
+
+    state = workspaceReducer(state, {
+      type: 'SET_PROJECT_DECISION',
+      projectId: 'demo_proj_crud',
+      decision: 'drop',
+    });
+    const mdAfterDrop = renderResumeMarkdown(state);
+    expect(mdAfterDrop).not.toContain('校园二手书交易小程序');
+    expect(mdAfterDrop).toContain('## 个人总结');
+    expect(mdAfterDrop).toContain('## 专业技能');
+    expect(mdAfterDrop).toContain('## 核心项目经历');
+  });
+
+  it('builds accurate before/after diff summary for optimized vs untouched projects', () => {
+    const state = createDemoState();
+    const optimized = state.projects.find((p) => p.id === 'demo_proj_rag');
+    const untouched = state.projects.find((p) => p.id === 'demo_proj_search');
+    expect(optimized).toBeDefined();
+    expect(untouched).toBeDefined();
+
+    const diffOptimized = buildProjectDiffSummary(optimized!);
+    expect(diffOptimized.changed).toBe(true);
+    expect(diffOptimized.before).toContain('基于向量库和大模型搭建');
+    expect(diffOptimized.after).toContain('确定性路由');
+
+    const diffUntouched = buildProjectDiffSummary(untouched!);
+    expect(diffUntouched.changed).toBe(false);
+  });
+
+  it('redacts settings.apiKey in JSON backup by default and allows opt-in inclusion', () => {
+    const state = workspaceReducer(createDemoState(), {
+      type: 'UPDATE_SETTINGS',
+      patch: { apiKey: 'sk-live-do-not-leak' },
+    });
+
+    const redacted = JSON.parse(exportWorkspaceJson(state)) as {
+      settings: { apiKey: string };
+    };
+    expect(redacted.settings.apiKey).toBe('');
+
+    const included = JSON.parse(
+      exportWorkspaceJson(state, { includeApiKey: true }),
+    ) as {
+      settings: { apiKey: string };
+    };
+    expect(included.settings.apiKey).toBe('sk-live-do-not-leak');
+  });
+});

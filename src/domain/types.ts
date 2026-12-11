@@ -1,0 +1,184 @@
+export type TargetTrackId = 'ml_dm' | 'nlp' | 'agent' | 'llm_app';
+
+export type ProviderPresetId =
+  | 'deepseek'
+  | 'qwen'
+  | 'siliconflow'
+  | 'kimi'
+  | 'zhipu'
+  | 'openrouter'
+  | 'openai'
+  | 'ollama'
+  | 'custom';
+
+export interface LlmSettings {
+  providerPreset: ProviderPresetId;
+  apiBaseUrl: string;
+  apiKey: string;
+  model: string;
+  temperature: number;
+  companionUrl: string;
+  useCompanionProxy: boolean;
+}
+
+export interface ResumeProfile {
+  name: string;
+  contact: string;
+  targetTitle: string;
+  yearsOfExperience: string;
+  summary: string;
+}
+
+export interface EducationEntry {
+  id: string;
+  school: string;
+  degree: string;
+  major: string;
+  period: string;
+  highlights: string;
+}
+
+export interface WorkEntry {
+  id: string;
+  company: string;
+  role: string;
+  period: string;
+  summary: string;
+}
+
+export interface ResumeDoc {
+  profile: ResumeProfile;
+  education: EducationEntry[];
+  skills: string[];
+  workExperiences: WorkEntry[];
+  extraNotes: string;
+  rawText: string;
+}
+
+export type JdSource = 'manual' | 'bookmarklet' | 'url_fetch' | 'companion_browser';
+
+export type JdPlatform = 'boss' | 'zhilian' | '51job' | 'lagou' | 'liepin' | 'other';
+
+export interface JobDescription {
+  id: string;
+  title: string;
+  company: string;
+  salary: string;
+  location: string;
+  platform: JdPlatform;
+  source: JdSource;
+  sourceUrl: string;
+  rawText: string;
+  mustHaveSkills: string[];
+  niceToHaveSkills: string[];
+  domainKeywords: string[];
+  responsibilities: string[];
+  suggestedTrack: TargetTrackId | null;
+  createdAt: string;
+}
+
+export type ProjectSource = 'original' | 'added_by_name';
+
+export type ProjectDecision = 'pending' | 'keep' | 'drop';
+
+export type AuditRecommendation = 'keep' | 'rewrite' | 'drop_candidate';
+
+export interface ProjectAudit {
+  recommendation: AuditRecommendation;
+  fitScore: number;
+  rationale: string;
+  riskIfKept: string;
+  suggestedAngle: string;
+}
+
+export interface ProjectStructuredDraft {
+  background: string;
+  architecture: string;
+  challenges: string[];
+  outcomes: string[];
+  techStack: string[];
+  metricsToVerify: string[];
+}
+
+export type RealismSeverity = 'warn' | 'error';
+
+export type RealismRuleId =
+  | 'buzzword_stacking'
+  | 'unverified_extreme_metric'
+  | 'vague_verb'
+  | 'missing_tradeoff'
+  | 'missing_grounding';
+
+export interface RealismFinding {
+  ruleId: RealismRuleId;
+  severity: RealismSeverity;
+  message: string;
+  excerpt: string;
+  suggestion: string;
+}
+
+export type InterviewCategory =
+  | 'architecture_tradeoff'
+  | 'engineering_production'
+  | 'evaluation_badcase'
+  | 'algorithm_internals';
+
+export interface InterviewQA {
+  id: string;
+  category: InterviewCategory;
+  question: string;
+  interviewerIntent: string;
+  answerFramework: string;
+  spokenAnswer: string;
+  followUpQuestions: string[];
+  redFlags: string[];
+}
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  companyOrContext: string;
+  period: string;
+  role: string;
+  source: ProjectSource;
+  userHint: string;
+  originalText: string;
+  decision: ProjectDecision;
+  audit: ProjectAudit | null;
+  optimizedDraft: ProjectStructuredDraft | null;
+  realismFindings: RealismFinding[];
+  interviewQAs: InterviewQA[];
+}
+
+export type CoachMode = 'explain' | 'mock_interview';
+
+export interface CoachMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+export type WorkspaceStep = 'intake' | 'jd' | 'projects' | 'export' | 'interview';
+
+export interface TailoredSummaryDiff {
+  originalSummary: string;
+  updatedSummary: string;
+  originalSkills: string[];
+  updatedSkills: string[];
+  changeNotes: string[];
+}
+
+export interface WorkspaceState {
+  version: number;
+  activeStep: WorkspaceStep;
+  targetTrack: TargetTrackId;
+  settings: LlmSettings;
+  originalResume: ResumeDoc | null;
+  jds: JobDescription[];
+  activeJdId: string | null;
+  projects: ProjectItem[];
+  tailoredDiff: TailoredSummaryDiff | null;
+  coachMode: CoachMode;
+  coachThreads: Record<string, CoachMessage[]>;
+}

@@ -1,0 +1,697 @@
+import { TRACK_REGISTRY } from '../domain/tracks';
+import type {
+  AuditRecommendation,
+  CoachMessage,
+  CoachMode,
+  EducationEntry,
+  InterviewCategory,
+  InterviewQA,
+  JobDescription,
+  LlmSettings,
+  ProjectAudit,
+  ProjectItem,
+  ProjectStructuredDraft,
+  ResumeDoc,
+  TailoredSummaryDiff,
+  TargetTrackId,
+  WorkEntry,
+} from '../domain/types';
+import { detectPlatformFromUrl } from './jdExtractor';
+import { chatCompletion, chatCompletionJson, type ChatMessage } from './llmClient';
+
+const VALID_TRACKS = new Set<TargetTrackId>(['ml_dm', 'nlp', 'agent', 'llm_app']);
+const VALID_RECOMMENDATIONS = new Set<AuditRecommendation>(['keep', 'rewrite', 'drop_candidate']);
+const VALID_INTERVIEW_CATEGORIES = new Set<InterviewCategory>([
+  'architecture_tradeoff',
+  'engineering_production',
+  'evaluation_badcase',
+  'algorithm_internals',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value.trim() : fallback;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+}
+
+function makeId(prefix: string, index: number): string {
+  return `${prefix}_${Date.now().toString(36)}_${index}`;
+}
+
+function buildTrackGuardrails(track: TargetTrackId): string {
+  const spec = TRACK_REGISTRY[track];
+  return [
+    `目标方向：${spec.label}（${spec.tagline}）`,
+    `该方向核心考察点：\n- ${spec.coreFocus.join('\n- ')}`,
+    `强工程真实感信号：\n- ${spec.engineeringSignals.join('\n- ')}`,
+    `必须回避的简历雷区：\n- ${spec.antiPatterns.join('\n- ')}`,
+    '通用反浮夸硬性规则：',
+    '1. 严禁无依据堆砌热词（如把普通业务强行包装成多智能体+知识图谱+强化学习+多模态）。',
+    '2. 必须体现真实工程权衡（基线对比、延迟/TTFT、成本/Token、召回与精度取舍、异常降级与兜底、数据边界）。',
+    '3. 用户未提供的量化数字（提升幅度、P99 耗时、QPS、样本量等）严禁编造，一律写成 [待核实: 请填写实际数值，例如 xxx]，并同步列入 metricsToVerify。',
+    '4. 杜绝“负责开发”“参与优化”“取得了良好效果”等空泛动词，写出具体机制与闭环。',
+    '5. 所有表述必须经得起一线大厂资深技术面试官 3 轮深挖。',
+  ].join('\n');
+}
+
+function formatJdContext(jd: JobDescription | null): string {
+  if (!jd) return '当前未指定目标 JD（请仅按目标方向通用高标准执行）。';
+  return [
+    `目标职位：${jd.title || '未命名岗位'} @ ${jd.company || '未注明公司'}`,
+    jd.mustHaveSkills.length ? `必备技能：${jd.mustHaveSkills.join('、')}` : '',
+    jd.niceToHaveSkills.length ? `加分技能：${jd.niceToHaveSkills.join('、')}` : '',
+    jd.domainKeywords.length ? `领域关键词：${jd.domainKeywords.join('、')}` : '',
+    jd.responsibilities.length ? `核心职责：\n- ${jd.responsibilities.join('\n- ')}` : '',
+    !jd.mustHaveSkills.length && jd.rawText ? `JD 原文摘录：\n${jd.rawText.slice(0, 1800)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function formatResumeContext(resume: ResumeDoc | null): string {
+  if (!resume) return '暂无完整原简历上下文。';
+  return [
+    `候选人：${resume.profile.name || '未填'} | 意向：${resume.profile.targetTitle || '未填'} | 经验：${resume.profile.yearsOfExperience || '未填'}`,
+    resume.profile.summary ? `原个人总结：${resume.profile.summary}` : '',
+    resume.skills.length ? `技能栈：${resume.skills.join('、')}` : '',
+    resume.workExperiences.length
+      ? `工作经历：\n${resume.workExperiences
+          .map((w) => `- ${w.company} | ${w.role} (${w.period}): ${w.summary.slice(0, 200)}`)
+          .join('\n')}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+interface RawParsedResume {
+  profile: Record<string, unknown>;
+  education?: unknown[];
+  skills?: unknown[];
+  workExperiences?: unknown[];
+  projects?: unknown[];
+  extraNotes?: unknown;
+}
+
+function isRawParsedResume(val: unknown): val is RawParsedResume {
+  return isRecord(val) && isRecord(val.profile);
+}
+
+export async function parseResumeWithLlm(
+  settings: LlmSettings,
+  rawText: string,
+): Promise<{ resume: ResumeDoc; projects: ProjectItem[] }> {
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一个高精度的中英文技术简历结构化解析器。',
+        '严格保留原简历事实，不要脑补或扩写任何未出现的经历与数据。',
+        '请只返回一个合法 JSON 对象，字段结构如下：',
+        '{',
+        '  "profile": { "name": "", "contact": "", "targetTitle": "", "yearsOfExperience": "", "summary": "" },',
+        '  "education": [{ "school": "", "degree": "", "major": "", "period": "", "highlights": "" }],',
+        '  "skills": ["技能1", "技能2"],',
+        '  "workExperiences": [{ "company": "", "role": "", "period": "", "summary": "" }],',
+        '  "projects": [{ "name": "", "companyOrContext": "", "period": "", "role": "", "originalText": "该项目在原简历中的完整原文" }],',
+        '  "extraNotes": "论文、奖项、开源等补充信息"',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: `请结构化解析以下简历原文：\n\n${rawText.slice(0, 18000)}`,
+    },
+  ];
+
+  const parsed = await chatCompletionJson(settings, messages, isRawParsedResume, '简历结构化解析', {
+    temperature: 0.1,
+  });
+
+  const education: EducationEntry[] = Array.isArray(parsed.education)
+    ? parsed.education.filter(isRecord).map((e, i) => ({
+        id: makeId('edu', i + 1),
+        school: asString(e.school),
+        degree: asString(e.degree),
+        major: asString(e.major),
+        period: asString(e.period),
+        highlights: asString(e.highlights),
+      }))
+    : [];
+
+  const workExperiences: WorkEntry[] = Array.isArray(parsed.workExperiences)
+    ? parsed.workExperiences.filter(isRecord).map((w, i) => ({
+        id: makeId('work', i + 1),
+        company: asString(w.company),
+        role: asString(w.role),
+        period: asString(w.period),
+        summary: asString(w.summary),
+      }))
+    : [];
+
+  const projects: ProjectItem[] = Array.isArray(parsed.projects)
+    ? parsed.projects
+        .filter(isRecord)
+        .map((p, i) => ({
+          id: makeId('proj', i + 1),
+          name: asString(p.name, `项目 ${i + 1}`),
+          companyOrContext: asString(p.companyOrContext),
+          period: asString(p.period),
+          role: asString(p.role),
+          source: 'original' as const,
+          userHint: '',
+          originalText: asString(p.originalText),
+          decision: 'keep' as const,
+          audit: null,
+          optimizedDraft: null,
+          realismFindings: [],
+          interviewQAs: [],
+        }))
+        .filter((p) => p.name || p.originalText)
+    : [];
+
+  const resume: ResumeDoc = {
+    profile: {
+      name: asString(parsed.profile.name),
+      contact: asString(parsed.profile.contact),
+      targetTitle: asString(parsed.profile.targetTitle),
+      yearsOfExperience: asString(parsed.profile.yearsOfExperience),
+      summary: asString(parsed.profile.summary),
+    },
+    education,
+    skills: asStringArray(parsed.skills),
+    workExperiences,
+    extraNotes: asString(parsed.extraNotes),
+    rawText: rawText.trim(),
+  };
+
+  return { resume, projects };
+}
+
+interface RawStructuredJd {
+  title?: unknown;
+  company?: unknown;
+  salary?: unknown;
+  location?: unknown;
+  mustHaveSkills?: unknown;
+  niceToHaveSkills?: unknown;
+  domainKeywords?: unknown;
+  responsibilities?: unknown;
+  suggestedTrack?: unknown;
+}
+
+function isRawStructuredJd(val: unknown): val is RawStructuredJd {
+  return isRecord(val);
+}
+
+export async function structureJdWithLlm(
+  settings: LlmSettings,
+  rawText: string,
+  meta: Partial<JobDescription> = {},
+): Promise<JobDescription> {
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一个精准的 AI/算法岗位 JD 结构化解析助手。',
+        '请从职位描述中提取结构化字段，并判断最匹配的目标方向 suggestedTrack（仅限 "ml_dm" | "nlp" | "agent" | "llm_app" | null）。',
+        '只返回一个合法 JSON 对象：',
+        '{',
+        '  "title": "",',
+        '  "company": "",',
+        '  "salary": "",',
+        '  "location": "",',
+        '  "mustHaveSkills": ["必备技能"],',
+        '  "niceToHaveSkills": ["加分技能"],',
+        '  "domainKeywords": ["业务/技术关键词"],',
+        '  "responsibilities": ["核心职责1", "核心职责2"],',
+        '  "suggestedTrack": "agent"',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        meta.title ? `已知岗位名：${meta.title}` : '',
+        meta.company ? `已知公司：${meta.company}` : '',
+        meta.salary ? `已知薪资：${meta.salary}` : '',
+        meta.location ? `已知地点：${meta.location}` : '',
+        `JD 原文：\n${rawText.slice(0, 12000)}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(settings, messages, isRawStructuredJd, 'JD 结构化解析', {
+    temperature: 0.1,
+  });
+
+  const rawTrack = parsed.suggestedTrack;
+  const suggestedTrack: TargetTrackId | null =
+    typeof rawTrack === 'string' && VALID_TRACKS.has(rawTrack as TargetTrackId)
+      ? (rawTrack as TargetTrackId)
+      : null;
+
+  const sourceUrl = meta.sourceUrl ?? '';
+  return {
+    id: meta.id ?? makeId('jd', 1),
+    title: asString(parsed.title) || meta.title || '未命名岗位',
+    company: asString(parsed.company) || meta.company || '',
+    salary: asString(parsed.salary) || meta.salary || '',
+    location: asString(parsed.location) || meta.location || '',
+    platform: meta.platform ?? detectPlatformFromUrl(sourceUrl),
+    source: meta.source ?? 'manual',
+    sourceUrl,
+    rawText: rawText.trim(),
+    mustHaveSkills: asStringArray(parsed.mustHaveSkills),
+    niceToHaveSkills: asStringArray(parsed.niceToHaveSkills),
+    domainKeywords: asStringArray(parsed.domainKeywords),
+    responsibilities: asStringArray(parsed.responsibilities),
+    suggestedTrack,
+    createdAt: meta.createdAt ?? new Date().toISOString(),
+  };
+}
+
+interface RawAuditPayload {
+  audits: Array<Record<string, unknown>>;
+}
+
+function isRawAuditPayload(val: unknown): val is RawAuditPayload {
+  return isRecord(val) && Array.isArray(val.audits);
+}
+
+export async function auditProjectsWithLlm(
+  settings: LlmSettings,
+  params: {
+    track: TargetTrackId;
+    resume: ResumeDoc;
+    projects: ProjectItem[];
+    jd: JobDescription | null;
+  },
+): Promise<Record<string, ProjectAudit>> {
+  if (params.projects.length === 0) return {};
+
+  const projectSummary = params.projects.map((p) => ({
+    projectId: p.id,
+    name: p.name,
+    companyOrContext: p.companyOrContext,
+    period: p.period,
+    role: p.role,
+    source: p.source,
+    userHint: p.userHint,
+    originalText: p.originalText.slice(0, 1500),
+  }));
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一线大厂 AI/算法技术招聘负责人，正在帮候选人筛选与评估简历项目。',
+        buildTrackGuardrails(params.track),
+        '任务：逐一评估候选人的每个项目，给出保留(keep)、重写深化(rewrite)或建议剔除(drop_candidate)的明确建议。',
+        '注意：对于与目标方向弱相关、过时 CRUD 课设、或容易拉低专业度的项目，请果断给出 "drop_candidate"，并写清留着它为什么会减分（riskIfKept）。',
+        '只返回合法 JSON 对象：',
+        '{',
+        '  "audits": [',
+        '    {',
+        '      "projectId": "原样返回输入的 projectId",',
+        '      "recommendation": "keep" | "rewrite" | "drop_candidate",',
+        '      "fitScore": 0-100 整数,',
+        '      "rationale": "评估理由（指出与目标岗位/方向的契合点或差距）",',
+        '      "riskIfKept": "如果原样保留该项目在面试中的风险（若为强项目可说明需注意防备的追问点）",',
+        '      "suggestedAngle": "若保留或重写，最应该突出的工程切入点"',
+        '    }',
+        '  ]',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        formatResumeContext(params.resume),
+        '',
+        formatJdContext(params.jd),
+        '',
+        `待评估项目列表（JSON）：\n${JSON.stringify(projectSummary, null, 2)}`,
+      ].join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(settings, messages, isRawAuditPayload, '项目相关性诊断', {
+    temperature: 0.2,
+  });
+
+  const byId = new Map(params.projects.map((p) => [p.id, p]));
+  const byName = new Map(params.projects.map((p) => [p.name.trim().toLowerCase(), p.id]));
+  const result: Record<string, ProjectAudit> = {};
+
+  for (const item of parsed.audits) {
+    if (!isRecord(item)) continue;
+    const rawId = asString(item.projectId);
+    const rawName = asString(item.name).toLowerCase();
+    const matchedId = byId.has(rawId) ? rawId : byName.get(rawId.toLowerCase()) ?? byName.get(rawName);
+    if (!matchedId) continue;
+
+    const rawRec = asString(item.recommendation);
+    const recommendation: AuditRecommendation = VALID_RECOMMENDATIONS.has(rawRec as AuditRecommendation)
+      ? (rawRec as AuditRecommendation)
+      : 'rewrite';
+
+    const numScore = typeof item.fitScore === 'number' ? item.fitScore : Number(item.fitScore);
+    const fitScore = Number.isFinite(numScore) ? Math.max(0, Math.min(100, Math.round(numScore))) : 60;
+
+    result[matchedId] = {
+      recommendation,
+      fitScore,
+      rationale: asString(item.rationale, '建议结合目标岗位要求补充工程细节。'),
+      riskIfKept: asString(item.riskIfKept, '如缺少基线与难点细节，面试易被追问到底层边界。'),
+      suggestedAngle: asString(item.suggestedAngle, '聚焦核心架构取舍与可验证的线上收益。'),
+    };
+  }
+
+  return result;
+}
+
+function isRawProjectDraft(val: unknown): val is Record<string, unknown> {
+  return (
+    isRecord(val) &&
+    typeof val.background === 'string' &&
+    typeof val.architecture === 'string' &&
+    Array.isArray(val.challenges) &&
+    Array.isArray(val.outcomes)
+  );
+}
+
+export async function expandProjectWithLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem;
+    track: TargetTrackId;
+    resume: ResumeDoc | null;
+    jd: JobDescription | null;
+  },
+): Promise<ProjectStructuredDraft> {
+  const isNameOnly = params.project.source === 'added_by_name' && !params.project.originalText.trim();
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一名资深 AI/算法工程架构师兼简历精修顾问。',
+        buildTrackGuardrails(params.track),
+        isNameOnly
+          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明），请你结合候选人技术栈与目标方向，补全一份真实、克制、单一工程师可落地、逻辑自洽的工业级项目经历草案。凡是用户未提供的量化数据，必须用 [待核实: ...] 占位并放入 metricsToVerify，方便候选人对照真实情况替换。'
+          : '当前场景：基于用户原简历中的项目经历进行专业重写与深度提炼。严禁篡改原项目基本事实，保留用户已给出的真实指标；若原项目缺少指标，用 [待核实: ...] 提示补齐而非虚构数字。',
+        '请只返回一个合法 JSON 对象：',
+        '{',
+        '  "background": "2-3 句话讲清业务痛点、数据/流量规模背景与个人职责边界",',
+        '  "architecture": "清晰讲出核心技术架构、模块链路及为什么选当前方案（含基线对比/成本延迟权衡）",',
+        '  "challenges": ["难点1：具体问题现象 -> 定位过程 -> 工程解法与取舍", "难点2：..."],',
+        '  "outcomes": ["成果1：带评测口径或 [待核实: ...] 占位的具体收益", "成果2：..."],',
+        '  "techStack": ["仅列该项目真实用到的核心技术，4-8项"],',
+        '  "metricsToVerify": ["需要候选人面试前核实或替换为真实数据的具体条目"]',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        formatResumeContext(params.resume),
+        '',
+        formatJdContext(params.jd),
+        '',
+        `目标项目名称：${params.project.name}`,
+        params.project.companyOrContext ? `所属公司/场景：${params.project.companyOrContext}` : '',
+        params.project.role ? `担任角色：${params.project.role}` : '',
+        params.project.period ? `时间段：${params.project.period}` : '',
+        params.project.userHint ? `用户补充提示：${params.project.userHint}` : '',
+        params.project.audit?.suggestedAngle ? `诊断建议切入点：${params.project.audit.suggestedAngle}` : '',
+        params.project.originalText.trim()
+          ? `原简历项目文本：\n${params.project.originalText}`
+          : '（该项目由用户按项目名称新增，原简历中无原文。）',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历优化与扩展', {
+    temperature: 0.35,
+  });
+
+  return {
+    background: asString(parsed.background),
+    architecture: asString(parsed.architecture),
+    challenges: asStringArray(parsed.challenges),
+    outcomes: asStringArray(parsed.outcomes),
+    techStack: asStringArray(parsed.techStack),
+    metricsToVerify: asStringArray(parsed.metricsToVerify),
+  };
+}
+
+interface RawTailoredSummary {
+  updatedSummary: string;
+  updatedSkills: unknown[];
+  changeNotes?: unknown[];
+}
+
+function isRawTailoredSummary(val: unknown): val is RawTailoredSummary {
+  return isRecord(val) && typeof val.updatedSummary === 'string' && Array.isArray(val.updatedSkills);
+}
+
+export async function tailorSummaryAndSkillsWithLlm(
+  settings: LlmSettings,
+  params: {
+    resume: ResumeDoc;
+    keptProjects: ProjectItem[];
+    track: TargetTrackId;
+    jd: JobDescription | null;
+  },
+): Promise<TailoredSummaryDiff> {
+  const keptSummary = params.keptProjects.map((p) => ({
+    name: p.name,
+    role: p.role,
+    techStack: p.optimizedDraft?.techStack ?? [],
+    summary: p.optimizedDraft
+      ? `${p.optimizedDraft.background}\n${p.optimizedDraft.architecture}`
+      : p.originalText.slice(0, 600),
+  }));
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是资深技术简历编辑，负责基于候选人【最终保留的项目】和目标 JD，重写“个人总结”与“专业技能”清单。',
+        buildTrackGuardrails(params.track),
+        '要求：',
+        '1. 个人总结控制在 3-4 句（120-200 字），直给核心方向、工程落地能力与代表性成果，不写“热爱学习、抗压能力强”等废话。',
+        '2. 专业技能按与目标岗位/保留项目的相关度排序，剔除已放弃项目里不再突出的无关杂项，不编造候选人没接触过的技能。',
+        '3. changeNotes 用 3-5 条简明说明本次调整原因。',
+        '只返回合法 JSON 对象：',
+        '{ "updatedSummary": "", "updatedSkills": ["技能1", "技能2"], "changeNotes": ["调整说明1"] }',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `原个人总结：${params.resume.profile.summary || '（原简历无总结）'}`,
+        `原技能列表：${params.resume.skills.join('、') || '（空）'}`,
+        '',
+        formatJdContext(params.jd),
+        '',
+        `已保留的核心项目：\n${JSON.stringify(keptSummary, null, 2)}`,
+      ].join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(
+    settings,
+    messages,
+    isRawTailoredSummary,
+    '个人总结与技能定制',
+    { temperature: 0.3 },
+  );
+
+  return {
+    originalSummary: params.resume.profile.summary,
+    updatedSummary: asString(parsed.updatedSummary),
+    originalSkills: [...params.resume.skills],
+    updatedSkills: asStringArray(parsed.updatedSkills),
+    changeNotes: asStringArray(parsed.changeNotes),
+  };
+}
+
+interface RawInterviewQAsPayload {
+  qas: Array<Record<string, unknown>>;
+}
+
+function isRawInterviewQAsPayload(val: unknown): val is RawInterviewQAsPayload {
+  return isRecord(val) && Array.isArray(val.qas);
+}
+
+export async function generateInterviewQAsWithLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem;
+    track: TargetTrackId;
+    jd: JobDescription | null;
+    count?: number;
+  },
+): Promise<InterviewQA[]> {
+  const count = Math.max(4, Math.min(6, params.count ?? 5));
+  const spec = TRACK_REGISTRY[params.track];
+
+  const projectDetail = params.project.optimizedDraft
+    ? JSON.stringify(params.project.optimizedDraft, null, 2)
+    : params.project.originalText || params.project.userHint;
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一线互联网/AI 公司资深技术面试官，擅长针对简历项目进行连续深挖。',
+        buildTrackGuardrails(params.track),
+        `该方向常见高频深挖主题：\n- ${spec.interviewThemes.join('\n- ')}`,
+        `请针对该项目生成 ${count} 道高含金量面试问答，覆盖以下四类维度（每类至少 1 题）：`,
+        '- architecture_tradeoff（架构选型与方案权衡）',
+        '- engineering_production（线上稳定性、延迟/成本、降级与工程落地）',
+        '- evaluation_badcase（评测口径、指标归因与典型 Badcase 排查）',
+        '- algorithm_internals（核心算法/模型/检索/编排原理与细节）',
+        'spokenAnswer 必须是自然、第一人称、面试现场 1.5-2 分钟就能讲清楚的中文口语示范，避免照念书面黑话。',
+        '只返回合法 JSON 对象：',
+        '{',
+        '  "qas": [',
+        '    {',
+        '      "category": "architecture_tradeoff" | "engineering_production" | "evaluation_badcase" | "algorithm_internals",',
+        '      "question": "尖锐具体的面试官提问",',
+        '      "interviewerIntent": "面试官这道题真正想考察什么",',
+        '      "answerFramework": "回答结构骨架（例如：结论 -> 对比基线 -> 线上取舍 -> 复盘）",',
+        '      "spokenAnswer": "可直接参考的口语化回答示范",',
+        '      "followUpQuestions": ["紧接着可能追问的问题1", "追问2"],',
+        '      "redFlags": ["绝对不能踩的扣分回答雷区1", "雷区2"]',
+        '    }',
+        '  ]',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `项目名称：${params.project.name}`,
+        params.project.role ? `角色：${params.project.role}` : '',
+        formatJdContext(params.jd),
+        '',
+        `项目详细内容：\n${projectDetail}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(
+    settings,
+    messages,
+    isRawInterviewQAsPayload,
+    '项目面试深挖题生成',
+    { temperature: 0.4 },
+  );
+
+  const fallbackCategories: InterviewCategory[] = [
+    'architecture_tradeoff',
+    'engineering_production',
+    'evaluation_badcase',
+    'algorithm_internals',
+  ];
+
+  return parsed.qas.filter(isRecord).map((item, idx) => {
+    const rawCat = asString(item.category);
+    const category: InterviewCategory = VALID_INTERVIEW_CATEGORIES.has(rawCat as InterviewCategory)
+      ? (rawCat as InterviewCategory)
+      : fallbackCategories[idx % fallbackCategories.length];
+
+    return {
+      id: makeId('qa', idx + 1),
+      category,
+      question: asString(item.question),
+      interviewerIntent: asString(item.interviewerIntent),
+      answerFramework: asString(item.answerFramework),
+      spokenAnswer: asString(item.spokenAnswer),
+      followUpQuestions: asStringArray(item.followUpQuestions),
+      redFlags: asStringArray(item.redFlags),
+    };
+  });
+}
+
+export async function askInterviewCoachWithLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem | null;
+    track: TargetTrackId;
+    resume: ResumeDoc | null;
+    jd: JobDescription | null;
+    mode: CoachMode;
+    history: CoachMessage[];
+    userMessage: string;
+  },
+): Promise<string> {
+  const projectBlock = params.project
+    ? [
+        `当前聚焦项目：${params.project.name}（${params.project.role || '核心研发'}）`,
+        params.project.optimizedDraft
+          ? JSON.stringify(params.project.optimizedDraft, null, 2)
+          : params.project.originalText || params.project.userHint,
+      ].join('\n')
+    : '当前未锁定单个项目，请结合候选人整体简历与目标岗位回答。';
+
+  const rolePrompt =
+    params.mode === 'explain'
+      ? [
+          '你是一位务实、讲透原理的资深 AI/算法工程面试导师（答疑与口语化打磨模式）。',
+          '请直接回答候选人关于项目细节、技术原理、指标口径、架构取舍的疑问，或帮其把书面内容改写成自然、2 分钟内能讲清且不堆砌黑话的中文口语表述。',
+          '回复保持清晰分层、直奔重点，必要时给出“面试官最可能接着问什么”的提醒。',
+        ].join('\n')
+      : [
+          '你是一位真实、严格的一线大厂资深技术面试官（模拟追问模式）。',
+          '规则：',
+          '1. 若候选人刚回答了上一题，先用 3-4 行给出直白且可执行的点评（指出亮点、含糊处、容易被扣分的漏洞，并给一句更好的表达示范）。',
+          '2. 然后只提出【1 个】紧贴当前项目细节的尖锐追问，切忌一次抛出一堆问题。',
+          '3. 追问聚焦真实工程边界、失败案例、指标口径与方案对比，不要客套敷衍。',
+        ].join('\n');
+
+  const systemContent = [
+    rolePrompt,
+    '',
+    buildTrackGuardrails(params.track),
+    '',
+    formatResumeContext(params.resume),
+    '',
+    formatJdContext(params.jd),
+    '',
+    projectBlock,
+  ].join('\n');
+
+  const recentHistory: ChatMessage[] = params.history.slice(-12).map((msg) => ({
+    role: msg.role,
+    content: msg.content,
+  }));
+
+  const messages: ChatMessage[] = [
+    { role: 'system', content: systemContent },
+    ...recentHistory,
+    { role: 'user', content: params.userMessage.trim() },
+  ];
+
+  return chatCompletion(settings, messages, {
+    temperature: params.mode === 'mock_interview' ? 0.5 : 0.35,
+  });
+}
