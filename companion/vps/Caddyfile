@@ -1,0 +1,24 @@
+{$MAGPIE_API_DOMAIN} {
+	@preflight {
+		method OPTIONS
+	}
+	handle @preflight {
+		header Access-Control-Allow-Origin "{$ALLOWED_ORIGIN:https://zzc96.github.io}"
+		header Access-Control-Allow-Methods "GET, POST, OPTIONS"
+		header Access-Control-Allow-Headers "Authorization, Content-Type"
+		header Access-Control-Max-Age "600"
+		respond "" 204
+	}
+
+	reverse_proxy magpie:3425 {
+		header_down -Access-Control-Allow-Origin
+		header_down Access-Control-Allow-Origin "{$ALLOWED_ORIGIN:https://zzc96.github.io}"
+		header_down Access-Control-Allow-Methods "GET, POST, OPTIONS"
+		header_down Access-Control-Allow-Headers "Authorization, Content-Type"
+		header_down Vary "Origin"
+	}
+}
+
+{$MAGPIE_UI_DOMAIN} {
+	reverse_proxy magpie:3430
+}

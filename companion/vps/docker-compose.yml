@@ -1,0 +1,35 @@
+services:
+  magpie:
+    image: ghcr.io/yetone/magpie:latest
+    container_name: cv-agent-magpie
+    restart: unless-stopped
+    environment:
+      MAGPIE_ADDR: "0.0.0.0:3425"
+      MAGPIE_WEB_KEY: "${MAGPIE_WEB_KEY:?MAGPIE_WEB_KEY is required}"
+      MAGPIE_PUBLIC_URL: "https://${MAGPIE_API_DOMAIN:?MAGPIE_API_DOMAIN is required}"
+    volumes:
+      - magpie-config:/config
+    command: ["web", "--addr", "0.0.0.0:3430", "--no-open"]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: cv-agent-caddy
+    restart: unless-stopped
+    depends_on:
+      - magpie
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MAGPIE_API_DOMAIN: "${MAGPIE_API_DOMAIN:?MAGPIE_API_DOMAIN is required}"
+      MAGPIE_UI_DOMAIN: "${MAGPIE_UI_DOMAIN:?MAGPIE_UI_DOMAIN is required}"
+      ALLOWED_ORIGIN: "${ALLOWED_ORIGIN:-https://zzc96.github.io}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  magpie-config:
+  caddy-data:
+  caddy-config:

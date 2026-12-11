@@ -12,3 +12,4 @@ companion/.pytest_cache/
 companion/.cv-agent-browser/
 .DS_Store
 *.tsbuildinfo
+companion/vps/.env
