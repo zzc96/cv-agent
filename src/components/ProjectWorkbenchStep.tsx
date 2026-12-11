@@ -1,0 +1,1186 @@
+import { useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Columns2,
+  EyeOff,
+  Loader2,
+  MessageSquareText,
+  Plus,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { computeRealismScore } from '../domain/realismCheck';
+import { TRACK_REGISTRY } from '../domain/tracks';
+import type {
+  JobDescription,
+  LlmSettings,
+  ProjectAudit,
+  ProjectItem,
+  ProjectStructuredDraft,
+  RealismRuleId,
+  ResumeDoc,
+  TargetTrackId,
+  WorkspaceStep,
+} from '../domain/types';
+import { auditProjectsWithLlm, expandProjectWithLlm } from '../services/agentWorkflows';
+
+interface ProjectWorkbenchStepProps {
+  projects: ProjectItem[];
+  selectedProjectId: string | null;
+  onSelectProject: (id: string | null) => void;
+  resume: ResumeDoc | null;
+  activeJd: JobDescription | null;
+  targetTrack: TargetTrackId;
+  settings: LlmSettings;
+  onAddProjectByName: (payload: {
+    id?: string;
+    name: string;
+    companyOrContext?: string;
+    period?: string;
+    role?: string;
+    userHint?: string;
+  }) => void;
+  onUpdateProjectMeta: (
+    projectId: string,
+    patch: Partial<
+      Pick<ProjectItem, 'name' | 'companyOrContext' | 'period' | 'role' | 'userHint' | 'originalText'>
+    >,
+  ) => void;
+  onRemoveProject: (projectId: string) => void;
+  onApplyAudits: (audits: Record<string, ProjectAudit>) => void;
+  onSetDecision: (projectId: string, decision: 'keep' | 'drop') => void;
+  onUpdateDraft: (projectId: string, draft: ProjectStructuredDraft) => void;
+  onGoToInterview: (projectId: string) => void;
+  onNavigate: (step: WorkspaceStep) => void;
+  onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
+}
+
+const RULE_LABELS: Record<RealismRuleId, string> = {
+  buzzword_stacking: '热词堆砌',
+  unverified_extreme_metric: '未核实极端指标',
+  vague_verb: '空泛动词',
+  missing_tradeoff: '缺少工程权衡',
+  missing_grounding: '落地依据不足',
+};
+
+const RECOMMENDATION_LABELS = {
+  keep: { text: '建议保留', className: 'bg-[#ecfdf5] text-[#047857] border-[#a7f3d0]' },
+  rewrite: { text: '建议深化重写', className: 'bg-[#0f766e]/10 text-[#0f766e] border-[#0f766e]/25' },
+  drop_candidate: { text: '建议剔除', className: 'bg-[#fff1f2] text-[#be123c] border-[#fecdd3]' },
+};
+
+const VERIFY_TAG_REGEX = /[\[【]\s*待(?:核实|确认)[^\]】]*[\]】]/g;
+
+function extractVerifyTags(text: string): string[] {
+  const matches = text.match(VERIFY_TAG_REGEX);
+  return matches ? Array.from(new Set(matches)) : [];
+}
+
+function createEmptyResumeFallback(): ResumeDoc {
+  return {
+    profile: { name: '', contact: '', targetTitle: '', yearsOfExperience: '', summary: '' },
+    education: [],
+    skills: [],
+    workExperiences: [],
+    extraNotes: '',
+    rawText: '',
+  };
+}
+
+export function ProjectWorkbenchStep({
+  projects,
+  selectedProjectId,
+  onSelectProject,
+  resume,
+  activeJd,
+  targetTrack,
+  settings,
+  onAddProjectByName,
+  onUpdateProjectMeta,
+  onRemoveProject,
+  onApplyAudits,
+  onSetDecision,
+  onUpdateDraft,
+  onGoToInterview,
+  onNavigate,
+  onNotify,
+}: ProjectWorkbenchStepProps) {
+  const [quickName, setQuickName] = useState('');
+  const [quickHint, setQuickHint] = useState('');
+  const [auditingAll, setAuditingAll] = useState(false);
+  const [expandingId, setExpandingId] = useState<string | null>(null);
+  const [showOriginalCompare, setShowOriginalCompare] = useState(false);
+  const [showDroppedList, setShowDroppedList] = useState(true);
+  const [newTechTag, setNewTechTag] = useState('');
+
+  const pendingProjects = projects.filter((p) => p.decision === 'pending');
+  const activeListProjects = projects.filter((p) => p.decision !== 'drop');
+  const droppedProjects = projects.filter((p) => p.decision === 'drop');
+
+  const selectedProject =
+    projects.find((p) => p.id === selectedProjectId) ??
+    activeListProjects[0] ??
+    projects[0] ??
+    null;
+
+  async function handleQuickAdd(withAiExpand: boolean) {
+    const trimmedName = quickName.trim();
+    if (!trimmedName) {
+      onNotify('请先填写项目名称。', 'error');
+      return;
+    }
+
+    const newId = `proj_new_${Date.now().toString(36)}_${projects.length + 1}`;
+    const trimmedHint = quickHint.trim();
+    onAddProjectByName({
+      id: newId,
+      name: trimmedName,
+      userHint: trimmedHint,
+    });
+    onSelectProject(newId);
+    setQuickName('');
+    setQuickHint('');
+
+    if (!withAiExpand) {
+      onNotify(`已添加新项目「${trimmedName}」。`, 'success');
+      return;
+    }
+
+    const syntheticProject: ProjectItem = {
+      id: newId,
+      name: trimmedName,
+      companyOrContext: '',
+      period: '',
+      role: '',
+      source: 'added_by_name',
+      userHint: trimmedHint,
+      originalText: '',
+      decision: 'keep',
+      audit: null,
+      optimizedDraft: null,
+      realismFindings: [],
+      interviewQAs: [],
+    };
+
+    setExpandingId(newId);
+    try {
+      const draft = await expandProjectWithLlm(settings, {
+        project: syntheticProject,
+        track: targetTrack,
+        resume,
+        jd: activeJd,
+      });
+      onUpdateDraft(newId, draft);
+      onNotify(`已为「${trimmedName}」生成结构化工程草案，请核对标注 [待核实] 的指标项。`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'AI 补全工程细节失败。', 'error');
+    } finally {
+      setExpandingId(null);
+    }
+  }
+
+  async function handleAuditAll() {
+    if (projects.length === 0) {
+      onNotify('当前没有可审查的项目，请先导入简历或按名称添加项目。', 'error');
+      return;
+    }
+    setAuditingAll(true);
+    try {
+      const audits = await auditProjectsWithLlm(settings, {
+        track: targetTrack,
+        resume: resume ?? createEmptyResumeFallback(),
+        projects,
+        jd: activeJd,
+      });
+      onApplyAudits(audits);
+      const dropSuggestions = Object.values(audits).filter(
+        (a) => a.recommendation === 'drop_candidate',
+      ).length;
+      onNotify(
+        dropSuggestions > 0
+          ? `相关性审查完成：发现 ${dropSuggestions} 个弱相关项目，已进入待确认区等待你决定去留。`
+          : '相关性审查完成：所有项目均已更新匹配度评分与改写切入点。',
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '项目相关性审查失败。', 'error');
+    } finally {
+      setAuditingAll(false);
+    }
+  }
+
+  async function handleExpandSelected(project: ProjectItem) {
+    setExpandingId(project.id);
+    try {
+      const draft = await expandProjectWithLlm(settings, {
+        project,
+        track: targetTrack,
+        resume,
+        jd: activeJd,
+      });
+      onUpdateDraft(project.id, draft);
+      onNotify(`已完成「${project.name}」的工程重构与反浮夸体检。`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '项目重构失败。', 'error');
+    } finally {
+      setExpandingId(null);
+    }
+  }
+
+  function handleInitManualDraft(project: ProjectItem) {
+    const initialDraft: ProjectStructuredDraft = {
+      background: project.originalText.trim() || project.userHint.trim() || '',
+      architecture: '',
+      challenges: [''],
+      outcomes: [''],
+      techStack: [],
+      metricsToVerify: [],
+    };
+    onUpdateDraft(project.id, initialDraft);
+  }
+
+  function patchDraft(project: ProjectItem, patch: Partial<ProjectStructuredDraft>) {
+    if (!project.optimizedDraft) return;
+    onUpdateDraft(project.id, {
+      ...project.optimizedDraft,
+      ...patch,
+    });
+  }
+
+  function updateListField(
+    project: ProjectItem,
+    field: 'challenges' | 'outcomes' | 'metricsToVerify',
+    index: number,
+    value: string,
+  ) {
+    if (!project.optimizedDraft) return;
+    const next = [...project.optimizedDraft[field]];
+    next[index] = value;
+    patchDraft(project, { [field]: next });
+  }
+
+  function addListItem(
+    project: ProjectItem,
+    field: 'challenges' | 'outcomes' | 'metricsToVerify',
+  ) {
+    if (!project.optimizedDraft) return;
+    patchDraft(project, { [field]: [...project.optimizedDraft[field], ''] });
+  }
+
+  function removeListItem(
+    project: ProjectItem,
+    field: 'challenges' | 'outcomes' | 'metricsToVerify',
+    index: number,
+  ) {
+    if (!project.optimizedDraft) return;
+    const next = project.optimizedDraft[field].filter((_, i) => i !== index);
+    patchDraft(project, { [field]: next });
+  }
+
+  function handleAddTechTag(project: ProjectItem) {
+    if (!project.optimizedDraft) return;
+    const trimmed = newTechTag.trim();
+    if (!trimmed) return;
+    if (!project.optimizedDraft.techStack.includes(trimmed)) {
+      patchDraft(project, { techStack: [...project.optimizedDraft.techStack, trimmed] });
+    }
+    setNewTechTag('');
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Top Action Bar: Quick-add by project name + Audit All */}
+      <section className="rounded-xl border border-[#e5e5e0] bg-white p-4 sm:p-5">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+          <div className="flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#171717]">仅凭项目名称补全工程经历</h2>
+              <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#57534e]">
+                按「{TRACK_REGISTRY[targetTrack].shortLabel}」标准补全，未知指标自动标记 [待核实]
+              </span>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={quickName}
+                onChange={(e) => setQuickName(e.target.value)}
+                placeholder="新项目名称（必填，如：多工具工单诊断 Agent 编排系统）"
+                className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+              />
+              <input
+                type="text"
+                value={quickHint}
+                onChange={(e) => setQuickHint(e.target.value)}
+                placeholder="一句话线索 / 角色 / 关键技术点（可选）"
+                className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+              />
+              <div className="flex shrink-0 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleQuickAdd(false)}
+                  disabled={!quickName.trim() || expandingId !== null}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-xs font-medium text-[#171717] hover:bg-[#faf9f6] disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>仅添加</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleQuickAdd(true)}
+                  disabled={!quickName.trim() || expandingId !== null}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>添加并 AI 补全工程细节</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2 border-t border-[#f0efea] pt-3 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-4">
+            <button
+              type="button"
+              onClick={handleAuditAll}
+              disabled={auditingAll || projects.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#171717] bg-[#171717] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#292524] disabled:opacity-50"
+            >
+              {auditingAll ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5" />
+              )}
+              <span>{auditingAll ? '正在审查相关性...' : 'AI 审查全部项目相关性'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Pending Confirmation Gate */}
+      {pendingProjects.length > 0 && (
+        <section
+          className="rounded-xl border border-[#fde68a] bg-[#fffbeb] p-4 sm:p-5"
+          aria-label="项目去留人工确认区"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#b45309]" />
+            <div className="flex-1 space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[#92400e]">
+                  有 {pendingProjects.length} 个项目待你确认去留（未确认前不会擅自删除）
+                </h3>
+                <p className="mt-0.5 text-xs text-[#b45309]">
+                  以下项目被评估与当前目标方向相关性偏弱或存在减分风险，请你亲自决定是否从新版简历中剔除：
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                {pendingProjects.map((project) => (
+                  <div
+                    key={project.id}
+                    className="flex flex-col justify-between gap-3 rounded-lg border border-[#fde68a] bg-white p-3.5 sm:flex-row sm:items-center"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-[#171717]">{project.name}</span>
+                        {project.audit && (
+                          <>
+                            <span className="rounded border border-[#fecdd3] bg-[#fff1f2] px-1.5 py-0.5 text-[10px] font-semibold text-[#be123c]">
+                              匹配度 {project.audit.fitScore}/100 · 建议剔除
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      {project.audit && (
+                        <>
+                          <p className="text-xs text-[#57534e]">
+                            <span className="font-medium text-[#171717]">评估理由：</span>
+                            {project.audit.rationale}
+                          </p>
+                          <p className="text-xs text-[#be123c]">
+                            <span className="font-medium">保留风险：</span>
+                            {project.audit.riskIfKept}
+                          </p>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetDecision(project.id, 'drop');
+                          onNotify(`已确认将「${project.name}」移出新版简历，可随时在左侧恢复。`, 'info');
+                        }}
+                        className="rounded-lg bg-[#be123c] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#9f1239]"
+                      >
+                        确认不放入新简历
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetDecision(project.id, 'keep');
+                          onSelectProject(project.id);
+                          onNotify(`已保留「${project.name}」，可继续定向重写。`, 'success');
+                        }}
+                        className="rounded-lg border border-[#0f766e] bg-white px-3 py-1.5 text-xs font-medium text-[#0f766e] hover:bg-[#0f766e]/5"
+                      >
+                        保留并优化
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Main Two-Pane Workbench */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left List (4 cols) */}
+        <aside className="space-y-4 lg:col-span-4">
+          <div className="rounded-xl border border-[#e5e5e0] bg-white p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-xs font-semibold tracking-wide text-[#57534e] uppercase">
+                简历项目列表（{activeListProjects.length}）
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('export')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
+              >
+                <span>去对比导出</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </div>
+
+            {activeListProjects.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-[#e5e5e0] p-4 text-xs text-[#57534e]">
+                当前没有保留中的项目。请在上方输入项目名称添加，或从第 1 步导入原始简历。
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {activeListProjects.map((project) => {
+                  const selected = selectedProject?.id === project.id;
+                  const score = project.optimizedDraft
+                    ? computeRealismScore(project.realismFindings)
+                    : null;
+                  return (
+                    <button
+                      key={project.id}
+                      type="button"
+                      onClick={() => onSelectProject(project.id)}
+                      className={`w-full rounded-lg border p-3 text-left transition-colors ${
+                        selected
+                          ? 'border-[#0f766e] bg-[#0f766e]/[0.05] ring-1 ring-[#0f766e]/40'
+                          : 'border-[#e5e5e0] bg-[#faf9f6] hover:bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#171717]">{project.name}</span>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            project.decision === 'pending'
+                              ? 'bg-[#fffbeb] text-[#b45309]'
+                              : 'bg-[#ecfdf5] text-[#047857]'
+                          }`}
+                        >
+                          {project.decision === 'pending' ? '待确认' : '保留'}
+                        </span>
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {project.source === 'added_by_name' && (
+                          <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                            按名称新增
+                          </span>
+                        )}
+                        {project.audit?.recommendation === 'drop_candidate' && (
+                          <span className="rounded bg-[#fff1f2] px-1.5 py-0.5 text-[10px] font-medium text-[#be123c]">
+                            建议剔除 ({project.audit.fitScore})
+                          </span>
+                        )}
+                        {project.audit && project.audit.recommendation !== 'drop_candidate' && (
+                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] text-[#57534e]">
+                            匹配 {project.audit.fitScore}
+                          </span>
+                        )}
+                        {score !== null && (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              score >= 90
+                                ? 'bg-[#ecfdf5] text-[#047857]'
+                                : score >= 70
+                                  ? 'bg-[#fffbeb] text-[#b45309]'
+                                  : 'bg-[#fff1f2] text-[#be123c]'
+                            }`}
+                          >
+                            真实度 {score}
+                          </span>
+                        )}
+                        {!project.optimizedDraft && (
+                          <span className="rounded bg-[#f5f5f4] px-1.5 py-0.5 text-[10px] text-[#57534e]">
+                            未结构化
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Dropped Projects */}
+          {droppedProjects.length > 0 && (
+            <div className="rounded-xl border border-[#e5e5e0] bg-white p-4">
+              <button
+                type="button"
+                onClick={() => setShowDroppedList((prev) => !prev)}
+                className="flex w-full items-center justify-between text-xs font-semibold text-[#57534e]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <EyeOff className="h-3.5 w-3.5" />
+                  <span>已排除项目（{droppedProjects.length}，不导出）</span>
+                </span>
+                {showDroppedList ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+              {showDroppedList && (
+                <div className="mt-3 space-y-2">
+                  {droppedProjects.map((project) => (
+                    <div
+                      key={project.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-2.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectProject(project.id)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="truncate text-xs font-medium text-[#57534e] line-through">
+                          {project.name}
+                        </div>
+                        {project.audit && (
+                          <div className="text-[10px] text-[#57534e]">
+                            匹配度 {project.audit.fitScore}/100
+                          </div>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetDecision(project.id, 'keep');
+                          onSelectProject(project.id);
+                          onNotify(`已恢复「${project.name}」到新版简历。`, 'success');
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-[#e5e5e0] bg-white px-2 py-1 text-[11px] font-medium text-[#171717] hover:border-[#0f766e] hover:text-[#0f766e]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>恢复到简历</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </aside>
+
+        {/* Right Detail Editor (8 cols) */}
+        <section className="lg:col-span-8">
+          {!selectedProject ? (
+            <div className="flex min-h-[360px] flex-col items-center justify-center rounded-xl border border-dashed border-[#d6d3cd] bg-white p-8 text-center">
+              <p className="text-sm font-medium text-[#171717]">请选择左侧项目或在上方新增项目</p>
+              <p className="mt-1 text-xs text-[#57534e]">
+                支持基于原简历定向重写，或仅输入项目名称由 AI 补全工程架构、难点与待核实指标
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-5 rounded-xl border border-[#e5e5e0] bg-white p-5 sm:p-6">
+              {/* Project Header & Primary Controls */}
+              <div className="space-y-4 border-b border-[#f0efea] pb-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex-1 space-y-2">
+                    <input
+                      type="text"
+                      value={selectedProject.name}
+                      onChange={(e) =>
+                        onUpdateProjectMeta(selectedProject.id, { name: e.target.value })
+                      }
+                      aria-label="项目名称"
+                      className="w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-lg font-semibold text-[#171717] hover:border-[#e5e5e0] focus:border-[#0f766e] focus:bg-white focus:outline-none"
+                    />
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        value={selectedProject.companyOrContext}
+                        onChange={(e) =>
+                          onUpdateProjectMeta(selectedProject.id, {
+                            companyOrContext: e.target.value,
+                          })
+                        }
+                        placeholder="所属公司 / 业务场景"
+                        className="rounded-md border border-[#e5e5e0] px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={selectedProject.role}
+                        onChange={(e) =>
+                          onUpdateProjectMeta(selectedProject.id, { role: e.target.value })
+                        }
+                        placeholder="担任角色（如 核心算法研发）"
+                        className="rounded-md border border-[#e5e5e0] px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={selectedProject.period}
+                        onChange={(e) =>
+                          onUpdateProjectMeta(selectedProject.id, { period: e.target.value })
+                        }
+                        placeholder="时间段（如 2024.01 - 至今）"
+                        className="rounded-md border border-[#e5e5e0] px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="project-user-hint"
+                    className="mb-1 block text-[11px] font-medium text-[#57534e]"
+                  >
+                    重写提示 / 真实约束补充（AI 重构时将严格遵循）
+                  </label>
+                  <input
+                    id="project-user-hint"
+                    type="text"
+                    value={selectedProject.userHint}
+                    onChange={(e) =>
+                      onUpdateProjectMeta(selectedProject.id, { userHint: e.target.value })
+                    }
+                    placeholder="例如：强调为什么选混合检索而不是直接微调；真实日活约 2 万；不要写多智能体..."
+                    className="w-full rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                {/* Action buttons */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={expandingId === selectedProject.id}
+                    onClick={() => void handleExpandSelected(selectedProject)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#115e59] disabled:opacity-60"
+                  >
+                    {expandingId === selectedProject.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {expandingId === selectedProject.id
+                        ? '正在 AI 补全工程细节...'
+                        : 'AI 补全/深化工程细节'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowOriginalCompare((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                      showOriginalCompare
+                        ? 'border-[#0f766e] bg-[#0f766e]/8 text-[#0f766e]'
+                        : 'border-[#e5e5e0] bg-white text-[#171717] hover:bg-[#faf9f6]'
+                    }`}
+                  >
+                    <Columns2 className="h-3.5 w-3.5" />
+                    <span>{showOriginalCompare ? '隐藏原文对照' : '对比原文'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onGoToInterview(selectedProject.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-xs font-medium text-[#171717] hover:border-[#0f766e] hover:text-[#0f766e]"
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5 text-[#0f766e]" />
+                    <span>去准备该项目面试题</span>
+                  </button>
+
+                  <div className="ml-auto flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSetDecision(
+                          selectedProject.id,
+                          selectedProject.decision === 'drop' ? 'keep' : 'drop',
+                        )
+                      }
+                      className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                        selectedProject.decision === 'drop'
+                          ? 'border-[#047857] bg-[#ecfdf5] text-[#047857]'
+                          : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e] hover:border-[#fecdd3] hover:text-[#be123c]'
+                      }`}
+                    >
+                      {selectedProject.decision === 'drop' ? '恢复到简历' : '移出新简历'}
+                    </button>
+
+                    {selectedProject.source === 'added_by_name' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRemoveProject(selectedProject.id);
+                          onSelectProject(null);
+                          onNotify(`已删除新增项目「${selectedProject.name}」。`, 'info');
+                        }}
+                        className="rounded-lg border border-[#e5e5e0] p-2 text-[#57534e] hover:border-[#fecdd3] hover:text-[#be123c]"
+                        aria-label="删除该项目"
+                        title="彻底删除该项目"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Audit Insight Box */}
+              {selectedProject.audit && (
+                <div className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-[#171717]">项目相关性审查结论</span>
+                      <span
+                        className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                          RECOMMENDATION_LABELS[selectedProject.audit.recommendation].className
+                        }`}
+                      >
+                        {RECOMMENDATION_LABELS[selectedProject.audit.recommendation].text}
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-[#171717]">
+                      岗位匹配度 {selectedProject.audit.fitScore} / 100
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid gap-2 text-xs leading-relaxed text-[#57534e]">
+                    <p>
+                      <span className="font-medium text-[#171717]">评估理由：</span>
+                      {selectedProject.audit.rationale}
+                    </p>
+                    <p>
+                      <span className="font-medium text-[#0f766e]">建议切入点：</span>
+                      {selectedProject.audit.suggestedAngle}
+                    </p>
+                    <p>
+                      <span className="font-medium text-[#b45309]">面试追问风险：</span>
+                      {selectedProject.audit.riskIfKept}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Realism Linter Panel */}
+              {selectedProject.optimizedDraft && (
+                <RealismLinterPanel findings={selectedProject.realismFindings} />
+              )}
+
+              {/* Original Text Comparison Drawer */}
+              {showOriginalCompare && (
+                <div className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-4">
+                  <div className="mb-1.5 text-xs font-semibold text-[#57534e]">原简历项目文本</div>
+                  <textarea
+                    rows={4}
+                    value={selectedProject.originalText}
+                    onChange={(e) =>
+                      onUpdateProjectMeta(selectedProject.id, { originalText: e.target.value })
+                    }
+                    placeholder="（该项目为按名称新增，原简历无原文；你可以在此补充原始笔记）"
+                    className="w-full rounded-md border border-[#e5e5e0] bg-white p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {/* Structured Editable Draft OR Empty Draft Prompt */}
+              {selectedProject.optimizedDraft ? (
+                <div className="space-y-5">
+                  {/* Background */}
+                  <div>
+                    <label
+                      htmlFor="draft-background"
+                      className="mb-1.5 block text-xs font-semibold text-[#171717]"
+                    >
+                      业务背景与约束
+                    </label>
+                    <textarea
+                      id="draft-background"
+                      rows={3}
+                      value={selectedProject.optimizedDraft.background}
+                      onChange={(e) =>
+                        patchDraft(selectedProject, { background: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Architecture */}
+                  <div>
+                    <label
+                      htmlFor="draft-architecture"
+                      className="mb-1.5 block text-xs font-semibold text-[#171717]"
+                    >
+                      架构与选型权衡
+                    </label>
+                    <textarea
+                      id="draft-architecture"
+                      rows={4}
+                      value={selectedProject.optimizedDraft.architecture}
+                      onChange={(e) =>
+                        patchDraft(selectedProject, { architecture: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Challenges */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#171717]">
+                        核心工程难点与解法
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addListItem(selectedProject, 'challenges')}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>添加一条难点</span>
+                      </button>
+                    </div>
+                    <div className="space-y-2.5">
+                      {selectedProject.optimizedDraft.challenges.map((item, idx) => {
+                        const tags = extractVerifyTags(item);
+                        return (
+                          <div key={`ch-${idx}`} className="space-y-1">
+                            <div className="flex items-start gap-2">
+                              <textarea
+                                rows={2}
+                                value={item}
+                                onChange={(e) =>
+                                  updateListField(selectedProject, 'challenges', idx, e.target.value)
+                                }
+                                placeholder="问题现象 -> 定位过程 -> 工程解法与权衡..."
+                                className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => removeListItem(selectedProject, 'challenges', idx)}
+                                className="mt-1 rounded p-1.5 text-[#57534e] hover:text-[#be123c]"
+                                aria-label="删除该条难点"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            {tags.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pl-1">
+                                {tags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="inline-flex items-center gap-1 rounded border border-[#fde68a] bg-[#fffbeb] px-2 py-0.5 text-[11px] font-medium text-[#b45309]"
+                                  >
+                                    <AlertCircle className="h-3 w-3" />
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Outcomes */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#171717]">
+                        工程与业务结果（含待核实指标高亮）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addListItem(selectedProject, 'outcomes')}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>添加一条结果</span>
+                      </button>
+                    </div>
+                    <div className="space-y-2.5">
+                      {selectedProject.optimizedDraft.outcomes.map((item, idx) => {
+                        const tags = extractVerifyTags(item);
+                        return (
+                          <div key={`out-${idx}`} className="space-y-1">
+                            <div className="flex items-start gap-2">
+                              <textarea
+                                rows={2}
+                                value={item}
+                                onChange={(e) =>
+                                  updateListField(selectedProject, 'outcomes', idx, e.target.value)
+                                }
+                                placeholder="带基线与评测口径的真实收益，或用 [待核实: ...] 标注..."
+                                className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => removeListItem(selectedProject, 'outcomes', idx)}
+                                className="mt-1 rounded p-1.5 text-[#57534e] hover:text-[#be123c]"
+                                aria-label="删除该条结果"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            {tags.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pl-1">
+                                {tags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="inline-flex items-center gap-1 rounded border border-[#fde68a] bg-[#fffbeb] px-2 py-0.5 text-[11px] font-medium text-[#b45309]"
+                                  >
+                                    <AlertCircle className="h-3 w-3" />
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Tech Stack */}
+                  <div className="space-y-2">
+                    <span className="block text-xs font-semibold text-[#171717]">项目技术栈</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedProject.optimizedDraft.techStack.map((tech, idx) => (
+                        <span
+                          key={`${tech}-${idx}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-2.5 py-1 text-xs font-medium text-[#171717]"
+                        >
+                          <span>{tech}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patchDraft(selectedProject, {
+                                techStack: selectedProject.optimizedDraft!.techStack.filter(
+                                  (_, i) => i !== idx,
+                                ),
+                              })
+                            }
+                            className="text-[#57534e] hover:text-[#be123c]"
+                            aria-label={`移除技术 ${tech}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newTechTag}
+                        onChange={(e) => setNewTechTag(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            handleAddTechTag(selectedProject);
+                          }
+                        }}
+                        placeholder="添加技术标签后回车..."
+                        className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleAddTechTag(selectedProject)}
+                        className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-1.5 text-xs font-medium text-[#171717] hover:bg-white"
+                      >
+                        添加
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Metrics to Verify Checklist */}
+                  <div className="space-y-2 rounded-lg border border-[#fde68a] bg-[#fffbeb]/60 p-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-[#92400e]">
+                        面试前待核实指标清单（{selectedProject.optimizedDraft.metricsToVerify.length}）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => addListItem(selectedProject, 'metricsToVerify')}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#b45309] hover:underline"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>添加核实项</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#b45309]">
+                      导出简历和参加面试前，请逐项核对真实业务数据与评测口径，把正文中的 [待核实] 替换为准确数字。
+                    </p>
+                    <div className="space-y-2">
+                      {selectedProject.optimizedDraft.metricsToVerify.map((metric, idx) => (
+                        <div key={`mv-${idx}`} className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={metric}
+                            onChange={(e) =>
+                              updateListField(selectedProject, 'metricsToVerify', idx, e.target.value)
+                            }
+                            className="flex-1 rounded-md border border-[#fde68a] bg-white px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#b45309] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeListItem(selectedProject, 'metricsToVerify', idx)}
+                            className="rounded p-1 text-[#b45309] hover:text-[#be123c]"
+                            aria-label="标记完成并移除"
+                            title="核实完毕，从清单移除"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                      {selectedProject.optimizedDraft.metricsToVerify.length === 0 && (
+                        <p className="text-xs text-[#047857]">当前没有待核实的占位指标。</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4 rounded-lg border border-dashed border-[#d6d3cd] bg-[#faf9f6] p-5">
+                  <div>
+                    <div className="text-xs font-semibold text-[#171717]">原项目内容</div>
+                    <textarea
+                      rows={5}
+                      value={selectedProject.originalText}
+                      onChange={(e) =>
+                        onUpdateProjectMeta(selectedProject.id, { originalText: e.target.value })
+                      }
+                      placeholder="暂无原简历文本。可直接点击下方按钮让 AI 按目标方向补全工程草案，或手动开始结构化编辑。"
+                      className="mt-2 w-full rounded-lg border border-[#e5e5e0] bg-white p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-2.5">
+                    <button
+                      type="button"
+                      disabled={expandingId === selectedProject.id}
+                      onClick={() => void handleExpandSelected(selectedProject)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-60"
+                    >
+                      {expandingId === selectedProject.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      <span>运行 AI 补全工程细节</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleInitManualDraft(selectedProject)}
+                      className="rounded-lg border border-[#e5e5e0] bg-white px-4 py-2 text-xs font-medium text-[#171717] hover:bg-[#faf9f6]"
+                    >
+                      手动创建结构化草稿
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindings'] }) {
+  const score = computeRealismScore(findings);
+
+  if (findings.length === 0) {
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-[#a7f3d0] bg-[#ecfdf5] px-4 py-2.5 text-xs text-[#047857]">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 shrink-0" />
+          <span>
+            <strong className="font-semibold">真实性体检通过</strong> · 未检测到热词堆砌、空泛动词或未核实极端指标。
+          </span>
+        </div>
+        <span className="shrink-0 font-mono font-semibold">{score} / 100</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3 rounded-lg border border-[#fde68a] bg-[#fffbeb]/70 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 text-[#b45309]" />
+          <span className="text-xs font-semibold text-[#92400e]">
+            反虚夸真实性体检（发现 {findings.length} 项改进点）
+          </span>
+        </div>
+        <span
+          className={`rounded-md px-2 py-0.5 font-mono text-xs font-semibold ${
+            score >= 70
+              ? 'bg-[#fef3c7] text-[#b45309]'
+              : 'bg-[#fff1f2] text-[#be123c]'
+          }`}
+        >
+          真实度 {score} / 100
+        </span>
+      </div>
+
+      <div className="space-y-2">
+        {findings.map((finding, idx) => (
+          <div
+            key={`${finding.ruleId}-${idx}`}
+            className={`rounded-md border p-3 text-xs ${
+              finding.severity === 'error'
+                ? 'border-[#fecdd3] bg-[#fff1f2]'
+                : 'border-[#fde68a] bg-white'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  finding.severity === 'error'
+                    ? 'bg-[#be123c] text-white'
+                    : 'bg-[#b45309] text-white'
+                }`}
+              >
+                {RULE_LABELS[finding.ruleId]}
+              </span>
+              <span className="font-medium text-[#171717]">{finding.message}</span>
+            </div>
+            {finding.excerpt && (
+              <div className="mt-1 truncate font-mono text-[11px] text-[#57534e]">
+                命中片段：{finding.excerpt}
+              </div>
+            )}
+            <div className="mt-1 text-[11px] text-[#0f766e]">修改建议：{finding.suggestion}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
