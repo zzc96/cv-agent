@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -11,7 +11,7 @@ class HealthResponse(BaseModel):
     status: str = "ok"
     playwright_available: bool
     browser_open: bool
-    current_url: str | None = None
+    current_url: Optional[str] = None
 
 
 class LlmProxyRequest(BaseModel):
@@ -30,13 +30,13 @@ class FetchUrlRequest(BaseModel):
 
 
 class BrowserOpenRequest(BaseModel):
-    url: str | None = None
+    url: Optional[str] = None
 
 
 class BrowserStateResponse(BaseModel):
     ok: bool
     browser_open: bool
-    current_url: str | None = None
+    current_url: Optional[str] = None
     message: str
 
 
@@ -49,4 +49,4 @@ class JdExtractResponse(BaseModel):
     salary: str
     location: str
     raw_text: str
-    blocked_reason: str | None = None
+    blocked_reason: Optional[str] = None

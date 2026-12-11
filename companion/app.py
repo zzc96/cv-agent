@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import inspect
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -47,14 +49,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    allow_private_network=True,
-)
+_cors_kwargs: dict[str, Any] = {
+    "allow_origins": ["*"],
+    "allow_credentials": False,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+}
+_has_native_pna = "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters
+if _has_native_pna:
+    _cors_kwargs["allow_private_network"] = True
+
+app.add_middleware(CORSMiddleware, **_cors_kwargs)
+
+if not _has_native_pna:
+
+    @app.middleware("http")
+    async def add_private_network_header(request: Any, call_next: Any) -> Any:
+        response = await call_next(request)
+        if request.headers.get("access-control-request-private-network") == "true":
+            response.headers["Access-Control-Allow-Private-Network"] = "true"
+        return response
 
 
 def validate_http_url(url: str) -> str:
