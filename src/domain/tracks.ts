@@ -133,6 +133,7 @@ export interface ProviderPreset {
   id: ProviderPresetId;
   label: string;
   apiBaseUrl: string;
+  defaultApiKey?: string;
   defaultModel: string;
   suggestedModels: string[];
   corsNote: string;
@@ -202,6 +203,16 @@ export const PROVIDER_PRESETS: Record<ProviderPresetId, ProviderPreset> = {
     defaultModel: 'gpt-4o-mini',
     suggestedModels: ['gpt-4o-mini', 'gpt-4.1', 'o4-mini'],
     corsNote: '需本地网络可访问 OpenAI 端点。',
+  },
+  magpie: {
+    id: 'magpie',
+    label: 'Magpie 网关',
+    apiBaseUrl: 'http://127.0.0.1:3425/v1',
+    defaultApiKey: 'magpie',
+    defaultModel: '',
+    suggestedModels: [],
+    corsNote:
+      '在 Magpie 中安装并登录 WorkBuddy、Trae 等插件账号后，点下方「拉取模型列表」即可直接勾选对应模型。本机默认地址 http://127.0.0.1:3425/v1（密钥填 magpie，远程网关填 Gateway Key）；在 GitHub Pages 访问本机若遇跨域限制请开启本地代理。',
   },
   ollama: {
     id: 'ollama',

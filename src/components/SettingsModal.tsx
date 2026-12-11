@@ -17,7 +17,7 @@ import {
 import { PROVIDER_PRESETS } from '../domain/tracks';
 import type { LlmSettings, ProviderPresetId, WorkspaceState } from '../domain/types';
 import type { CompanionHealth } from '../services/jdExtractor';
-import { testLlmConnection } from '../services/llmClient';
+import { fetchAvailableModels, testLlmConnection } from '../services/llmClient';
 
 interface SettingsModalProps {
   open: boolean;
@@ -40,6 +40,7 @@ const PRESET_ORDER: ProviderPresetId[] = [
   'zhipu',
   'openrouter',
   'openai',
+  'magpie',
   'ollama',
   'custom',
 ];
@@ -64,6 +65,9 @@ export function SettingsModal({
     reply: string;
     error?: string;
   } | null>(null);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -75,11 +79,41 @@ export function SettingsModal({
   function handleSelectPreset(presetId: ProviderPresetId) {
     const preset = PROVIDER_PRESETS[presetId];
     setTestResult(null);
-    onUpdateSettings({
+    setFetchedModels([]);
+    setModelsError(null);
+    const patch: Partial<LlmSettings> = {
       providerPreset: presetId,
       apiBaseUrl: preset.apiBaseUrl || settings.apiBaseUrl,
-      model: preset.defaultModel || settings.model,
-    });
+      model:
+        presetId === 'magpie'
+          ? settings.providerPreset === 'magpie'
+            ? settings.model
+            : ''
+          : preset.defaultModel || settings.model,
+    };
+    if (preset.defaultApiKey && (!settings.apiKey.trim() || settings.apiKey.trim() === 'magpie')) {
+      patch.apiKey = preset.defaultApiKey;
+    } else if (!preset.defaultApiKey && settings.apiKey.trim() === 'magpie') {
+      patch.apiKey = '';
+    }
+    onUpdateSettings(patch);
+  }
+
+  async function handleFetchModels() {
+    setLoadingModels(true);
+    setModelsError(null);
+    try {
+      const models = await fetchAvailableModels(settings);
+      setFetchedModels(models);
+      if (!models.includes(settings.model) && models.length > 0) {
+        onUpdateSettings({ model: models[0] });
+      }
+      onNotify(`已从接口拉取 ${models.length} 个可用模型。`, 'success');
+    } catch (err) {
+      setModelsError(err instanceof Error ? err.message : '拉取模型列表失败。');
+    } finally {
+      setLoadingModels(false);
+    }
   }
 
   async function handleTestConnection() {
@@ -221,7 +255,9 @@ export function SettingsModal({
                   placeholder={
                     settings.providerPreset === 'ollama'
                       ? '本地 Ollama 可留空'
-                      : 'sk-...'
+                      : settings.providerPreset === 'magpie'
+                        ? '本机默认 magpie，远程填写 Gateway Key'
+                        : 'sk-...'
                   }
                   className="w-full rounded-lg border border-[#e5e5e0] bg-white py-2 pr-10 pl-3 font-mono text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                 />
@@ -238,36 +274,67 @@ export function SettingsModal({
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="sm:col-span-2">
-                <label
-                  htmlFor="llm-model"
-                  className="mb-1 block text-xs font-medium text-[#171717]"
-                >
-                  Model 名称
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="llm-model"
+                    className="block text-xs font-medium text-[#171717]"
+                  >
+                    Model 名称
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void handleFetchModels()}
+                    disabled={loadingModels || !settings.apiBaseUrl.trim()}
+                    className="inline-flex items-center gap-1 rounded border border-[#e5e5e0] bg-[#faf9f6] px-2 py-0.5 text-[11px] font-medium text-[#0f766e] transition-colors hover:border-[#0f766e]/40 hover:bg-[#0f766e]/5 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                    <span>{loadingModels ? '拉取中...' : '拉取模型列表'}</span>
+                  </button>
+                </div>
                 <input
                   id="llm-model"
                   type="text"
                   value={settings.model}
                   onChange={(e) => onUpdateSettings({ model: e.target.value })}
-                  placeholder="deepseek-chat"
+                  placeholder={
+                    settings.providerPreset === 'magpie'
+                      ? '点击右上角「拉取模型列表」选择（如 workbuddy/... 或 trae/...）'
+                      : activePreset.defaultModel || 'deepseek-chat'
+                  }
                   className="w-full rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 font-mono text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                 />
-                {activePreset.suggestedModels.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {activePreset.suggestedModels.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => onUpdateSettings({ model: m })}
-                        className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                          settings.model === m
-                            ? 'border-[#0f766e] bg-[#0f766e]/10 text-[#0f766e]'
-                            : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e] hover:text-[#171717]'
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
+                {modelsError && (
+                  <p className="mt-1.5 text-[11px] text-[#be123c]">{modelsError}</p>
+                )}
+                {(fetchedModels.length > 0 ? fetchedModels : activePreset.suggestedModels).length >
+                  0 && (
+                  <div className="mt-1.5 space-y-1">
+                    {fetchedModels.length > 0 && (
+                      <div className="text-[11px] text-[#047857]">
+                        已同步 {fetchedModels.length} 个可用模型，点击选用：
+                      </div>
+                    )}
+                    <div className="max-h-36 overflow-y-auto">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(fetchedModels.length > 0
+                          ? fetchedModels
+                          : activePreset.suggestedModels
+                        ).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => onUpdateSettings({ model: m })}
+                            className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                              settings.model === m
+                                ? 'border-[#0f766e] bg-[#0f766e]/10 text-[#0f766e]'
+                                : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e] hover:text-[#171717]'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

@@ -8,6 +8,7 @@ export type ProviderPresetId =
   | 'zhipu'
   | 'openrouter'
   | 'openai'
+  | 'magpie'
   | 'ollama'
   | 'custom';
 

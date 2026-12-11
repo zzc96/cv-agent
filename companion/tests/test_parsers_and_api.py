@@ -444,3 +444,38 @@ def test_private_network_access_preflight_header() -> None:
     assert resp.headers.get("access-control-allow-origin") == "*"
     assert resp.headers.get("access-control-allow-private-network") == "true"
 
+
+def test_llm_models_proxy_forwards_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    class DummyClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def __aenter__(self) -> DummyClient:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def get(self, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
+            captured["url"] = url
+            captured["headers"] = headers or {}
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "deepseek/deepseek-chat"}]},
+                request=httpx.Request("GET", url),
+            )
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", DummyClient)
+    client = TestClient(companion_app.app)
+    resp = client.post(
+        "/api/llm/models",
+        json={"api_base_url": "http://127.0.0.1:3425/v1/", "api_key": "magpie"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"data": [{"id": "deepseek/deepseek-chat"}]}
+    assert captured["url"] == "http://127.0.0.1:3425/v1/models"
+    assert captured["headers"] == {"Authorization": "Bearer magpie"}
+
+

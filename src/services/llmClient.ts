@@ -215,7 +215,7 @@ async function sendRequest(
         throw new Error('模型请求已取消。');
       }
       throw new Error(
-        `无法连接本地辅助服务（${companionBase}），请先在本地运行 companion/server.py 或关闭本地代理模式。`,
+        `无法连接本地辅助服务（${companionBase}），请先在 companion 目录运行 uvicorn app:app --host 127.0.0.1 --port 8787，或关闭本地代理模式。`,
       );
     }
   }
@@ -361,4 +361,85 @@ export async function testLlmConnection(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+function extractModelIds(data: unknown): string[] {
+  if (!data || typeof data !== 'object') return [];
+  const rawList =
+    Array.isArray((data as { data?: unknown }).data)
+      ? (data as { data: unknown[] }).data
+      : Array.isArray((data as { models?: unknown }).models)
+        ? (data as { models: unknown[] }).models
+        : [];
+
+  const ids = new Set<string>();
+  for (const item of rawList) {
+    if (typeof item === 'string' && item.trim()) {
+      ids.add(item.trim());
+    } else if (item && typeof item === 'object') {
+      const candidate =
+        typeof (item as { id?: unknown }).id === 'string'
+          ? (item as { id: string }).id
+          : typeof (item as { name?: unknown }).name === 'string'
+            ? (item as { name: string }).name
+            : '';
+      if (candidate.trim()) ids.add(candidate.trim());
+    }
+  }
+  return Array.from(ids);
+}
+
+export async function fetchAvailableModels(settings: LlmSettings): Promise<string[]> {
+  const apiBaseUrl = settings.apiBaseUrl.trim().replace(/\/$/, '');
+  const apiKey = settings.apiKey.trim();
+
+  if (!apiBaseUrl) {
+    throw new Error('请先填写 API Base URL。');
+  }
+
+  let response: Response;
+  if (settings.useCompanionProxy) {
+    const companionBase = settings.companionUrl.trim().replace(/\/$/, '');
+    if (!companionBase) {
+      throw new Error('已开启本地代理转发，请先填写本地辅助服务地址。');
+    }
+    try {
+      response = await fetch(`${companionBase}/api/llm/models`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_base_url: apiBaseUrl, api_key: apiKey }),
+      });
+    } catch {
+      throw new Error(
+        `无法连接本地辅助服务（${companionBase}），请确认 companion 已启动。`,
+      );
+    }
+  } else {
+    const headers: Record<string, string> = {};
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    try {
+      response = await fetch(`${apiBaseUrl}/models`, {
+        method: 'GET',
+        headers,
+      });
+    } catch {
+      throw new Error(
+        '拉取模型列表失败（可能是跨域限制或网关未启动）。如使用本机 Magpie，请确认网关已启动或开启本地代理。',
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const raw = await response.text().catch(() => '');
+    throw new Error(formatHttpError(response.status, raw));
+  }
+
+  const data: unknown = await response.json();
+  const models = extractModelIds(data);
+  if (models.length === 0) {
+    throw new Error('接口已连通，但未返回可用模型列表，请手动输入模型 ID。');
+  }
+  return models;
 }

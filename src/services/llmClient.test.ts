@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_LLM_SETTINGS } from '../domain/tracks';
+import { DEFAULT_LLM_SETTINGS, PROVIDER_PRESETS } from '../domain/tracks';
 import type { LlmSettings } from '../domain/types';
 import {
   chatCompletion,
   chatCompletionJson,
   extractJsonFromText,
+  fetchAvailableModels,
   parseJsonBoundary,
 } from './llmClient';
 import {
@@ -130,6 +131,53 @@ describe('llmClient JSON extraction and boundary parsing', () => {
     await expect(
       chatCompletion(makeSettings(), [{ role: 'user', content: 'hi' }]),
     ).rejects.toThrow(/HTTP 401/);
+  });
+
+  it('fetches available models from Magpie direct /v1/models and via companion proxy', async () => {
+    expect(PROVIDER_PRESETS.magpie.apiBaseUrl).toBe('http://127.0.0.1:3425/v1');
+    expect(PROVIDER_PRESETS.magpie.defaultApiKey).toBe('magpie');
+
+    const directFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [{ id: 'deepseek/deepseek-chat' }, { id: 'claude/claude-sonnet-4-5' }],
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = directFetch;
+
+    const directModels = await fetchAvailableModels(
+      makeSettings({
+        providerPreset: 'magpie',
+        apiBaseUrl: PROVIDER_PRESETS.magpie.apiBaseUrl,
+        apiKey: 'magpie',
+      }),
+    );
+    expect(directModels).toEqual(['deepseek/deepseek-chat', 'claude/claude-sonnet-4-5']);
+    expect(directFetch.mock.calls[0][0]).toBe('http://127.0.0.1:3425/v1/models');
+
+    const proxyFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: [{ id: 'openai/gpt-4o' }],
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = proxyFetch;
+
+    const proxiedModels = await fetchAvailableModels(
+      makeSettings({
+        providerPreset: 'magpie',
+        apiBaseUrl: PROVIDER_PRESETS.magpie.apiBaseUrl,
+        apiKey: 'magpie',
+        useCompanionProxy: true,
+        companionUrl: 'http://127.0.0.1:8787/',
+      }),
+    );
+    expect(proxiedModels).toEqual(['openai/gpt-4o']);
+    expect(proxyFetch.mock.calls[0][0]).toBe('http://127.0.0.1:8787/api/llm/models');
   });
 });
 

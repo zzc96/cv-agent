@@ -17,6 +17,7 @@ from schemas import (
     FetchUrlRequest,
     HealthResponse,
     JdExtractResponse,
+    LlmModelsProxyRequest,
     LlmProxyRequest,
 )
 
@@ -95,6 +96,33 @@ async def llm_proxy(request: LlmProxyRequest) -> JSONResponse:
         return JSONResponse(
             status_code=502,
             content={"error": {"message": f"Upstream LLM request failed: {exc}"}},
+        )
+
+    try:
+        body = upstream.json()
+    except ValueError:
+        body = {"error": {"message": upstream.text or f"Upstream returned HTTP {upstream.status_code}"}}
+
+    return JSONResponse(status_code=upstream.status_code, content=body)
+
+
+@app.post("/api/llm/models")
+async def llm_models_proxy(request: LlmModelsProxyRequest) -> JSONResponse:
+    base_url = validate_http_url(request.api_base_url).rstrip("/")
+    target_url = f"{base_url}/models"
+
+    headers: dict[str, str] = {}
+    api_key = request.api_key.strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            upstream = await client.get(target_url, headers=headers)
+    except httpx.RequestError as exc:
+        return JSONResponse(
+            status_code=502,
+            content={"error": {"message": f"Upstream models request failed: {exc}"}},
         )
 
     try:

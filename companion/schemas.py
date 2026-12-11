@@ -20,6 +20,11 @@ class LlmProxyRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class LlmModelsProxyRequest(BaseModel):
+    api_base_url: str
+    api_key: str = ""
+
+
 class FetchUrlRequest(BaseModel):
     url: str
 
