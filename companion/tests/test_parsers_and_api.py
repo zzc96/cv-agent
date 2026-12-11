@@ -479,3 +479,85 @@ def test_llm_models_proxy_forwards_request(monkeypatch: pytest.MonkeyPatch) -> N
     assert captured["headers"] == {"Authorization": "Bearer magpie"}
 
 
+def test_zero_deps_proxy_end_to_end() -> None:
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import proxy_zero_deps
+
+    class FakeMagpieHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            body = json.dumps({"data": [{"id": "workbuddy/claude-sonnet"}]}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or "0")
+            _ = self.rfile.read(length)
+            body = json.dumps(
+                {"choices": [{"message": {"content": "OK"}}]}
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), FakeMagpieHandler)
+    proxy = ThreadingHTTPServer(("127.0.0.1", 0), proxy_zero_deps.CompanionProxyHandler)
+    t1 = threading.Thread(target=upstream.serve_forever, daemon=True)
+    t2 = threading.Thread(target=proxy.serve_forever, daemon=True)
+    t1.start()
+    t2.start()
+
+    try:
+        upstream_base = f"http://127.0.0.1:{upstream.server_address[1]}/v1"
+        proxy_base = f"http://127.0.0.1:{proxy.server_address[1]}"
+
+        health = httpx.get(f"{proxy_base}/health")
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
+
+        preflight = httpx.options(
+            f"{proxy_base}/api/llm/models",
+            headers={
+                "Origin": "https://zzc96.github.io",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("access-control-allow-origin") == "*"
+        assert preflight.headers.get("access-control-allow-private-network") == "true"
+
+        models_resp = httpx.post(
+            f"{proxy_base}/api/llm/models",
+            json={"api_base_url": upstream_base, "api_key": "magpie"},
+        )
+        assert models_resp.status_code == 200
+        assert models_resp.json() == {"data": [{"id": "workbuddy/claude-sonnet"}]}
+
+        chat_resp = httpx.post(
+            f"{proxy_base}/api/llm/proxy",
+            json={
+                "api_base_url": upstream_base,
+                "api_key": "magpie",
+                "payload": {"model": "workbuddy/claude-sonnet", "messages": []},
+            },
+        )
+        assert chat_resp.status_code == 200
+        assert chat_resp.json()["choices"][0]["message"]["content"] == "OK"
+    finally:
+        proxy.shutdown()
+        upstream.shutdown()
+        proxy.server_close()
+        upstream.server_close()
+
+
+
