@@ -1,0 +1,446 @@
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import app as companion_app
+from parsers import detect_login_or_waf_wall, detect_platform, parse_jd_html
+
+
+BOSS_HTML = """
+<!doctype html>
+<html>
+  <head>
+    <title>大模型Agent算法工程师 - 星河智能 - BOSS直聘</title>
+    <style>.hidden { display: none; }</style>
+    <script>window.__INIT__ = "ignore me";</script>
+  </head>
+  <body>
+    <header><a href="/login">登录/注册</a></header>
+    <div class="job-banner">
+      <div class="name">
+        <h1 class="job-name">大模型 Agent 算法工程师</h1>
+        <span class="salary">35-60K·16薪</span>
+      </div>
+      <span class="text-city">北京·海淀区</span>
+    </div>
+    <div class="sider-company">
+      <div class="company-info">
+        <a ka="job-detail-company_custompage" href="/gongsi/123.html">星河智能科技</a>
+      </div>
+    </div>
+    <div class="job-detail-section">
+      <div class="job-sec-text">
+        岗位职责：
+        1. 负责企业级多 Agent 编排引擎与 Tool Calling 规划能力研发，优化复杂任务拆解与执行稳定性；
+        2. 构建端到端评测体系（离线基准与线上坏例回放），持续降低幻觉与工具调用失败率；
+        3. 深入优化 RAG 检索召回、重排与上下文压缩链路，支持亿级知识库低延迟查询。
+        任职要求：
+        1. 熟练掌握 Python、PyTorch、vLLM 或 SGLang 推理部署；
+        2. 有大模型后训练（SFT/DPO/GRPO）或生产级 Agent 系统落地经验优先。
+      </div>
+    </div>
+    <noscript>请开启 JavaScript</noscript>
+  </body>
+</html>
+"""
+
+ZHILIAN_HTML = """
+<!doctype html>
+<html>
+  <head><title>NLP算法专家 - 智联招聘</title></head>
+  <body>
+    <div class="summary-plane">
+      <h1 class="summary-plane__title">NLP 算法专家</h1>
+      <span class="summary-plane__salary">40-65K</span>
+      <div class="summary-plane__info">上海·浦东新区 | 5-10年 | 硕士</div>
+    </div>
+    <div class="company">
+      <a class="company__title">云帆数科</a>
+    </div>
+    <div class="describtion__detail-content">
+      职责描述：
+      1. 主导垂直领域大语言模型预训练、指令微调与对齐工作；
+      2. 设计高质量合成数据管线与自动化评测基准，提升复杂推理与结构化输出准确率；
+      3. 与工程团队协作推进量化压缩与分布式推理上线，控制线上 P99 延迟。
+    </div>
+  </body>
+</html>
+"""
+
+JOB51_HTML = """
+<!doctype html>
+<html>
+  <head><title>推荐算法工程师 - 前程无忧</title></head>
+  <body>
+    <div class="cn">
+      <h1>机器学习/推荐算法工程师</h1>
+      <strong>30-50K</strong>
+      <p class="cname"><a href="/co/99.html">极光电商</a></p>
+      <p class="msg">杭州-余杭区 | 3-5年经验 | 本科</p>
+    </div>
+    <div class="bmsg job_msg">
+      职位信息：
+      1. 负责首页信息流召回、粗排与精排模型迭代，优化 CTR/CVR 与 GMV；
+      2. 探索多目标学习、序列建模（DIN/DIEN/BST）及大模型特征增强在推荐场景的落地；
+      3. 具备扎实的特征工程、A/B 实验分析与 Spark/Flink 大规模数据处理能力。
+    </div>
+  </body>
+</html>
+"""
+
+LAGOU_HTML = """
+<!doctype html>
+<html>
+  <head><title>LLM应用开发工程师 - 拉勾招聘</title></head>
+  <body>
+    <div class="job-name"><span class="name">LLM 应用开发工程师</span></div>
+    <span class="salary">28k-45k</span>
+    <div class="job_company"><em class="fl-cn">量子协作</em></div>
+    <div class="work_addr">深圳 - 南山区</div>
+    <div class="job-detail">
+      工作职责：
+      1. 设计并落地企业知识库问答与工作流编排平台，负责 Prompt 工程与 Function Calling 集成；
+      2. 建立线上可观测指标，持续分析 badcase 并迭代检索增强策略。
+    </div>
+  </body>
+</html>
+"""
+
+LIEPIN_HTML = """
+<!doctype html>
+<html>
+  <head><title>AI基础设施与推理优化工程师 - 猎聘</title></head>
+  <body>
+    <div class="name-box">
+      <span class="name">大模型推理优化工程师</span>
+      <span class="salary">45-70k·15薪</span>
+    </div>
+    <div class="company-info-container"><div class="name">深蓝算力</div></div>
+    <div class="job-properties"><span>北京-朝阳区</span></div>
+    <div class="job-intro-container">
+      <dd data-selector="job-intro-content">
+        职位介绍：
+        1. 负责 vLLM / TensorRT-LLM 推理引擎性能调优，提升吞吐并降低显存占用；
+        2. 熟悉 CUDA、KV Cache 压缩、FP8/INT4 量化以及多机多卡并行推理架构。
+      </dd>
+    </div>
+  </body>
+</html>
+"""
+
+JSON_LD_GENERIC_HTML = """
+<!doctype html>
+<html>
+  <head>
+    <title>Staff Applied Scientist - Example Careers</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": "Senior LLM Application Engineer",
+        "hiringOrganization": {
+          "@type": "Organization",
+          "name": "Acme AI Labs"
+        },
+        "jobLocation": {
+          "@type": "Place",
+          "address": {
+            "@type": "PostalAddress",
+            "addressLocality": "Beijing",
+            "addressRegion": "Chaoyang"
+          }
+        },
+        "baseSalary": {
+          "@type": "MonetaryAmount",
+          "currency": "CNY",
+          "value": {
+            "@type": "QuantitativeValue",
+            "minValue": 40000,
+            "maxValue": 65000,
+            "unitText": "MONTH"
+          }
+        },
+        "description": "<p>Build production RAG and agent workflows with strict evaluation gates.</p><p>Collaborate with product and infrastructure teams to ship reliable LLM features.</p>"
+      }
+    </script>
+  </head>
+  <body>
+    <main><h1>Senior LLM Application Engineer</h1></main>
+  </body>
+</html>
+"""
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://www.zhipin.com/job_detail/abc.html", "boss"),
+        ("https://m.zhipin.com/job/123", "boss"),
+        ("https://jobs.zhaopin.com/CC123.htm", "zhilian"),
+        ("https://jobs.51job.com/hangzhou/12345.html", "51job"),
+        ("https://www.lagou.com/wn/jobs/999.html", "lagou"),
+        ("https://www.liepin.com/job/19555.shtml", "liepin"),
+        ("https://careers.example.com/jobs/42", "other"),
+    ],
+)
+def test_detect_platform(url: str, expected: str) -> None:
+    assert detect_platform(url) == expected
+
+
+def test_parse_boss_jd() -> None:
+    result = parse_jd_html(BOSS_HTML, "https://www.zhipin.com/job_detail/abc.html")
+    assert result.ok is True
+    assert result.blocked_reason is None
+    assert result.platform == "boss"
+    assert result.title == "大模型 Agent 算法工程师"
+    assert result.company == "星河智能科技"
+    assert result.salary == "35-60K·16薪"
+    assert result.location == "北京·海淀区"
+    assert "多 Agent 编排引擎" in result.raw_text
+    assert "ignore me" not in result.raw_text
+    assert "请开启 JavaScript" not in result.raw_text
+
+
+def test_parse_zhilian_jd() -> None:
+    result = parse_jd_html(ZHILIAN_HTML, "https://jobs.zhaopin.com/CC123.htm")
+    assert result.ok is True
+    assert result.platform == "zhilian"
+    assert result.title == "NLP 算法专家"
+    assert result.company == "云帆数科"
+    assert result.salary == "40-65K"
+    assert "上海·浦东新区" in result.location
+    assert "指令微调与对齐" in result.raw_text
+
+
+def test_parse_51job_jd() -> None:
+    result = parse_jd_html(JOB51_HTML, "https://jobs.51job.com/hangzhou/12345.html")
+    assert result.ok is True
+    assert result.platform == "51job"
+    assert result.title == "机器学习/推荐算法工程师"
+    assert result.company == "极光电商"
+    assert result.salary == "30-50K"
+    assert "杭州-余杭区" in result.location
+    assert "召回、粗排与精排模型" in result.raw_text
+
+
+def test_parse_lagou_and_liepin_jd() -> None:
+    lagou = parse_jd_html(LAGOU_HTML, "https://www.lagou.com/wn/jobs/999.html")
+    assert lagou.ok is True
+    assert lagou.platform == "lagou"
+    assert lagou.title == "LLM 应用开发工程师"
+    assert lagou.company == "量子协作"
+    assert lagou.salary == "28k-45k"
+    assert "企业知识库问答" in lagou.raw_text
+
+    liepin = parse_jd_html(LIEPIN_HTML, "https://www.liepin.com/job/19555.shtml")
+    assert liepin.ok is True
+    assert liepin.platform == "liepin"
+    assert liepin.title == "大模型推理优化工程师"
+    assert liepin.company == "深蓝算力"
+    assert liepin.salary == "45-70k·15薪"
+    assert "TensorRT-LLM" in liepin.raw_text
+
+
+def test_parse_generic_json_ld_job_posting() -> None:
+    result = parse_jd_html(JSON_LD_GENERIC_HTML, "https://careers.example.com/jobs/42")
+    assert result.ok is True
+    assert result.blocked_reason is None
+    assert result.platform == "other"
+    assert result.title == "Senior LLM Application Engineer"
+    assert result.company == "Acme AI Labs"
+    assert result.salary == "CNY 40000-65000/MONTH"
+    assert result.location == "Beijing Chaoyang"
+    assert "Build production RAG and agent workflows" in result.raw_text
+
+
+@pytest.mark.parametrize(
+    ("html", "url"),
+    [
+        (
+            "<html><head><title>安全验证</title></head><body><p>请拖动滑块完成安全验证</p></body></html>",
+            "https://www.zhipin.com/web/user/safe/verify-slider",
+        ),
+        (
+            "<html><head><title>请登录 - 智联招聘</title></head><body><div>请登录后查看完整职位描述</div></body></html>",
+            "https://jobs.zhaopin.com/CC123.htm",
+        ),
+        (
+            "<html><head><title>前程无忧</title></head><body><div id='security-check'>请完成滑动验证以继续访问</div></body></html>",
+            "https://jobs.51job.com/all/123.html",
+        ),
+        (
+            "<html><body>   </body></html>",
+            "https://www.zhipin.com/job_detail/empty.html",
+        ),
+    ],
+)
+def test_login_or_waf_wall_detection(html: str, url: str) -> None:
+    assert detect_login_or_waf_wall(html, url) == "login_or_waf_required"
+    parsed = parse_jd_html(html, url)
+    assert parsed.ok is False
+    assert parsed.blocked_reason == "login_or_waf_required"
+    assert parsed.raw_text == ""
+
+
+def test_health_endpoint_contract() -> None:
+    client = TestClient(companion_app.app)
+    resp = client.get("/health", headers={"Origin": "https://zzc96.github.io"})
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "*"
+    data = resp.json()
+    assert data["status"] == "ok"
+    assert isinstance(data["playwright_available"], bool)
+    assert data["browser_open"] is False
+    assert data["current_url"] is None
+
+
+def _make_mock_async_client(handler: Any) -> type[httpx.AsyncClient]:
+    transport = httpx.MockTransport(handler)
+
+    class _MockAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    return _MockAsyncClient
+
+
+@pytest.mark.parametrize("bad_url", ["file:///etc/passwd", "ftp://example.com/v1", "javascript:alert(1)", "not-a-url"])
+def test_llm_proxy_rejects_non_http_schemes(bad_url: str) -> None:
+    client = TestClient(companion_app.app)
+    resp = client.post(
+        "/api/llm/proxy",
+        json={"api_base_url": bad_url, "api_key": "sk-test", "payload": {"model": "demo"}},
+    )
+    assert resp.status_code == 400
+
+
+def test_llm_proxy_forwards_valid_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["auth"] = request.headers.get("authorization")
+        captured["body"] = request.content.decode("utf-8")
+        return httpx.Response(
+            200,
+            json={"id": "chatcmpl-1", "choices": [{"message": {"role": "assistant", "content": "ok"}}]},
+        )
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", _make_mock_async_client(handler))
+    client = TestClient(companion_app.app)
+    resp = client.post(
+        "/api/llm/proxy",
+        json={
+            "api_base_url": "https://api.deepseek.com/v1/",
+            "api_key": "sk-secret",
+            "payload": {"model": "deepseek-chat", "messages": [{"role": "user", "content": "hi"}]},
+        },
+    )
+
+    assert resp.status_code == 200
+    assert captured["url"] == "https://api.deepseek.com/v1/chat/completions"
+    assert captured["auth"] == "Bearer sk-secret"
+    assert '"deepseek-chat"' in captured["body"]
+    assert resp.json()["id"] == "chatcmpl-1"
+
+
+def test_llm_proxy_omits_auth_when_api_key_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", _make_mock_async_client(handler))
+    client = TestClient(companion_app.app)
+    resp = client.post(
+        "/api/llm/proxy",
+        json={"api_base_url": "http://127.0.0.1:11434/v1", "api_key": "", "payload": {"model": "qwen2.5"}},
+    )
+    assert resp.status_code == 200
+    assert captured["auth"] is None
+
+
+def test_fetch_jd_url_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=BOSS_HTML, request=request)
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", _make_mock_async_client(handler))
+    client = TestClient(companion_app.app)
+    resp = client.post("/api/jd/fetch-url", json={"url": "https://www.zhipin.com/job_detail/abc.html"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is True
+    assert data["platform"] == "boss"
+    assert data["title"] == "大模型 Agent 算法工程师"
+    assert data["company"] == "星河智能科技"
+    assert data["blocked_reason"] is None
+
+
+@pytest.mark.parametrize("status_code", [401, 403, 429])
+def test_fetch_jd_url_blocked_http_status(monkeypatch: pytest.MonkeyPatch, status_code: int) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, text="Forbidden", request=request)
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", _make_mock_async_client(handler))
+    client = TestClient(companion_app.app)
+    resp = client.post("/api/jd/fetch-url", json={"url": "https://www.zhipin.com/job_detail/blocked.html"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["platform"] == "boss"
+    assert data["blocked_reason"] == "login_or_waf_required"
+
+
+def test_fetch_jd_url_rejects_non_http_scheme() -> None:
+    client = TestClient(companion_app.app)
+    resp = client.post("/api/jd/fetch-url", json={"url": "file:///etc/hosts"})
+    assert resp.status_code == 400
+
+
+def test_browser_extract_when_no_browser_open() -> None:
+    client = TestClient(companion_app.app)
+    resp = client.post("/api/jd/browser/extract")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["ok"] is False
+    assert data["blocked_reason"] == "browser_not_open"
+
+
+def test_browser_open_without_playwright_and_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(companion_app.browser_manager, "is_playwright_available", lambda: False)
+    client = TestClient(companion_app.app)
+
+    open_resp = client.post("/api/jd/browser/open", json={"url": "https://www.zhipin.com"})
+    assert open_resp.status_code == 200
+    open_data = open_resp.json()
+    assert open_data["ok"] is False
+    assert open_data["browser_open"] is False
+    assert "Playwright" in open_data["message"]
+
+    close_resp = client.post("/api/jd/browser/close")
+    assert close_resp.status_code == 200
+    close_data = close_resp.json()
+    assert close_data["ok"] is True
+    assert close_data["browser_open"] is False
+
+
+def test_private_network_access_preflight_header() -> None:
+    client = TestClient(companion_app.app)
+    resp = client.options(
+        "/health",
+        headers={
+            "Origin": "https://zzc96.github.io",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Private-Network": "true",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "*"
+    assert resp.headers.get("access-control-allow-private-network") == "true"
+

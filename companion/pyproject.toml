@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cv-agent-companion"
+version = "0.1.0"
+description = "Optional local companion server for cv-agent (LLM CORS proxy and JD extraction)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi>=0.115",
+  "starlette>=0.46",
+  "uvicorn>=0.32",
+  "httpx>=0.27",
+  "beautifulsoup4>=4.12",
+  "pydantic>=2.9",
+]
+
+[project.optional-dependencies]
+browser = [
+  "playwright>=1.49",
+]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["app.py", "schemas.py", "parsers.py", "browser_session.py"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

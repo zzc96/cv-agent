@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+Platform = Literal["boss", "zhilian", "51job", "lagou", "liepin", "other"]
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+    playwright_available: bool
+    browser_open: bool
+    current_url: str | None = None
+
+
+class LlmProxyRequest(BaseModel):
+    api_base_url: str
+    api_key: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class FetchUrlRequest(BaseModel):
+    url: str
+
+
+class BrowserOpenRequest(BaseModel):
+    url: str | None = None
+
+
+class BrowserStateResponse(BaseModel):
+    ok: bool
+    browser_open: bool
+    current_url: str | None = None
+    message: str
+
+
+class JdExtractResponse(BaseModel):
+    ok: bool
+    platform: Platform
+    source_url: str
+    title: str
+    company: str
+    salary: str
+    location: str
+    raw_text: str
+    blocked_reason: str | None = None
