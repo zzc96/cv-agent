@@ -1,3 +1,4 @@
+import { createDefaultLayoutProfile, normalizeLayoutProfile } from '../domain/layoutDefaults';
 import { lintProjectDraft } from '../domain/realismCheck';
 import { DEFAULT_LLM_SETTINGS } from '../domain/tracks';
 import type {
@@ -10,11 +11,13 @@ import type {
   ProjectItem,
   ProjectStructuredDraft,
   ResumeDoc,
+  ResumeLayoutProfile,
   TailoredSummaryDiff,
   TargetTrackId,
   WorkspaceState,
   WorkspaceStep,
 } from '../domain/types';
+import { extractLayoutFromText } from '../services/layoutExtractor';
 
 export const STORAGE_KEY = 'cv_agent_workspace_v1';
 
@@ -22,7 +25,14 @@ export type WorkspaceAction =
   | { type: 'UPDATE_SETTINGS'; patch: Partial<LlmSettings> }
   | { type: 'SET_STEP'; step: WorkspaceStep }
   | { type: 'SET_TRACK'; track: TargetTrackId }
-  | { type: 'SET_ORIGINAL_RESUME'; resume: ResumeDoc; projects: ProjectItem[] }
+  | {
+      type: 'SET_ORIGINAL_RESUME';
+      resume: ResumeDoc;
+      projects: ProjectItem[];
+      layoutProfile?: ResumeLayoutProfile;
+    }
+  | { type: 'SET_LAYOUT_PROFILE'; layoutProfile: ResumeLayoutProfile }
+  | { type: 'UPDATE_LAYOUT_PROFILE'; patch: Partial<ResumeLayoutProfile> }
   | { type: 'UPDATE_RESUME_PROFILE'; patch: Partial<ResumeDoc['profile']> }
   | { type: 'UPDATE_RESUME_DOC'; patch: Partial<Omit<ResumeDoc, 'profile'>> }
   | { type: 'ADD_JD'; jd: JobDescription; select?: boolean }
@@ -68,6 +78,7 @@ export function createInitialState(): WorkspaceState {
     targetTrack: 'llm_app',
     settings: { ...DEFAULT_LLM_SETTINGS },
     originalResume: null,
+    layoutProfile: createDefaultLayoutProfile(),
     jds: [],
     activeJdId: null,
     projects: [],
@@ -317,6 +328,15 @@ export function createDemoState(): WorkspaceState {
     targetTrack: 'agent',
     settings: { ...DEFAULT_LLM_SETTINGS },
     originalResume: demoResume,
+    layoutProfile: {
+      ...createDefaultLayoutProfile(),
+      sourceFormat: 'markdown',
+      sourceFileName: 'linyu_resume_demo.md',
+      detectedNotes: [
+        '演示简历采用单栏技术版式：个人总结 → 专业技能 → 工作经历 → 核心项目经历 → 教育背景 → 补充信息',
+        '上传你自己的 .docx / .pdf / .md 简历后会自动提取原版字体、主题色、分栏与模块顺序',
+      ],
+    },
     jds: [demoJd],
     activeJdId: demoJd.id,
     projects,
@@ -352,12 +372,38 @@ export function workspaceReducer(
         targetTrack: action.track,
       };
 
-    case 'SET_ORIGINAL_RESUME':
+    case 'SET_ORIGINAL_RESUME': {
+      const nextLayoutProfile = action.layoutProfile
+        ? normalizeLayoutProfile(action.layoutProfile)
+        : state.layoutProfile.sourceFormat === 'unknown'
+          ? extractLayoutFromText(action.resume.rawText)
+          : state.layoutProfile;
       return {
         ...state,
         originalResume: action.resume,
+        layoutProfile: nextLayoutProfile,
         projects: action.projects,
         tailoredDiff: null,
+      };
+    }
+
+    case 'SET_LAYOUT_PROFILE':
+      return {
+        ...state,
+        layoutProfile: normalizeLayoutProfile(action.layoutProfile),
+      };
+
+    case 'UPDATE_LAYOUT_PROFILE':
+      return {
+        ...state,
+        layoutProfile: normalizeLayoutProfile({
+          ...state.layoutProfile,
+          ...action.patch,
+          sectionTitles: {
+            ...state.layoutProfile.sectionTitles,
+            ...(action.patch.sectionTitles ?? {}),
+          },
+        }),
       };
 
     case 'UPDATE_RESUME_PROFILE':
@@ -552,6 +598,7 @@ export function workspaceReducer(
       return {
         ...base,
         ...action.state,
+        layoutProfile: normalizeLayoutProfile(action.state.layoutProfile),
         settings: {
           ...base.settings,
           ...action.state.settings,
@@ -586,6 +633,7 @@ export function loadWorkspaceState(): WorkspaceState {
     return {
       ...fallback,
       ...parsed,
+      layoutProfile: normalizeLayoutProfile(parsed.layoutProfile),
       settings: {
         ...DEFAULT_LLM_SETTINGS,
         ...(parsed.settings ?? {}),

@@ -171,12 +171,42 @@ export interface TailoredSummaryDiff {
   changeNotes: string[];
 }
 
+export type ResumeSourceFormat = 'docx' | 'pdf' | 'markdown' | 'text' | 'unknown';
+
+export type ResumeSectionId = 'summary' | 'skills' | 'work' | 'projects' | 'education' | 'extra';
+
+export type LayoutHeaderStyle = 'split' | 'center' | 'left';
+export type LayoutColumnMode = 'single' | 'two_column';
+export type LayoutDividerStyle = 'underline' | 'left_bar' | 'band' | 'minimal';
+export type LayoutFontFamily = 'sans' | 'serif';
+export type LayoutDensity = 'compact' | 'standard' | 'spacious';
+
+export interface ResumeLayoutProfile {
+  sourceFormat: ResumeSourceFormat;
+  sourceFileName: string;
+  sectionOrder: ResumeSectionId[];
+  sectionTitles: Record<ResumeSectionId, string>;
+  columnMode: LayoutColumnMode;
+  sidebarSections: ResumeSectionId[];
+  headerStyle: LayoutHeaderStyle;
+  dividerStyle: LayoutDividerStyle;
+  accentColor: string;
+  fontFamily: LayoutFontFamily;
+  density: LayoutDensity;
+  bulletSymbol: string;
+  markdownHeadingPrefix: string;
+  preservedDocxAvailable: boolean;
+  preservedPdfAvailable: boolean;
+  detectedNotes: string[];
+}
+
 export interface WorkspaceState {
   version: number;
   activeStep: WorkspaceStep;
   targetTrack: TargetTrackId;
   settings: LlmSettings;
   originalResume: ResumeDoc | null;
+  layoutProfile: ResumeLayoutProfile;
   jds: JobDescription[];
   activeJdId: string | null;
   projects: ProjectItem[];

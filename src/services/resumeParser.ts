@@ -1,34 +1,20 @@
 /// <reference types="vite/client" />
-import type { EducationEntry, ProjectItem, ResumeDoc, WorkEntry } from '../domain/types';
+import type {
+  EducationEntry,
+  ProjectItem,
+  ResumeDoc,
+  ResumeLayoutProfile,
+  WorkEntry,
+} from '../domain/types';
+import {
+  detectSectionKeyFromHeading,
+  extractLayoutFromDocxBuffer,
+  extractLayoutFromPdfDocument,
+  extractLayoutFromText,
+} from './layoutExtractor';
+import { clearOriginalSourceFile, saveOriginalSourceFile } from './sourceFileStore';
 
 type SectionKey = 'header' | 'summary' | 'skills' | 'education' | 'work' | 'projects' | 'extra';
-
-const SECTION_HEADING_PATTERNS: Array<{ key: SectionKey; regex: RegExp }> = [
-  {
-    key: 'summary',
-    regex: /^(?:个人总结|自我评价|个人优势|核心优势|职业概述|个人简介|summary|profile|about\s*me)$/i,
-  },
-  {
-    key: 'skills',
-    regex: /^(?:专业技能|技术栈|技能清单|核心技能|掌握技能|技能特长|skills|technical\s*skills)$/i,
-  },
-  {
-    key: 'education',
-    regex: /^(?:教育背景|教育经历|学历背景|学术背景|education)$/i,
-  },
-  {
-    key: 'work',
-    regex: /^(?:工作经历|工作经验|实习经历|工作与实习|职业经历|work\s*experience|experience|employment)$/i,
-  },
-  {
-    key: 'projects',
-    regex: /^(?:项目经历|项目经验|核心项目|代表项目|项目实践|科研项目|projects|project\s*experience)$/i,
-  },
-  {
-    key: 'extra',
-    regex: /^(?:荣誉奖项|获奖情况|论文专利|开源贡献|开源项目|证书与奖项|其他信息|publications|awards|certifications)$/i,
-  },
-];
 
 const DATE_RANGE_REGEX =
   /(?:19|20)\d{2}\s*[./\-年]\s*(?:0?[1-9]|1[0-2])(?:\s*月)?\s*(?:[-–—~～至到]+\s*(?:(?:19|20)\d{2}\s*[./\-年]\s*(?:0?[1-9]|1[0-2])(?:\s*月)?|至今|现在|present|now))|(?:19|20)\d{2}\s*[-–—~～至到]\s*(?:(?:19|20)\d{2}|至今|现在|present|now)/i;
@@ -38,28 +24,56 @@ const BULLET_PREFIX_REGEX = /^(?:[-•*·▪●○◆▸►]|\(\d+\)|（\d+）)\
 const DETAIL_LABEL_REGEX =
   /^(?:项目背景|背景|业务背景|核心职责|职责|主要工作|架构|技术架构|技术方案|方案|核心难点|难点|挑战|优化|量化成果|成果|效果|业绩|收益|技术栈|使用技术|关键词|结果|产出)\s*[：:]/;
 
-export async function extractTextFromFile(file: File): Promise<string> {
+export async function extractResumeFromFile(file: File): Promise<{
+  rawText: string;
+  layoutProfile: ResumeLayoutProfile;
+}> {
   const lowerName = file.name.toLowerCase();
 
-  if (lowerName.endsWith('.md') || lowerName.endsWith('.txt') || file.type.startsWith('text/')) {
-    return (await file.text()).trim();
+  if (
+    lowerName.endsWith('.md') ||
+    lowerName.endsWith('.markdown') ||
+    lowerName.endsWith('.txt') ||
+    file.type.startsWith('text/')
+  ) {
+    const rawText = (await file.text()).trim();
+    await clearOriginalSourceFile();
+    const format = lowerName.endsWith('.md') || lowerName.endsWith('.markdown') ? 'markdown' : 'text';
+    const layoutProfile = extractLayoutFromText(rawText, { format, fileName: file.name });
+    return { rawText, layoutProfile };
   }
 
   if (lowerName.endsWith('.docx')) {
-    const mammoth = await import('mammoth');
-    const arrayBuffer = await file.arrayBuffer();
-    const result = await mammoth.extractRawText({ arrayBuffer });
-    return result.value.trim();
+    const [mammoth, arrayBuffer] = await Promise.all([import('mammoth'), file.arrayBuffer()]);
+    await saveOriginalSourceFile({
+      name: file.name,
+      mimeType:
+        file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      format: 'docx',
+      buffer: arrayBuffer,
+    });
+    const result = await mammoth.extractRawText({ arrayBuffer: arrayBuffer.slice(0) });
+    const rawText = result.value.trim();
+    const layoutProfile = await extractLayoutFromDocxBuffer(arrayBuffer, file.name, rawText);
+    return { rawText, layoutProfile };
   }
 
   if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
-    const [pdfjs, workerModule] = await Promise.all([
+    const [pdfjs, workerModule, arrayBuffer] = await Promise.all([
       import('pdfjs-dist'),
       import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+      file.arrayBuffer(),
     ]);
     pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
 
-    const data = new Uint8Array(await file.arrayBuffer());
+    await saveOriginalSourceFile({
+      name: file.name,
+      mimeType: file.type || 'application/pdf',
+      format: 'pdf',
+      buffer: arrayBuffer,
+    });
+
+    const data = new Uint8Array(arrayBuffer.slice(0));
     const loadingTask = pdfjs.getDocument({ data });
     const pdf = await loadingTask.promise;
 
@@ -80,7 +94,8 @@ export async function extractTextFromFile(file: File): Promise<string> {
           currentLine = item.str;
         } else {
           if (currentLine && item.str && !currentLine.endsWith(' ') && !item.str.startsWith(' ')) {
-            currentLine += /^[A-Za-z0-9]/.test(item.str) && /[A-Za-z0-9]$/.test(currentLine) ? ' ' : '';
+            currentLine +=
+              /^[A-Za-z0-9]/.test(item.str) && /[A-Za-z0-9]$/.test(currentLine) ? ' ' : '';
           }
           currentLine += item.str;
         }
@@ -98,34 +113,21 @@ export async function extractTextFromFile(file: File): Promise<string> {
       pageTexts.push(lines.join('\n'));
     }
 
-    return pageTexts.join('\n\n').trim();
+    const rawText = pageTexts.join('\n\n').trim();
+    const layoutProfile = await extractLayoutFromPdfDocument(pdf, file.name, rawText);
+    return { rawText, layoutProfile };
   }
 
   throw new Error('暂不支持该文件格式，请上传 .pdf、.docx、.md 或 .txt 简历文件。');
 }
 
-function normalizeHeadingCandidate(line: string): string {
-  return line
-    .trim()
-    .replace(/^#{1,6}\s*/, '')
-    .replace(/^[\[【(（]\s*/, '')
-    .replace(/\s*[\]】)）]$/, '')
-    .replace(/[：:]\s*$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+export async function extractTextFromFile(file: File): Promise<string> {
+  const { rawText } = await extractResumeFromFile(file);
+  return rawText;
 }
 
 function detectSectionHeading(line: string): SectionKey | null {
-  const trimmed = line.trim();
-  if (!trimmed || trimmed.length > 36) return null;
-  if (BULLET_PREFIX_REGEX.test(trimmed)) return null;
-  const candidate = normalizeHeadingCandidate(trimmed);
-  for (const entry of SECTION_HEADING_PATTERNS) {
-    if (entry.regex.test(candidate)) {
-      return entry.key;
-    }
-  }
-  return null;
+  return detectSectionKeyFromHeading(line);
 }
 
 function extractDateRange(line: string): { period: string; rest: string } {

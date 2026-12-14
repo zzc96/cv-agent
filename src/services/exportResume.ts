@@ -1,6 +1,16 @@
-import type { ProjectItem, ProjectStructuredDraft, WorkspaceState } from '../domain/types';
+import { normalizeLayoutProfile } from '../domain/layoutDefaults';
+import type {
+  ProjectItem,
+  ProjectStructuredDraft,
+  ResumeSectionId,
+  WorkspaceState,
+} from '../domain/types';
 
-export function formatStructuredDraftToMarkdown(draft: ProjectStructuredDraft): string {
+export function formatStructuredDraftToMarkdown(
+  draft: ProjectStructuredDraft,
+  bulletSymbol = '-',
+): string {
+  const bullet = bulletSymbol.trim() || '-';
   const lines: string[] = [];
 
   if (draft.background.trim()) {
@@ -13,14 +23,14 @@ export function formatStructuredDraftToMarkdown(draft: ProjectStructuredDraft): 
   if (challenges.length > 0) {
     lines.push('**核心难点与工程权衡**：');
     for (const challenge of challenges) {
-      lines.push(`- ${challenge}`);
+      lines.push(`${bullet} ${challenge}`);
     }
   }
   const outcomes = draft.outcomes.map((o) => o.trim()).filter(Boolean);
   if (outcomes.length > 0) {
     lines.push('**量化成果**：');
     for (const outcome of outcomes) {
-      lines.push(`- ${outcome}`);
+      lines.push(`${bullet} ${outcome}`);
     }
   }
   const techStack = draft.techStack.map((t) => t.trim()).filter(Boolean);
@@ -48,8 +58,25 @@ export function buildProjectDiffSummary(project: ProjectItem): {
   return { before, after, changed };
 }
 
+function formatSectionHeading(title: string, prefix: string): string {
+  if (prefix === '【') {
+    return `【${title}】`;
+  }
+  if (!prefix) {
+    return `## ${title}`;
+  }
+  if (prefix === '##' || prefix === '###') {
+    return `${prefix} ${title}`;
+  }
+  return `${prefix}${title}`;
+}
+
 export function renderResumeMarkdown(state: WorkspaceState): string {
   const resume = state.originalResume;
+  const layout = normalizeLayoutProfile(state.layoutProfile);
+  const bullet = layout.bulletSymbol.trim() || '-';
+  const headingPrefix = layout.markdownHeadingPrefix;
+  const titles = layout.sectionTitles;
   const sections: string[] = [];
 
   if (resume) {
@@ -69,54 +96,79 @@ export function renderResumeMarkdown(state: WorkspaceState): string {
     sections.push('# 个人简历');
   }
 
-  const summary =
-    state.tailoredDiff?.updatedSummary.trim() || resume?.profile.summary.trim() || '';
-  if (summary) {
-    sections.push(`## 个人总结\n\n${summary}`);
-  }
+  const renderSection = (sectionId: ResumeSectionId): string | null => {
+    switch (sectionId) {
+      case 'summary': {
+        const summary =
+          state.tailoredDiff?.updatedSummary.trim() || resume?.profile.summary.trim() || '';
+        if (!summary) return null;
+        return `${formatSectionHeading(titles.summary, headingPrefix)}\n\n${summary}`;
+      }
 
-  const skills =
-    state.tailoredDiff && state.tailoredDiff.updatedSkills.length > 0
-      ? state.tailoredDiff.updatedSkills
-      : resume?.skills ?? [];
-  if (skills.length > 0) {
-    sections.push(`## 专业技能\n\n${skills.join(' · ')}`);
-  }
+      case 'skills': {
+        const skills =
+          state.tailoredDiff && state.tailoredDiff.updatedSkills.length > 0
+            ? state.tailoredDiff.updatedSkills
+            : resume?.skills ?? [];
+        if (skills.length === 0) return null;
+        return `${formatSectionHeading(titles.skills, headingPrefix)}\n\n${skills.join(' · ')}`;
+      }
 
-  if (resume && resume.workExperiences.length > 0) {
-    const workBlocks = resume.workExperiences.map((w) => {
-      const headingParts = [w.company, w.role, w.period].map((s) => s.trim()).filter(Boolean);
-      const body = w.summary.trim();
-      return body ? `### ${headingParts.join(' | ')}\n\n${body}` : `### ${headingParts.join(' | ')}`;
-    });
-    sections.push(`## 工作经历\n\n${workBlocks.join('\n\n')}`);
-  }
+      case 'work': {
+        if (!resume || resume.workExperiences.length === 0) return null;
+        const workBlocks = resume.workExperiences.map((w) => {
+          const headingParts = [w.company, w.role, w.period].map((s) => s.trim()).filter(Boolean);
+          const body = w.summary.trim();
+          return body
+            ? `### ${headingParts.join(' | ')}\n\n${body}`
+            : `### ${headingParts.join(' | ')}`;
+        });
+        return `${formatSectionHeading(titles.work, headingPrefix)}\n\n${workBlocks.join('\n\n')}`;
+      }
 
-  const keptProjects = state.projects.filter((project) => project.decision === 'keep');
-  if (keptProjects.length > 0) {
-    const projectBlocks = keptProjects.map((project) => {
-      const meta = [project.companyOrContext, project.role, project.period]
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const heading = meta.length > 0 ? `### ${project.name}（${meta.join(' | ')}）` : `### ${project.name}`;
-      const body = project.optimizedDraft
-        ? formatStructuredDraftToMarkdown(project.optimizedDraft)
-        : project.originalText.trim() || project.userHint.trim();
-      return body ? `${heading}\n\n${body}` : heading;
-    });
-    sections.push(`## 核心项目经历\n\n${projectBlocks.join('\n\n')}`);
-  }
+      case 'projects': {
+        const keptProjects = state.projects.filter((project) => project.decision === 'keep');
+        if (keptProjects.length === 0) return null;
+        const projectBlocks = keptProjects.map((project) => {
+          const meta = [project.companyOrContext, project.role, project.period]
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const heading =
+            meta.length > 0 ? `### ${project.name}（${meta.join(' | ')}）` : `### ${project.name}`;
+          const body = project.optimizedDraft
+            ? formatStructuredDraftToMarkdown(project.optimizedDraft, bullet)
+            : project.originalText.trim() || project.userHint.trim();
+          return body ? `${heading}\n\n${body}` : heading;
+        });
+        return `${formatSectionHeading(titles.projects, headingPrefix)}\n\n${projectBlocks.join('\n\n')}`;
+      }
 
-  if (resume && resume.education.length > 0) {
-    const eduLines = resume.education.map((e) => {
-      const head = [e.school, e.major, e.degree, e.period].map((s) => s.trim()).filter(Boolean).join(' | ');
-      return e.highlights.trim() ? `- **${head}**\n  ${e.highlights.trim()}` : `- **${head}**`;
-    });
-    sections.push(`## 教育背景\n\n${eduLines.join('\n')}`);
-  }
+      case 'education': {
+        if (!resume || resume.education.length === 0) return null;
+        const eduLines = resume.education.map((e) => {
+          const head = [e.school, e.major, e.degree, e.period]
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .join(' | ');
+          return e.highlights.trim()
+            ? `${bullet} **${head}**\n  ${e.highlights.trim()}`
+            : `${bullet} **${head}**`;
+        });
+        return `${formatSectionHeading(titles.education, headingPrefix)}\n\n${eduLines.join('\n')}`;
+      }
 
-  if (resume && resume.extraNotes.trim()) {
-    sections.push(`## 补充信息\n\n${resume.extraNotes.trim()}`);
+      case 'extra': {
+        if (!resume || !resume.extraNotes.trim()) return null;
+        return `${formatSectionHeading(titles.extra, headingPrefix)}\n\n${resume.extraNotes.trim()}`;
+      }
+    }
+  };
+
+  for (const sectionId of layout.sectionOrder) {
+    const rendered = renderSection(sectionId);
+    if (rendered) {
+      sections.push(rendered);
+    }
   }
 
   return `${sections.join('\n\n')}\n`;
