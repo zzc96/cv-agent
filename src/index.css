@@ -96,7 +96,7 @@
 
 @page {
   size: A4;
-  margin: 12mm 14mm;
+  margin: 14mm 16mm;
 }
 
 @media print {
@@ -139,8 +139,29 @@
   }
 
   #resume-print-sheet * {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #resume-print-sheet .resume-band-heading {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #resume-print-sheet .resume-table-row {
+    display: grid !important;
+    grid-template-columns: 26% 20% 22% 1fr !important;
+    column-gap: 8px !important;
+    align-items: baseline !important;
+  }
+
+  #resume-print-sheet ul.list-disc {
+    list-style-type: disc !important;
+  }
+
+  #resume-print-sheet .resume-nested-bullets li {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   #resume-print-sheet[data-density='compact'] {
@@ -176,7 +197,6 @@
     padding-bottom: 0 !important;
   }
 
-  #resume-print-sheet section,
   #resume-print-sheet article {
     break-inside: avoid;
     page-break-inside: avoid;

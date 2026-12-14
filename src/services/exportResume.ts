@@ -82,7 +82,7 @@ export function renderResumeMarkdown(state: WorkspaceState): string {
   if (resume) {
     const titleName = resume.profile.name.trim() || '候选人简历';
     const metaParts = [
-      resume.profile.targetTitle.trim(),
+      layout.showTargetSection ? '' : resume.profile.targetTitle.trim(),
       resume.profile.yearsOfExperience.trim(),
       resume.profile.contact.trim(),
     ].filter(Boolean);
@@ -98,6 +98,12 @@ export function renderResumeMarkdown(state: WorkspaceState): string {
 
   const renderSection = (sectionId: ResumeSectionId): string | null => {
     switch (sectionId) {
+      case 'target': {
+        const targetTitle = resume?.profile.targetTitle.trim() || '';
+        if (!layout.showTargetSection || !targetTitle) return null;
+        return `${formatSectionHeading(titles.target, headingPrefix)}\n\n${targetTitle}`;
+      }
+
       case 'summary': {
         const summary =
           state.tailoredDiff?.updatedSummary.trim() || resume?.profile.summary.trim() || '';
@@ -111,7 +117,11 @@ export function renderResumeMarkdown(state: WorkspaceState): string {
             ? state.tailoredDiff.updatedSkills
             : resume?.skills ?? [];
         if (skills.length === 0) return null;
-        return `${formatSectionHeading(titles.skills, headingPrefix)}\n\n${skills.join(' · ')}`;
+        const body =
+          layout.skillsDisplayStyle === 'list'
+            ? skills.map((skill) => `${bullet} ${skill}`).join('\n')
+            : skills.join(' · ');
+        return `${formatSectionHeading(titles.skills, headingPrefix)}\n\n${body}`;
       }
 
       case 'work': {

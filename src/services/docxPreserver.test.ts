@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import type { ProjectItem, ResumeDoc, WorkspaceState } from '../domain/types';
 import { createInitialState, workspaceReducer } from '../state/workspaceStore';
+import { isLightHexColor } from '../components/ResumeDiffExportStep';
 import { exportPreservedDocx } from './docxPreserver';
 import { renderResumeMarkdown } from './exportResume';
 import {
@@ -10,8 +11,15 @@ import {
   extractLayoutFromDocxBuffer,
   extractLayoutFromPdfDocument,
   extractLayoutFromText,
+  normalizeBulletGlyphs,
   type PdfDocumentLike,
+  type PdfPageLike,
 } from './layoutExtractor';
+import {
+  cleanPdfLineBullets,
+  extractPdfPageLines,
+  parseResumeHeuristically,
+} from './resumeParser';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
@@ -576,5 +584,221 @@ describe('layoutExtractor & docxPreserver', () => {
     expect(state.layoutProfile.accentColor).toBe('#0f766e');
     expect(state.layoutProfile.columnMode).toBe('two_column');
     expect(state.layoutProfile.sectionTitles.projects).toBe('代表项目');
+  });
+
+  it('detects wide colored constructPath bands with dark borders, ignores clip paths and link blue, and infers target/list/table/bullet layout', async () => {
+    const OPS_STROKE = 20;
+    const OPS_EO_FILL = 23;
+    const OPS_END_PATH = 28;
+    const OPS_CLIP = 29;
+    const OPS_SET_STROKE_RGB = 58;
+    const OPS_SET_FILL_RGB = 59;
+    const OPS_CONSTRUCT_PATH = 91;
+
+    const rawText = [
+      '林书言',
+      'linshuyan@example.com | 13800138000',
+      '求职意向',
+      '机器学习算法工程师',
+      '教育经历',
+      '示范大学  硕士  2020-2023  计算机科学与技术',
+      '示例学院  本科  2016-2020  软件工程',
+      '工作经历',
+      '星云数据  算法工程师  2024-至今  智能平台部',
+      '云帆科技  数据工程师  2023-2024  数据研发部',
+      '专业技能',
+      '\uf06c 熟练使用 Python 与 SQL 完成大规模数据清洗、特征工程与模型训练。',
+      '\uf06c 熟悉 Spark、Hive 与分布式特征存储的离线加工及调度优化。',
+      '\uf06c 熟悉 Docker 与 Kubernetes 容器化服务部署及监控告警。',
+      '项目经验',
+      '风控反欺诈评分引擎',
+      '- 项目描述：构建实时与离线结合的交易风控评分体系。',
+      '- 技术内容：基于图特征与梯度提升树模型完成风险识别。',
+      '- 项目难点：正负样本极度不平衡，引入代价敏感损失与阈值校准。',
+      '- 项目效果：线上拦截覆盖率提升，误伤率控制在目标区间内。',
+      '证书',
+      '- 英语 CET6',
+      '- 云架构师认证',
+      '自我评价',
+      '- 逻辑严谨，具备良好的工程落地与跨团队沟通能力。',
+    ].join('\n');
+
+    const mockPdf: PdfDocumentLike = {
+      numPages: 1,
+      async getPage() {
+        return {
+          getViewport: () => ({ width: 612, height: 792 }),
+          getTextContent: async () => ({
+            styles: { f1: { fontFamily: 'sans-serif' } },
+            items: [
+              { str: '林书言', transform: [12, 0, 0, 12, 286, 758], width: 40, height: 12, fontName: 'f1' },
+              { str: 'linshuyan@example.com | 13800138000', transform: [10, 0, 0, 10, 200, 742], width: 210, height: 10, fontName: 'f1' },
+              { str: '求职意向', transform: [10.5, 0, 0, 10.5, 84, 720], width: 42, height: 10.5, fontName: 'f1' },
+              { str: '机器学习算法工程师', transform: [10.5, 0, 0, 10.5, 84, 704], width: 96, height: 10.5, fontName: 'f1' },
+              { str: '教育经历', transform: [10.5, 0, 0, 10.5, 84, 680], width: 42, height: 10.5, fontName: 'f1' },
+            ],
+          }),
+          getOperatorList: async () => ({
+            fnArray: [
+              // Hyperlink blue underline (must NOT win over wide section bands)
+              OPS_SET_STROKE_RGB,
+              OPS_SET_FILL_RGB,
+              OPS_CONSTRUCT_PATH,
+              // Full-page clip path (must be ignored)
+              OPS_SET_FILL_RGB,
+              OPS_CONSTRUCT_PATH,
+              OPS_CLIP,
+              // 3 wide light-blue #bdd6ee filled section bands
+              OPS_SET_FILL_RGB,
+              OPS_CONSTRUCT_PATH,
+              OPS_CONSTRUCT_PATH,
+              OPS_CONSTRUCT_PATH,
+              // Dark horizontal top/bottom borders around bands
+              OPS_SET_STROKE_RGB,
+              OPS_CONSTRUCT_PATH,
+              OPS_CONSTRUCT_PATH,
+              OPS_CONSTRUCT_PATH,
+              OPS_CONSTRUCT_PATH,
+            ],
+            argsArray: [
+              [5, 99, 193], // #0563c1 hyperlink blue
+              [5, 99, 193],
+              [OPS_STROKE, [], [190, 740, 290, 740]], // narrow link underline
+              [189, 214, 238],
+              [OPS_END_PATH, [], [0, 0, 612, 792]], // clip path
+              [],
+              [189, 214, 238], // #bdd6ee band fill
+              [OPS_EO_FILL, [], [84, 718, 500, 734]],
+              [OPS_EO_FILL, [], [84, 678, 500, 694]],
+              [OPS_EO_FILL, [], [84, 638, 500, 654]],
+              [0, 0, 0], // black borders
+              [OPS_STROKE, [], [84, 734, 500, 734]],
+              [OPS_STROKE, [], [84, 718, 500, 718]],
+              [OPS_STROKE, [], [84, 694, 500, 694]],
+              [OPS_STROKE, [], [84, 678, 500, 678]],
+            ],
+          }),
+        };
+      },
+    };
+
+    const layout = await extractLayoutFromPdfDocument(mockPdf, 'linshuyan_cv.pdf', rawText);
+
+    expect(layout.dividerStyle).toBe('band');
+    expect(layout.bandBordered).toBe(true);
+    expect(layout.accentColor).toBe('#bdd6ee');
+    expect(layout.headerStyle).toBe('center');
+    expect(layout.headerHasDivider).toBe(false);
+    expect(layout.showTargetSection).toBe(true);
+    expect(layout.skillsDisplayStyle).toBe('list');
+    expect(layout.entryRowStyle).toBe('table_row');
+    expect(layout.projectStyle).toBe('bullets');
+    expect(layout.sectionOrder).toEqual([
+      'target',
+      'education',
+      'work',
+      'skills',
+      'projects',
+      'extra',
+      'summary',
+    ]);
+    expect(layout.sectionTitles.target).toBe('求职意向');
+    expect(layout.sectionTitles.extra).toBe('证书');
+    expect(layout.sectionTitles.summary).toBe('自我评价');
+
+    // Verify heuristic parsing + Markdown export parity
+    const parsed = parseResumeHeuristically(rawText);
+    expect(parsed.resume.profile.targetTitle).toBe('机器学习算法工程师');
+    expect(parsed.resume.education).toHaveLength(2);
+    expect(parsed.resume.education[0]).toMatchObject({
+      school: '示范大学',
+      degree: '硕士',
+      period: '2020-2023',
+      major: '计算机科学与技术',
+    });
+    expect(parsed.resume.workExperiences).toHaveLength(2);
+    expect(parsed.resume.workExperiences[0]).toMatchObject({
+      company: '星云数据',
+      role: '算法工程师',
+      period: '2024-至今',
+      summary: '智能平台部',
+    });
+    expect(parsed.resume.skills).toHaveLength(3);
+    expect(parsed.resume.skills[0]).toContain('熟练使用 Python 与 SQL');
+    expect(parsed.projects).toHaveLength(1);
+    expect(parsed.resume.extraNotes).toContain('英语 CET6');
+    expect(parsed.resume.extraNotes).toContain('云架构师认证');
+
+    const state: WorkspaceState = {
+      ...createInitialState(),
+      originalResume: parsed.resume,
+      layoutProfile: layout,
+      projects: parsed.projects,
+    };
+    const md = renderResumeMarkdown(state);
+    expect(md).toContain('## 求职意向\n\n机器学习算法工程师');
+    expect(md).toContain('- 熟练使用 Python 与 SQL');
+    expect(md).toContain('## 证书');
+  });
+
+  it('normalizes Wingdings PUA bullet glyphs and deduplicates whiteout-stamped overlapping PDF text in reading order', async () => {
+    expect(normalizeBulletGlyphs('\uf06c 一级 \uf0a7 二级 \uf075 三级')).toBe('● 一级 ▪ 二级 ◆ 三级');
+    expect(cleanPdfLineBullets('\uf06c 熟练使用 Python')).toBe('- 熟练使用 Python');
+    expect(cleanPdfLineBullets('\uf0b7 熟悉分布式计算')).toBe('- 熟悉分布式计算');
+    expect(cleanPdfLineBullets('\uf0a7 子模块说明')).toBe('  ▪ 子模块说明');
+    expect(cleanPdfLineBullets('\uf075 细节实现')).toBe('    ◆ 细节实现');
+    expect(cleanPdfLineBullets('\uf0d8 数据清洗流程')).toBe('    ◆ 数据清洗流程');
+    // Kangxi radical normalization (⾼ -> 高, ⼯ -> 工, ⾄ -> 至)
+    expect(cleanPdfLineBullets('⾼级 算法⼯程师 2025-⾄今')).toBe('高级 算法工程师 2025-至今');
+
+    // Luminance helper contrast checks
+    expect(isLightHexColor('#bdd6ee')).toBe(true);
+    expect(isLightHexColor('#1e3a8a')).toBe(false);
+    expect(isLightHexColor('#171717')).toBe(false);
+
+    // Mock PDF page where old work line is covered by a whiteout box and replaced later in the stream
+    const OPS_FILL = 22;
+    const OPS_SET_FILL_RGB = 59;
+    const OPS_CONSTRUCT_PATH = 91;
+
+    const mockPage: PdfPageLike = {
+      getViewport: () => ({ width: 612, height: 792 }),
+      getOperatorList: async () => ({
+        fnArray: [OPS_SET_FILL_RGB, OPS_CONSTRUCT_PATH],
+        argsArray: [
+          [255, 255, 255],
+          [OPS_FILL, [], [85, 626, 420, 642]],
+        ],
+      }),
+      getTextContent: async () => ({
+        items: [
+          { str: '工作经历', transform: [10.5, 0, 0, 10.5, 90, 650], width: 42, height: 10.5 },
+          // Earlier covered-up line in PDF stream
+          { str: '旧公司甲', transform: [10.5, 0, 0, 10.5, 90, 631], width: 42, height: 10.5 },
+          { str: '旧实习岗位', transform: [10.5, 0, 0, 10.5, 174, 631], width: 52, height: 10.5 },
+          { str: '2021-2022', transform: [10.5, 0, 0, 10.5, 262, 631], width: 48, height: 10.5 },
+          { str: '旧部门', transform: [10.5, 0, 0, 10.5, 342, 631], width: 32, height: 10.5 },
+          // Second visible row below (earlier in stream than the stamped replacement for row 1!)
+          { str: '云帆科技', transform: [10.5, 0, 0, 10.5, 90, 615], width: 42, height: 10.5 },
+          { str: '算法工程师', transform: [10.5, 0, 0, 10.5, 174, 615], width: 52, height: 10.5 },
+          { str: '2022-2024', transform: [10.5, 0, 0, 10.5, 262, 615], width: 48, height: 10.5 },
+          { str: '研发中心', transform: [10.5, 0, 0, 10.5, 342, 615], width: 42, height: 10.5 },
+          // Later stamped replacement text over whiteout box at y=634 (within 4.5pt of y=631)
+          { str: '星云数据', transform: [10.5, 0, 0, 10.5, 90, 634], width: 42, height: 10.5 },
+          { str: '高级算法工程师', transform: [10.5, 0, 0, 10.5, 174, 634], width: 72, height: 10.5 },
+          { str: '2024-至今', transform: [10.5, 0, 0, 10.5, 262, 634], width: 48, height: 10.5 },
+          { str: '智能平台部', transform: [10.5, 0, 0, 10.5, 342, 634], width: 52, height: 10.5 },
+        ],
+      }),
+    };
+
+    const lines = await extractPdfPageLines(mockPage);
+    expect(lines).toEqual([
+      '工作经历',
+      '星云数据  高级算法工程师  2024-至今  智能平台部',
+      '云帆科技  算法工程师  2022-2024  研发中心',
+    ]);
+    expect(lines.join('\n')).not.toContain('旧公司甲');
+    expect(lines.join('\n')).not.toContain('旧实习岗位');
   });
 });

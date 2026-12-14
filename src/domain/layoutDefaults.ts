@@ -1,6 +1,7 @@
 import type { ResumeLayoutProfile, ResumeSectionId } from './types';
 
 export const DEFAULT_SECTION_ORDER: ResumeSectionId[] = [
+  'target',
   'summary',
   'skills',
   'work',
@@ -10,6 +11,7 @@ export const DEFAULT_SECTION_ORDER: ResumeSectionId[] = [
 ];
 
 export const DEFAULT_SECTION_TITLES: Record<ResumeSectionId, string> = {
+  target: '求职意向',
   summary: '个人总结',
   skills: '专业技能',
   work: '工作经历',
@@ -26,10 +28,16 @@ export const DEFAULT_LAYOUT_PROFILE: ResumeLayoutProfile = {
   columnMode: 'single',
   sidebarSections: ['skills', 'education', 'extra'],
   headerStyle: 'split',
+  headerHasDivider: true,
   dividerStyle: 'underline',
+  bandBordered: false,
   accentColor: '#171717',
   fontFamily: 'sans',
   density: 'standard',
+  skillsDisplayStyle: 'inline',
+  entryRowStyle: 'stacked',
+  projectStyle: 'labeled',
+  showTargetSection: false,
   bulletSymbol: '-',
   markdownHeadingPrefix: '## ',
   preservedDocxAvailable: false,

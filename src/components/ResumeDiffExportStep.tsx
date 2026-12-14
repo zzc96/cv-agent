@@ -22,8 +22,11 @@ import type {
   LayoutColumnMode,
   LayoutDensity,
   LayoutDividerStyle,
+  LayoutEntryRowStyle,
   LayoutFontFamily,
   LayoutHeaderStyle,
+  LayoutProjectStyle,
+  LayoutSkillsStyle,
   ResumeLayoutProfile,
   ResumeSectionId,
   TailoredSummaryDiff,
@@ -50,9 +53,10 @@ interface ResumeDiffExportStepProps {
 
 type ViewMode = 'diff' | 'preview';
 
-const ACCENT_SWATCHES = ['#171717', '#0f766e', '#1d4ed8', '#334155', '#7c2d12'] as const;
+const ACCENT_SWATCHES = ['#171717', '#bdd6ee', '#0f766e', '#1d4ed8', '#334155', '#7c2d12'] as const;
 
 const SECTION_DEFAULT_LABELS: Record<ResumeSectionId, string> = {
+  target: '求职意向',
   summary: '个人总结',
   skills: '专业技能',
   work: '工作经历',
@@ -60,6 +64,111 @@ const SECTION_DEFAULT_LABELS: Record<ResumeSectionId, string> = {
   education: '教育背景',
   extra: '补充信息',
 };
+
+const BULLET_STRIP_REGEX = /^(?:[-•*·▪●○◆▸►]|\(\d+\)|（\d+）)\s*/;
+const EMAIL_TOKEN_REGEX = /([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+
+export function isLightHexColor(hex: string): boolean {
+  const cleaned = hex.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return false;
+  const r = Number.parseInt(cleaned.slice(0, 2), 16);
+  const g = Number.parseInt(cleaned.slice(2, 4), 16);
+  const b = Number.parseInt(cleaned.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 165;
+}
+
+function renderFormattedContact(contact: string) {
+  const parts = contact.split(EMAIL_TOKEN_REGEX);
+  return parts.map((part, idx) =>
+    /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(part) ? (
+      <span key={`${idx}-${part}`} className="text-[#0563c1] underline">
+        {part}
+      </span>
+    ) : (
+      <span key={`${idx}-${part.slice(0, 12)}`}>{part}</span>
+    ),
+  );
+}
+
+function renderBoldLeadLabel(text: string) {
+  const match = /^([^：:]{2,16}[：:])\s*(.*)$/.exec(text);
+  if (!match) return text;
+  return (
+    <>
+      <strong className="font-semibold text-[#171717]">{match[1]}</strong>
+      {match[2]}
+    </>
+  );
+}
+
+function renderNestedProjectLines(projectName: string, rawText: string) {
+  const rawLines = rawText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter((l) => l.trim().length > 0);
+
+  // Drop duplicated project title line if it matches the rendered heading.
+  const firstClean = rawLines[0]?.trim().replace(/^#{2,5}\s+/, '') ?? '';
+  const bodyLines =
+    firstClean &&
+    projectName.trim() &&
+    (firstClean === projectName.trim() || firstClean.startsWith(`${projectName.trim()} `))
+      ? rawLines.slice(1)
+      : rawLines;
+
+  if (bodyLines.length === 0) return null;
+
+  return (
+    <ul className="resume-nested-bullets mt-1 space-y-1 text-[12.5px] leading-relaxed text-[#171717]">
+      {bodyLines.map((rawLine, idx) => {
+        const leadingSpaces = /^(\s*)/.exec(rawLine)?.[1].length ?? 0;
+        const trimmed = rawLine.trim();
+        let level: 1 | 2 | 3 = 1;
+        if (/^◆/.test(trimmed) || leadingSpaces >= 4) {
+          level = 3;
+        } else if (/^▪/.test(trimmed) || leadingSpaces >= 2) {
+          level = 2;
+        }
+        const content = trimmed.replace(BULLET_STRIP_REGEX, '').trim();
+        const marker = level === 3 ? '◆' : level === 2 ? '▪' : '●';
+        const indentClass = level === 3 ? 'pl-10' : level === 2 ? 'pl-5' : 'pl-1';
+        const markerSizeClass = level === 3 ? 'text-[9px]' : level === 2 ? 'text-[10px]' : 'text-[8px]';
+        return (
+          <li key={`${idx}-${content.slice(0, 14)}`} className={`flex items-start gap-2 ${indentClass}`}>
+            <span
+              aria-hidden="true"
+              className={`mt-[3px] shrink-0 select-none text-[#171717] ${markerSizeClass}`}
+            >
+              {marker}
+            </span>
+            <span className="flex-1">{renderBoldLeadLabel(content)}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function renderMultilineOrBulletBlock(text: string) {
+  const lines = text
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) return null;
+  const hasBullets = lines.some((l) => BULLET_STRIP_REGEX.test(l));
+  if (lines.length >= 2 || hasBullets) {
+    return (
+      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12.5px] text-[#171717]">
+        {lines.map((line, idx) => (
+          <li key={`${idx}-${line.slice(0, 16)}`}>{line.replace(BULLET_STRIP_REGEX, '').trim()}</li>
+        ))}
+      </ul>
+    );
+  }
+  return <p className="mt-2 whitespace-pre-wrap text-[#292524]">{lines[0]}</p>;
+}
 
 function OriginalPdfReferencePane({
   fileName,
@@ -392,7 +501,9 @@ export function ResumeDiffExportStep({
   const accentColor = /^#[0-9a-fA-F]{6}$/.test(layout.accentColor)
     ? layout.accentColor
     : '#171717';
-  const bandBgColor = `${accentColor}14`;
+  const accentIsLight = isLightHexColor(accentColor);
+  const accentTextColor = accentIsLight ? '#111111' : accentColor;
+  const bandTextColor = accentIsLight ? '#111111' : '#ffffff';
 
   const sourceBadgeText =
     layout.sourceFormat === 'docx'
@@ -409,7 +520,7 @@ export function ResumeDiffExportStep({
         return (
           <h2
             className="pl-2 text-[1.02em] font-bold tracking-wider uppercase"
-            style={{ borderLeft: `3px solid ${accentColor}`, color: accentColor }}
+            style={{ borderLeft: `3px solid ${accentColor}`, color: accentTextColor }}
           >
             {title}
           </h2>
@@ -417,11 +528,17 @@ export function ResumeDiffExportStep({
       case 'band':
         return (
           <h2
-            className="px-2.5 py-1 text-[1.02em] font-bold tracking-wider uppercase"
+            className={
+              layout.bandBordered
+                ? 'resume-band-heading px-2 py-0.5 text-[13px] font-bold'
+                : 'resume-band-heading px-2.5 py-1 text-[13px] font-bold'
+            }
             style={{
-              backgroundColor: bandBgColor,
-              borderLeft: `3px solid ${accentColor}`,
-              color: accentColor,
+              backgroundColor: accentColor,
+              color: bandTextColor,
+              ...(layout.bandBordered
+                ? { borderTop: '1px solid #171717', borderBottom: '1px solid #171717' }
+                : {}),
             }}
           >
             {title}
@@ -431,7 +548,7 @@ export function ResumeDiffExportStep({
         return (
           <h2
             className="text-[1.02em] font-bold tracking-wider uppercase"
-            style={{ color: accentColor }}
+            style={{ color: accentTextColor }}
           >
             {title}
           </h2>
@@ -441,7 +558,7 @@ export function ResumeDiffExportStep({
         return (
           <h2
             className="border-b pb-1 text-[1.02em] font-bold tracking-wider uppercase"
-            style={{ borderColor: accentColor, color: accentColor }}
+            style={{ borderColor: accentColor, color: accentTextColor }}
           >
             {title}
           </h2>
@@ -451,23 +568,25 @@ export function ResumeDiffExportStep({
 
   function renderResumeHeader() {
     const displayName = resume?.profile.name.trim() || '候选人简历';
-    const targetTitle = resume?.profile.targetTitle?.trim() || '';
+    const targetTitle = layout.showTargetSection ? '' : resume?.profile.targetTitle?.trim() || '';
     const years = resume?.profile.yearsOfExperience?.trim() || '';
     const contact = resume?.profile.contact?.trim() || '';
+    const headerBorderClass = layout.headerHasDivider ? 'border-b-2 pb-4' : 'pb-1.5';
+    const headerBorderStyle = layout.headerHasDivider ? { borderColor: accentColor } : undefined;
 
     if (layout.headerStyle === 'center') {
       return (
-        <header className="border-b-2 pb-4 text-center" style={{ borderColor: accentColor }}>
-          <h1 className="text-[1.9em] font-bold tracking-tight text-[#171717]">{displayName}</h1>
+        <header className={`${headerBorderClass} text-center`} style={headerBorderStyle}>
+          <h1 className="text-[1.75em] font-bold tracking-tight text-[#171717]">{displayName}</h1>
           {targetTitle && (
-            <div className="mt-1 text-[1.12em] font-semibold" style={{ color: accentColor }}>
+            <div className="mt-1 text-[1.12em] font-semibold" style={{ color: accentTextColor }}>
               {targetTitle}
             </div>
           )}
           {(years || contact) && (
-            <div className="mt-1.5 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[0.95em] text-[#57534e]">
+            <div className="mt-1 flex flex-wrap justify-center gap-x-3 gap-y-1 text-[0.95em] text-[#57534e]">
               {years && <span>{years}</span>}
-              {contact && <span>{contact}</span>}
+              {contact && <span>{renderFormattedContact(contact)}</span>}
             </div>
           )}
         </header>
@@ -476,17 +595,17 @@ export function ResumeDiffExportStep({
 
     if (layout.headerStyle === 'left') {
       return (
-        <header className="border-b-2 pb-4 text-left" style={{ borderColor: accentColor }}>
-          <h1 className="text-[1.9em] font-bold tracking-tight text-[#171717]">{displayName}</h1>
+        <header className={`${headerBorderClass} text-left`} style={headerBorderStyle}>
+          <h1 className="text-[1.75em] font-bold tracking-tight text-[#171717]">{displayName}</h1>
           {targetTitle && (
-            <div className="mt-1 text-[1.12em] font-semibold" style={{ color: accentColor }}>
+            <div className="mt-1 text-[1.12em] font-semibold" style={{ color: accentTextColor }}>
               {targetTitle}
             </div>
           )}
           {(years || contact) && (
-            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[0.95em] text-[#57534e]">
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[0.95em] text-[#57534e]">
               {years && <span>{years}</span>}
-              {contact && <span>{contact}</span>}
+              {contact && <span>{renderFormattedContact(contact)}</span>}
             </div>
           )}
         </header>
@@ -494,11 +613,11 @@ export function ResumeDiffExportStep({
     }
 
     return (
-      <header className="border-b-2 pb-4" style={{ borderColor: accentColor }}>
+      <header className={headerBorderClass} style={headerBorderStyle}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h1 className="text-[1.9em] font-bold tracking-tight text-[#171717]">{displayName}</h1>
+          <h1 className="text-[1.75em] font-bold tracking-tight text-[#171717]">{displayName}</h1>
           {targetTitle && (
-            <div className="text-[1.12em] font-semibold" style={{ color: accentColor }}>
+            <div className="text-[1.12em] font-semibold" style={{ color: accentTextColor }}>
               {targetTitle}
             </div>
           )}
@@ -506,7 +625,7 @@ export function ResumeDiffExportStep({
         {(years || contact) && (
           <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[0.95em] text-[#57534e]">
             {years && <span>{years}</span>}
-            {contact && <span>{contact}</span>}
+            {contact && <span>{renderFormattedContact(contact)}</span>}
           </div>
         )}
       </header>
@@ -517,12 +636,23 @@ export function ResumeDiffExportStep({
     const title = layout.sectionTitles[sectionId] || SECTION_DEFAULT_LABELS[sectionId];
 
     switch (sectionId) {
+      case 'target': {
+        const targetTitle = resume?.profile.targetTitle?.trim() || '';
+        if (!layout.showTargetSection || !targetTitle) return null;
+        return (
+          <section key="target">
+            {renderSectionHeading(title)}
+            <p className="mt-1.5 text-[12.5px] text-[#171717]">{targetTitle}</p>
+          </section>
+        );
+      }
+
       case 'summary':
         if (!effectiveSummary) return null;
         return (
           <section key="summary">
             {renderSectionHeading(title)}
-            <p className="mt-2 whitespace-pre-wrap text-[#292524]">{effectiveSummary}</p>
+            {renderMultilineOrBulletBlock(effectiveSummary)}
           </section>
         );
 
@@ -531,7 +661,15 @@ export function ResumeDiffExportStep({
         return (
           <section key="skills">
             {renderSectionHeading(title)}
-            <p className="mt-2 text-[#292524]">{effectiveSkills.join('  ·  ')}</p>
+            {layout.skillsDisplayStyle === 'list' ? (
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[12.5px] text-[#171717]">
+                {effectiveSkills.map((skill, idx) => (
+                  <li key={`${idx}-${skill.slice(0, 16)}`}>{skill}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-[#292524]">{effectiveSkills.join('  ·  ')}</p>
+            )}
           </section>
         );
 
@@ -540,26 +678,58 @@ export function ResumeDiffExportStep({
         return (
           <section key="work">
             {renderSectionHeading(title)}
-            <div className="mt-2.5 space-y-3">
-              {resume.workExperiences.map((work) => (
-                <div key={work.id}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="font-semibold text-[#171717]">
-                      {work.company}
-                      {work.role && (
-                        <span className="ml-2 font-normal text-[#57534e]">| {work.role}</span>
+            {layout.entryRowStyle === 'table_row' ? (
+              <div className="mt-1.5 space-y-1">
+                {resume.workExperiences.map((work) => {
+                  const summaryLines = work.summary
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+                  const inlineCol4 = summaryLines.length === 1 ? summaryLines[0] : '';
+                  const extraLines = summaryLines.length > 1 ? summaryLines : [];
+                  return (
+                    <div key={work.id}>
+                      <div className="resume-table-row grid grid-cols-[26%_20%_22%_1fr] gap-x-2 text-[12.5px] text-[#171717]">
+                        <span className="font-medium">{work.company}</span>
+                        <span>{work.role}</span>
+                        <span>{work.period}</span>
+                        <span>{inlineCol4}</span>
+                      </div>
+                      {extraLines.length > 0 && (
+                        <ul className="mt-0.5 list-disc space-y-0.5 pl-5 text-[12px] text-[#292524]">
+                          {extraLines.map((line, idx) => (
+                            <li key={`${idx}-${line.slice(0, 16)}`}>
+                              {line.replace(BULLET_STRIP_REGEX, '').trim()}
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </div>
-                    {work.period && (
-                      <span className="font-mono text-[0.9em] text-[#57534e]">{work.period}</span>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="mt-2.5 space-y-3">
+                {resume.workExperiences.map((work) => (
+                  <div key={work.id}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="font-semibold text-[#171717]">
+                        {work.company}
+                        {work.role && (
+                          <span className="ml-2 font-normal text-[#57534e]">| {work.role}</span>
+                        )}
+                      </div>
+                      {work.period && (
+                        <span className="font-mono text-[0.9em] text-[#57534e]">{work.period}</span>
+                      )}
+                    </div>
+                    {work.summary && (
+                      <p className="mt-1 whitespace-pre-wrap text-[#292524]">{work.summary}</p>
                     )}
                   </div>
-                  {work.summary && (
-                    <p className="mt-1 whitespace-pre-wrap text-[#292524]">{work.summary}</p>
-                  )}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </section>
         );
 
@@ -568,11 +738,17 @@ export function ResumeDiffExportStep({
         return (
           <section key="projects">
             {renderSectionHeading(title)}
-            <div className="mt-2.5 space-y-3.5">
+            <div className="mt-2 space-y-3.5">
               {keptProjects.map((project) => (
-                <article key={project.id} className="space-y-1.5">
+                <article key={project.id} className="space-y-1">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h3 className="text-[1.06em] font-semibold text-[#171717]">
+                    <h3
+                      className={
+                        layout.projectStyle === 'bullets'
+                          ? 'text-[13px] font-bold text-[#171717]'
+                          : 'text-[1.06em] font-semibold text-[#171717]'
+                      }
+                    >
                       {project.name}
                       {(project.companyOrContext || project.role) && (
                         <span className="ml-2 text-[0.94em] font-normal text-[#57534e]">
@@ -588,50 +764,124 @@ export function ResumeDiffExportStep({
                   </div>
 
                   {project.optimizedDraft ? (
-                    <div className="space-y-1.5 text-[#292524]">
-                      {project.optimizedDraft.background.trim() && (
-                        <p>
-                          <strong className="font-semibold text-[#171717]">项目背景：</strong>
-                          {project.optimizedDraft.background.trim()}
-                        </p>
-                      )}
-                      {project.optimizedDraft.architecture.trim() && (
-                        <p>
-                          <strong className="font-semibold text-[#171717]">核心架构与方案：</strong>
-                          {project.optimizedDraft.architecture.trim()}
-                        </p>
-                      )}
-                      {project.optimizedDraft.challenges.some((c) => c.trim()) && (
-                        <div>
-                          <strong className="font-semibold text-[#171717]">核心难点与权衡：</strong>
-                          <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
-                            {project.optimizedDraft.challenges
-                              .filter((c) => c.trim())
-                              .map((c, idx) => (
-                                <li key={idx}>{c.trim()}</li>
-                              ))}
-                          </ul>
-                        </div>
-                      )}
-                      {project.optimizedDraft.outcomes.some((o) => o.trim()) && (
-                        <div>
-                          <strong className="font-semibold text-[#171717]">工程与业务成果：</strong>
-                          <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
-                            {project.optimizedDraft.outcomes
-                              .filter((o) => o.trim())
-                              .map((o, idx) => (
-                                <li key={idx}>{o.trim()}</li>
-                              ))}
-                          </ul>
-                        </div>
-                      )}
-                      {project.optimizedDraft.techStack.length > 0 && (
-                        <p className="text-[0.92em] text-[#57534e]">
-                          <strong className="font-semibold text-[#171717]">技术栈：</strong>
-                          {project.optimizedDraft.techStack.join(' / ')}
-                        </p>
-                      )}
-                    </div>
+                    layout.projectStyle === 'bullets' ? (
+                      <ul className="mt-1 list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[#171717]">
+                        {project.optimizedDraft.background.trim() && (
+                          <li>
+                            <strong className="font-semibold text-[#171717]">项目描述：</strong>
+                            {project.optimizedDraft.background.trim()}
+                          </li>
+                        )}
+                        {project.optimizedDraft.architecture.trim() && (
+                          <li>
+                            <strong className="font-semibold text-[#171717]">技术内容：</strong>
+                            {project.optimizedDraft.architecture.trim()}
+                          </li>
+                        )}
+                        {project.optimizedDraft.challenges.some((c) => c.trim()) && (
+                          <li>
+                            <strong className="font-semibold text-[#171717]">项目难点：</strong>
+                            {(() => {
+                              const items = project.optimizedDraft.challenges
+                                .map((c) => c.trim())
+                                .filter(Boolean);
+                              if (items.length === 1) return items[0];
+                              return (
+                                <ul className="mt-0.5 space-y-0.5 pl-4">
+                                  {items.map((c, idx) => (
+                                    <li key={idx} className="flex items-start gap-1.5">
+                                      <span aria-hidden="true" className="mt-[2px] text-[10px]">
+                                        ▪
+                                      </span>
+                                      <span>{c}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              );
+                            })()}
+                          </li>
+                        )}
+                        {project.optimizedDraft.outcomes.some((o) => o.trim()) && (
+                          <li>
+                            <strong className="font-semibold text-[#171717]">项目效果：</strong>
+                            {(() => {
+                              const items = project.optimizedDraft.outcomes
+                                .map((o) => o.trim())
+                                .filter(Boolean);
+                              if (items.length === 1) return items[0];
+                              return (
+                                <ul className="mt-0.5 space-y-0.5 pl-4">
+                                  {items.map((o, idx) => (
+                                    <li key={idx} className="flex items-start gap-1.5">
+                                      <span aria-hidden="true" className="mt-[2px] text-[10px]">
+                                        ▪
+                                      </span>
+                                      <span>{o}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              );
+                            })()}
+                          </li>
+                        )}
+                        {project.optimizedDraft.techStack.length > 0 && (
+                          <li>
+                            <strong className="font-semibold text-[#171717]">技术栈：</strong>
+                            {project.optimizedDraft.techStack.join(' / ')}
+                          </li>
+                        )}
+                      </ul>
+                    ) : (
+                      <div className="space-y-1.5 text-[#292524]">
+                        {project.optimizedDraft.background.trim() && (
+                          <p>
+                            <strong className="font-semibold text-[#171717]">项目背景：</strong>
+                            {project.optimizedDraft.background.trim()}
+                          </p>
+                        )}
+                        {project.optimizedDraft.architecture.trim() && (
+                          <p>
+                            <strong className="font-semibold text-[#171717]">核心架构与方案：</strong>
+                            {project.optimizedDraft.architecture.trim()}
+                          </p>
+                        )}
+                        {project.optimizedDraft.challenges.some((c) => c.trim()) && (
+                          <div>
+                            <strong className="font-semibold text-[#171717]">核心难点与权衡：</strong>
+                            <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+                              {project.optimizedDraft.challenges
+                                .filter((c) => c.trim())
+                                .map((c, idx) => (
+                                  <li key={idx}>{c.trim()}</li>
+                                ))}
+                            </ul>
+                          </div>
+                        )}
+                        {project.optimizedDraft.outcomes.some((o) => o.trim()) && (
+                          <div>
+                            <strong className="font-semibold text-[#171717]">工程与业务成果：</strong>
+                            <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+                              {project.optimizedDraft.outcomes
+                                .filter((o) => o.trim())
+                                .map((o, idx) => (
+                                  <li key={idx}>{o.trim()}</li>
+                                ))}
+                            </ul>
+                          </div>
+                        )}
+                        {project.optimizedDraft.techStack.length > 0 && (
+                          <p className="text-[0.92em] text-[#57534e]">
+                            <strong className="font-semibold text-[#171717]">技术栈：</strong>
+                            {project.optimizedDraft.techStack.join(' / ')}
+                          </p>
+                        )}
+                      </div>
+                    )
+                  ) : layout.projectStyle === 'bullets' ? (
+                    renderNestedProjectLines(
+                      project.name,
+                      project.originalText.trim() || project.userHint.trim(),
+                    )
                   ) : (
                     <p className="whitespace-pre-wrap text-[#292524]">
                       {project.originalText.trim() || project.userHint.trim()}
@@ -648,23 +898,41 @@ export function ResumeDiffExportStep({
         return (
           <section key="education">
             {renderSectionHeading(title)}
-            <div className="mt-2 space-y-2">
-              {resume.education.map((edu) => (
-                <div key={edu.id}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-semibold text-[#171717]">
-                      {[edu.school, edu.major, edu.degree].filter(Boolean).join(' · ')}
-                    </span>
-                    {edu.period && (
-                      <span className="font-mono text-[0.9em] text-[#57534e]">{edu.period}</span>
+            {layout.entryRowStyle === 'table_row' ? (
+              <div className="mt-1.5 space-y-1">
+                {resume.education.map((edu) => (
+                  <div key={edu.id}>
+                    <div className="resume-table-row grid grid-cols-[26%_20%_22%_1fr] gap-x-2 text-[12.5px] text-[#171717]">
+                      <span className="font-medium">{edu.school}</span>
+                      <span>{edu.degree}</span>
+                      <span>{edu.period}</span>
+                      <span>{edu.major}</span>
+                    </div>
+                    {edu.highlights && (
+                      <p className="mt-0.5 text-[0.92em] text-[#57534e]">{edu.highlights}</p>
                     )}
                   </div>
-                  {edu.highlights && (
-                    <p className="mt-0.5 text-[0.92em] text-[#57534e]">{edu.highlights}</p>
-                  )}
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-2 space-y-2">
+                {resume.education.map((edu) => (
+                  <div key={edu.id}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-semibold text-[#171717]">
+                        {[edu.school, edu.major, edu.degree].filter(Boolean).join(' · ')}
+                      </span>
+                      {edu.period && (
+                        <span className="font-mono text-[0.9em] text-[#57534e]">{edu.period}</span>
+                      )}
+                    </div>
+                    {edu.highlights && (
+                      <p className="mt-0.5 text-[0.92em] text-[#57534e]">{edu.highlights}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         );
 
@@ -673,7 +941,7 @@ export function ResumeDiffExportStep({
         return (
           <section key="extra">
             {renderSectionHeading(title)}
-            <p className="mt-2 whitespace-pre-wrap text-[#292524]">{resume.extraNotes.trim()}</p>
+            {renderMultilineOrBulletBlock(resume.extraNotes.trim())}
           </section>
         );
     }
@@ -1143,7 +1411,12 @@ export function ResumeDiffExportStep({
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => onUpdateLayoutProfile({ dividerStyle: opt.id })}
+                    onClick={() =>
+                      onUpdateLayoutProfile({
+                        dividerStyle: opt.id,
+                        headerHasDivider: opt.id !== 'band',
+                      })
+                    }
                     className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                       layout.dividerStyle === opt.id
                         ? 'bg-white text-[#171717] shadow-xs'
@@ -1154,6 +1427,30 @@ export function ResumeDiffExportStep({
                   </button>
                 ))}
               </div>
+              {layout.dividerStyle === 'band' && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateLayoutProfile({ bandBordered: !layout.bandBordered })}
+                  className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    layout.bandBordered
+                      ? 'border-[#171717] bg-[#171717] text-white'
+                      : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e] hover:text-[#171717]'
+                  }`}
+                >
+                  上下黑边
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onUpdateLayoutProfile({ headerHasDivider: !layout.headerHasDivider })}
+                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  layout.headerHasDivider
+                    ? 'border-[#171717] bg-[#171717] text-white'
+                    : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e] hover:text-[#171717]'
+                }`}
+              >
+                页眉底线
+              </button>
             </div>
 
             {/* Font Family */}
@@ -1241,6 +1538,93 @@ export function ResumeDiffExportStep({
                   <span className="font-mono text-[10px]">{accentColor}</span>
                 </label>
               </div>
+            </div>
+
+            {/* Skills Display Style */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="w-14 shrink-0 text-[11px] font-medium text-[#57534e]">技能样式</span>
+              <div className="inline-flex rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5">
+                {(
+                  [
+                    { id: 'list', label: '列表' },
+                    { id: 'inline', label: '横排' },
+                  ] as Array<{ id: LayoutSkillsStyle; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateLayoutProfile({ skillsDisplayStyle: opt.id })}
+                    className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      layout.skillsDisplayStyle === opt.id
+                        ? 'bg-white text-[#171717] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Entry Row Style */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="w-14 shrink-0 text-[11px] font-medium text-[#57534e]">经历样式</span>
+              <div className="inline-flex rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5">
+                {(
+                  [
+                    { id: 'table_row', label: '表格对齐' },
+                    { id: 'stacked', label: '常规堆叠' },
+                  ] as Array<{ id: LayoutEntryRowStyle; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateLayoutProfile({ entryRowStyle: opt.id })}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                      layout.entryRowStyle === opt.id
+                        ? 'bg-white text-[#171717] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Project Style & Standalone Target Section */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="w-14 shrink-0 text-[11px] font-medium text-[#57534e]">项目样式</span>
+              <div className="inline-flex rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5">
+                {(
+                  [
+                    { id: 'bullets', label: '圆点列表' },
+                    { id: 'labeled', label: '段落标签' },
+                  ] as Array<{ id: LayoutProjectStyle; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateLayoutProfile({ projectStyle: opt.id })}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                      layout.projectStyle === opt.id
+                        ? 'bg-white text-[#171717] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-2 py-1 text-[11px] font-medium text-[#171717] hover:bg-white">
+                <input
+                  type="checkbox"
+                  checked={layout.showTargetSection}
+                  onChange={(e) => onUpdateLayoutProfile({ showTargetSection: e.target.checked })}
+                  className="h-3.5 w-3.5 accent-[#0f766e]"
+                />
+                <span>独立求职意向栏</span>
+              </label>
             </div>
           </div>
 

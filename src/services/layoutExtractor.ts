@@ -10,8 +10,11 @@ import type {
   LayoutColumnMode,
   LayoutDensity,
   LayoutDividerStyle,
+  LayoutEntryRowStyle,
   LayoutFontFamily,
   LayoutHeaderStyle,
+  LayoutProjectStyle,
+  LayoutSkillsStyle,
   ResumeLayoutProfile,
   ResumeSectionId,
   ResumeSourceFormat,
@@ -44,6 +47,10 @@ export interface PdfDocumentLike {
 
 const SECTION_HEADING_PATTERNS: Array<{ key: ResumeSectionId; regex: RegExp }> = [
   {
+    key: 'target',
+    regex: /^(?:求职意向|意向岗位|目标岗位|期望职位|应聘岗位|career\s*objective|objective)$/i,
+  },
+  {
     key: 'summary',
     regex:
       /^(?:个人总结|自我评价|个人优势|核心优势|职业概述|个人简介|个人概述|求职总结|summary|profile|about\s*me|professional\s*summary)$/i,
@@ -70,16 +77,27 @@ const SECTION_HEADING_PATTERNS: Array<{ key: ResumeSectionId; regex: RegExp }> =
   {
     key: 'extra',
     regex:
-      /^(?:荣誉奖项|获奖情况|论文专利|开源贡献|开源项目|证书与奖项|其他信息|补充信息|个人荣誉|奖项与证书|publications|awards|certifications|honors|additional\s*information)$/i,
+      /^(?:证书|资格证书|荣誉证书|个人证书|语言与证书|荣誉奖项|获奖情况|论文专利|开源贡献|开源项目|证书与奖项|其他信息|补充信息|个人荣誉|奖项与证书|publications|awards|certifications|honors|additional\s*information)$/i,
   },
 ];
 
-const BULLET_LINE_GUARD_REGEX = /^(?:[-•*·▪●○◆▸►]|\(\d+\)|（\d+）)\s*/;
+const BULLET_LINE_GUARD_REGEX = /^(?:[-•*·▪●○◆▸►\uf06c\uf0b7\uf0a7\uf075\uf0d8]|\(\d+\)|（\d+）)\s*/;
 const NUMBERED_SECTION_PREFIX_REGEX = /^(?:[一二三四五六七八九十]+[、.]|\d+[.、])\s*/;
+const COMPACT_DATE_REGEX =
+  /(?:19|20)\d{2}\s*(?:[./\-年]\s*(?:0?[1-9]|1[0-2])(?:\s*月)?)?\s*[-–—~～至到]+\s*(?:(?:19|20)\d{2}(?:\s*[./\-年]\s*(?:0?[1-9]|1[0-2])(?:\s*月)?)?|至今|现在|present|now)/i;
+const PROJECT_BULLET_STRUCTURE_REGEX =
+  /^(?:[-•*·▪●○◆▸►]\s*)?(?:项目描述|技术内容|项目难点|项目效果)\s*[：:]/;
 const SERIF_FONT_REGEX =
   /SimSun|宋体|Songti|NSimSun|STSong|FangSong|仿宋|KaiTi|楷体|Times|Georgia|Cambria|Garamond|Mincho|\bserif\b/i;
 const SANS_FONT_REGEX =
   /PingFang|Microsoft\s*YaHei|微软雅黑|SimHei|黑体|Noto\s*Sans|Source\s*Han\s*Sans|Inter|Helvetica|Arial|Calibri|Segoe|Roboto|sans-serif/i;
+
+export function normalizeBulletGlyphs(text: string): string {
+  return text
+    .replace(/[\uf06c\uf0b7]/g, '●')
+    .replace(/\uf0a7/g, '▪')
+    .replace(/[\uf075\uf0d8]/g, '◆');
+}
 
 function normalizeHeadingTitle(line: string): string {
   return line
@@ -93,7 +111,7 @@ function normalizeHeadingTitle(line: string): string {
 }
 
 export function detectSectionKeyFromHeading(line: string): ResumeSectionId | null {
-  const trimmed = line.trim();
+  const trimmed = normalizeBulletGlyphs(line).trim();
   if (!trimmed || trimmed.length > 36) return null;
   if (BULLET_LINE_GUARD_REGEX.test(trimmed)) return null;
 
@@ -130,13 +148,14 @@ function detectDominantBulletSymbol(lines: string[]): string {
     '*': 0,
     '•': 0,
     '·': 0,
+    '●': 0,
   };
 
   for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
+    const trimmed = normalizeBulletGlyphs(rawLine).trim();
     if (!trimmed) continue;
     if (/^---+$/.test(trimmed) || /^\*\*/.test(trimmed)) continue;
-    const match = /^([-*•·])(?:\s+\S|\S)/.exec(trimmed);
+    const match = /^([-*•·●])(?:\s+\S|\S)/.exec(trimmed);
     if (!match) continue;
     const sym = match[1];
     // For '-' and '*', require trailing space to avoid matching markdown bold or hyphenated tokens.
@@ -148,7 +167,7 @@ function detectDominantBulletSymbol(lines: string[]): string {
 
   let bestSymbol = '-';
   let bestCount = 0;
-  for (const sym of ['-', '•', '*', '·']) {
+  for (const sym of ['-', '•', '●', '*', '·']) {
     if (counts[sym] > bestCount) {
       bestCount = counts[sym];
       bestSymbol = sym;
@@ -157,31 +176,104 @@ function detectDominantBulletSymbol(lines: string[]): string {
   return bestSymbol;
 }
 
+function detectContentLayoutStyles(
+  sectionBuckets: Partial<Record<ResumeSectionId, string[]>>,
+): {
+  skillsDisplayStyle: LayoutSkillsStyle;
+  entryRowStyle: LayoutEntryRowStyle;
+  projectStyle: LayoutProjectStyle;
+} {
+  // 1. Skills display style: list vs inline
+  const skillLines = (sectionBuckets.skills ?? []).map((l) => l.trim()).filter(Boolean);
+  let bulletedSkillCount = 0;
+  let totalSkillLen = 0;
+  for (const line of skillLines) {
+    if (BULLET_LINE_GUARD_REGEX.test(line)) {
+      bulletedSkillCount += 1;
+    }
+    totalSkillLen += line.replace(BULLET_LINE_GUARD_REGEX, '').trim().length;
+  }
+  const avgSkillLen = skillLines.length > 0 ? totalSkillLen / skillLines.length : 0;
+  const skillsDisplayStyle: LayoutSkillsStyle =
+    skillLines.length >= 2 && (bulletedSkillCount >= 2 || avgSkillLen > 16) ? 'list' : 'inline';
+
+  // 2. Entry row style: table_row when education/work entries are compact single-line rows
+  const eduLines = (sectionBuckets.education ?? []).map((l) => l.trim()).filter(Boolean);
+  const workLines = (sectionBuckets.work ?? []).map((l) => l.trim()).filter(Boolean);
+  const entryLines = [...eduLines, ...workLines];
+  let entryRowStyle: LayoutEntryRowStyle = 'stacked';
+  if (entryLines.length > 0) {
+    let dateLineCount = 0;
+    let allCompactSingleRows = true;
+    for (const line of entryLines) {
+      const hasBullet = BULLET_LINE_GUARD_REGEX.test(line);
+      const hasDetailPrefix = /^(?:主修课程|荣誉|职责|主要工作|负责|成果|业绩|项目)[：:]/.test(line);
+      const endsWithSentencePunct = /[。；;]$/.test(line);
+      const hasDate = COMPACT_DATE_REGEX.test(line);
+      if (hasDate) dateLineCount += 1;
+      if (hasBullet || hasDetailPrefix || endsWithSentencePunct || line.length > 68) {
+        allCompactSingleRows = false;
+        break;
+      }
+    }
+    if (allCompactSingleRows && dateLineCount >= Math.ceil(entryLines.length * 0.5)) {
+      entryRowStyle = 'table_row';
+    }
+  }
+
+  // 3. Project style: bullets vs labeled
+  const projectLines = (sectionBuckets.projects ?? []).map((l) => l.trim()).filter(Boolean);
+  let projectBulletCount = 0;
+  let projectStructuredLabelCount = 0;
+  for (const line of projectLines) {
+    if (BULLET_LINE_GUARD_REGEX.test(line)) {
+      projectBulletCount += 1;
+    }
+    if (PROJECT_BULLET_STRUCTURE_REGEX.test(line)) {
+      projectStructuredLabelCount += 1;
+    }
+  }
+  const projectStyle: LayoutProjectStyle =
+    projectBulletCount >= 3 || projectStructuredLabelCount >= 2 ? 'bullets' : 'labeled';
+
+  return { skillsDisplayStyle, entryRowStyle, projectStyle };
+}
+
 export function extractLayoutFromText(
   rawText: string,
   meta?: { format?: ResumeSourceFormat; fileName?: string },
 ): ResumeLayoutProfile {
-  const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const normalized = normalizeBulletGlyphs(rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n'));
   const lines = normalized.split('\n');
 
   const discoveredOrder: ResumeSectionId[] = [];
   const sectionTitles: Record<ResumeSectionId, string> = { ...DEFAULT_SECTION_TITLES };
   const headingStyleCounts = new Map<string, number>();
+  const sectionBuckets: Partial<Record<ResumeSectionId, string[]>> = {};
 
+  let activeSection: ResumeSectionId | null = null;
   for (const line of lines) {
     const key = detectSectionKeyFromHeading(line);
-    if (!key) continue;
-
-    if (!discoveredOrder.includes(key)) {
-      discoveredOrder.push(key);
-      const cleanTitle = normalizeHeadingTitle(line);
-      if (cleanTitle) {
-        sectionTitles[key] = cleanTitle;
+    if (key) {
+      activeSection = key;
+      if (!sectionBuckets[key]) sectionBuckets[key] = [];
+      if (!discoveredOrder.includes(key)) {
+        discoveredOrder.push(key);
+        const cleanTitle = normalizeHeadingTitle(line);
+        if (cleanTitle) {
+          sectionTitles[key] = cleanTitle;
+        }
       }
+
+      const style = detectHeadingStyleFromLine(line);
+      headingStyleCounts.set(style, (headingStyleCounts.get(style) ?? 0) + 1);
+      continue;
     }
 
-    const style = detectHeadingStyleFromLine(line);
-    headingStyleCounts.set(style, (headingStyleCounts.get(style) ?? 0) + 1);
+    if (activeSection) {
+      if (!sectionBuckets[activeSection]) sectionBuckets[activeSection] = [];
+      sectionBuckets[activeSection]!.push(line);
+    }
   }
 
   let dominantHeadingPrefix = '## ';
@@ -198,6 +290,8 @@ export function extractLayoutFromText(
   }
 
   const bulletSymbol = detectDominantBulletSymbol(lines);
+  const showTargetSection = discoveredOrder.includes('target');
+  const { skillsDisplayStyle, entryRowStyle, projectStyle } = detectContentLayoutStyles(sectionBuckets);
   const inferredFormat: ResumeSourceFormat =
     meta?.format ??
     (dominantHeadingPrefix === '## ' || dominantHeadingPrefix === '### ' || /^#\s+/m.test(normalized)
@@ -217,6 +311,18 @@ export function extractLayoutFromText(
   if (bulletSymbol !== '-') {
     notes.push(`已识别原简历列表符号：「${bulletSymbol}」`);
   }
+  if (showTargetSection) {
+    notes.push('已识别独立「求职意向」板块');
+  }
+  if (skillsDisplayStyle === 'list') {
+    notes.push('技能展示：逐条圆点列表');
+  }
+  if (entryRowStyle === 'table_row') {
+    notes.push('教育/工作经历：紧凑四列表格对齐');
+  }
+  if (projectStyle === 'bullets') {
+    notes.push('项目详情：分级圆点列表结构');
+  }
 
   return normalizeLayoutProfile({
     ...createDefaultLayoutProfile(),
@@ -224,6 +330,10 @@ export function extractLayoutFromText(
     sourceFileName: meta?.fileName ?? '',
     sectionOrder: discoveredOrder.length > 0 ? discoveredOrder : [...DEFAULT_SECTION_ORDER],
     sectionTitles,
+    showTargetSection,
+    skillsDisplayStyle,
+    entryRowStyle,
+    projectStyle,
     bulletSymbol,
     markdownHeadingPrefix: dominantHeadingPrefix,
     preservedDocxAvailable: false,
@@ -329,8 +439,19 @@ function isAccentHexColor(hex: string): boolean {
   const min = Math.min(r, g, b);
   const chroma = max - min;
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-  if (luminance > 238 || luminance < 20) return false;
+  if (luminance > 244 || luminance < 20) return false;
   return chroma >= 18;
+}
+
+function isDarkNeutralColor(hex: string): boolean {
+  const normalized = normalizeHexColor(hex);
+  if (!normalized) return false;
+  const r = Number.parseInt(normalized.slice(1, 3), 16);
+  const g = Number.parseInt(normalized.slice(3, 5), 16);
+  const b = Number.parseInt(normalized.slice(5, 7), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return r <= 90 && g <= 95 && b <= 105 && max - min <= 30;
 }
 
 function median(values: number[]): number | null {
@@ -345,6 +466,7 @@ interface ParsedStyleInfo {
   shdFill?: string;
   bottomBorderColor?: string;
   leftBorderColor?: string;
+  hasTopBorder?: boolean;
   hasBottomBorder?: boolean;
   hasLeftBorder?: boolean;
   jc?: string;
@@ -415,6 +537,10 @@ function parseStylesXml(stylesXml: string): {
 
       const pBdr = findFirstChild(pPr, 'pBdr');
       if (pBdr) {
+        const top = findFirstChild(pBdr, 'top');
+        if (top && !/^(none|nil)$/i.test(getAttr(top, 'val') || 'single')) {
+          info.hasTopBorder = true;
+        }
         const bottom = findFirstChild(pBdr, 'bottom');
         if (bottom && !/^(none|nil)$/i.test(getAttr(bottom, 'val') || 'single')) {
           info.hasBottomBorder = true;
@@ -495,6 +621,7 @@ export async function extractLayoutFromDocxBuffer(
       underline: 0,
       minimal: 0,
     };
+    let bandBorderedVotes = 0;
 
     const addAccentCandidate = (rawColor: string | undefined, weight = 1) => {
       if (!rawColor) return;
@@ -545,10 +672,14 @@ export async function extractLayoutFromDocxBuffer(
         // Inspect heading shading, borders, and text color
         const shdFill = getAttr(findFirstChild(pPr, 'shd'), 'fill') || styleInfo?.shdFill || '';
         const pBdr = findFirstChild(pPr, 'pBdr');
+        const topEl = findFirstChild(pBdr, 'top');
         const bottomEl = findFirstChild(pBdr, 'bottom');
         const leftEl = findFirstChild(pBdr, 'left');
 
         const hasBand = Boolean(shdFill && !/^(auto|ffffff|none|clear)$/i.test(shdFill));
+        const hasTopBorder =
+          Boolean(topEl && !/^(none|nil)$/i.test(getAttr(topEl, 'val') || 'single')) ||
+          Boolean(styleInfo?.hasTopBorder);
         const hasLeftBar =
           Boolean(leftEl && !/^(none|nil)$/i.test(getAttr(leftEl, 'val') || 'single')) ||
           Boolean(styleInfo?.hasLeftBorder);
@@ -558,6 +689,9 @@ export async function extractLayoutFromDocxBuffer(
 
         if (hasBand) {
           dividerVotes.band += 1;
+          if (hasTopBorder || hasUnderline) {
+            bandBorderedVotes += 1;
+          }
           addAccentCandidate(shdFill, 3);
         } else if (hasLeftBar) {
           dividerVotes.left_bar += 1;
@@ -706,12 +840,19 @@ export async function extractLayoutFromDocxBuffer(
       medianPt === null ? 'standard' : medianPt < 9.5 ? 'compact' : medianPt > 11.5 ? 'spacious' : 'standard';
 
     const finalOrder = discoveredOrder.length > 0 ? discoveredOrder : textFallback.sectionOrder;
+    const bandBordered = dividerStyle === 'band' && bandBorderedVotes > 0;
+    const headerHasDivider = dividerStyle !== 'band';
+    const showTargetSection = discoveredOrder.includes('target') || textFallback.showTargetSection;
+
     const notes: string[] = [
       '已保留原始 Word (.docx) 文件，支持原地 XML 补丁导出（保留原字体、表格、边距与配图）',
       `版式识别：${columnMode === 'two_column' ? '双栏表格布局' : '单栏布局'} · ${
         headerStyle === 'center' ? '居中页眉' : headerStyle === 'split' ? '左右分栏页眉' : '左对齐页眉'
       } · ${fontFamily === 'serif' ? '衬线/宋体风格' : '无衬线现代风格'}`,
     ];
+    if (dividerStyle === 'band') {
+      notes.push(bandBordered ? '标题样式：实心色块背景（含上下黑边）' : '标题样式：实心色块背景');
+    }
     if (accentColor !== '#171717') {
       notes.push(`已提取原简历主题色：${accentColor}`);
     }
@@ -728,10 +869,16 @@ export async function extractLayoutFromDocxBuffer(
       columnMode,
       sidebarSections,
       headerStyle,
+      headerHasDivider,
       dividerStyle,
+      bandBordered,
       accentColor,
       fontFamily,
       density,
+      showTargetSection,
+      skillsDisplayStyle: textFallback.skillsDisplayStyle,
+      entryRowStyle: textFallback.entryRowStyle,
+      projectStyle: textFallback.projectStyle,
       preservedDocxAvailable: true,
       preservedPdfAvailable: false,
       detectedNotes: notes,
@@ -783,6 +930,92 @@ function rgbArrayToHex(args: unknown): string | null {
   return null;
 }
 
+function grayArgToHex(args: unknown): string | null {
+  if (Array.isArray(args) || args instanceof Float32Array || args instanceof Uint8Array) {
+    if (args.length >= 1) {
+      const n = Number(args[0]);
+      if (Number.isFinite(n)) {
+        const v = n >= 0 && n <= 1 ? Math.round(n * 255) : Math.max(0, Math.min(255, Math.round(n)));
+        const h = v.toString(16).padStart(2, '0');
+        return `#${h}${h}${h}`;
+      }
+    }
+  }
+  return null;
+}
+
+function isArrayLikeNumbers(val: unknown): val is ArrayLike<number> {
+  return (
+    Array.isArray(val) ||
+    val instanceof Float32Array ||
+    val instanceof Float64Array ||
+    val instanceof Int32Array
+  );
+}
+
+function extractBoundsFromConstructPath(args: unknown): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} | null {
+  if (!Array.isArray(args)) return null;
+  const minMax = args[2];
+  if (isArrayLikeNumbers(minMax) && minMax.length >= 4) {
+    const minX = Number(minMax[0]);
+    const minY = Number(minMax[1]);
+    const maxX = Number(minMax[2]);
+    const maxY = Number(minMax[3]);
+    if ([minX, minY, maxX, maxY].every(Number.isFinite)) {
+      return {
+        minX: Math.min(minX, maxX),
+        minY: Math.min(minY, maxY),
+        maxX: Math.max(minX, maxX),
+        maxY: Math.max(minY, maxY),
+      };
+    }
+  }
+
+  // Fallback: inspect coords array if minMax is omitted
+  const coords = args[1];
+  const rawCoords =
+    Array.isArray(coords) && coords.length > 0 && isArrayLikeNumbers(coords[0]) ? coords[0] : coords;
+  if (isArrayLikeNumbers(rawCoords) && rawCoords.length >= 4) {
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i + 1 < rawCoords.length; i += 2) {
+      const x = Number(rawCoords[i]);
+      const y = Number(rawCoords[i + 1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      return { minX, minY, maxX, maxY };
+    }
+  }
+
+  return null;
+}
+
+function pickMostFrequentHex(counts: Map<string, number>): { hex: string | null; total: number } {
+  let bestHex: string | null = null;
+  let bestCount = 0;
+  let total = 0;
+  for (const [hex, count] of counts.entries()) {
+    total += count;
+    if (count > bestCount) {
+      bestCount = count;
+      bestHex = hex;
+    }
+  }
+  return { hex: bestHex, total };
+}
+
 function groupPdfItemsIntoLines(items: PositionedPdfItem[]): string[] {
   const sorted = [...items].sort((a, b) => {
     if (Math.abs(b.y - a.y) > 4) return b.y - a.y;
@@ -814,10 +1047,12 @@ export async function extractLayoutFromPdfDocument(
   let columnMode: LayoutColumnMode = 'single';
   let sidebarSections: ResumeSectionId[] = ['skills', 'education', 'extra'];
   let headerStyle: LayoutHeaderStyle = 'split';
+  let headerHasDivider = true;
   let fontFamily: LayoutFontFamily = 'sans';
   let density: LayoutDensity = 'standard';
   let accentColor = '#171717';
   let dividerStyle: LayoutDividerStyle = 'underline';
+  let bandBordered = false;
   const discoveredOrder: ResumeSectionId[] = [...textProfile.sectionOrder];
   const sectionTitles: Record<ResumeSectionId, string> = { ...textProfile.sectionTitles };
 
@@ -873,9 +1108,11 @@ export async function extractLayoutFromPdfDocument(
       const headerBandThreshold = pageHeight * 0.84;
       const headerItems = positioned.filter((p) => p.y >= headerBandThreshold);
       if (headerItems.length > 0) {
-        let largest = headerItems[0];
-        for (const item of headerItems) {
-          if (item.height > largest.height) {
+        const maxHeaderY = Math.max(...headerItems.map((it) => it.y));
+        const topNameCandidates = headerItems.filter((it) => it.y >= maxHeaderY - 24);
+        let largest = topNameCandidates[0] ?? headerItems[0];
+        for (const item of topNameCandidates) {
+          if (item.height > largest.height + 0.5) {
             largest = item;
           }
         }
@@ -943,60 +1180,270 @@ export async function extractLayoutFromPdfDocument(
       // 5. Accent color & divider style from page.getOperatorList() (safely wrapped)
       if (typeof page1.getOperatorList === 'function') {
         try {
-          let fillRgbOp = 59; // pdfjs-dist OPS.setFillRGBColor
-          let strokeRgbOp = 58; // pdfjs-dist OPS.setStrokeRGBColor
+          let saveOp = 10;
+          let restoreOp = 11;
+          let rectangleOp = 19;
+          let strokeOp = 20;
+          let closeStrokeOp = 21;
+          let fillOp = 22;
+          let eoFillOp = 23;
+          let fillStrokeOp = 24;
+          let eoFillStrokeOp = 25;
+          let closeFillStrokeOp = 26;
+          let closeEoFillStrokeOp = 27;
+          let endPathOp = 28;
+          let clipOp = 29;
+          let eoClipOp = 30;
+          let strokeGrayOp = 56;
+          let fillGrayOp = 57;
+          let strokeRgbOp = 58;
+          let fillRgbOp = 59;
+          let constructPathOp = 91;
+
           if (typeof DOMMatrix !== 'undefined') {
             try {
               const pdfjs = await import('pdfjs-dist');
               if (pdfjs?.OPS) {
-                fillRgbOp = pdfjs.OPS.setFillRGBColor;
+                saveOp = pdfjs.OPS.save;
+                restoreOp = pdfjs.OPS.restore;
+                rectangleOp = pdfjs.OPS.rectangle;
+                strokeOp = pdfjs.OPS.stroke;
+                closeStrokeOp = pdfjs.OPS.closeStroke;
+                fillOp = pdfjs.OPS.fill;
+                eoFillOp = pdfjs.OPS.eoFill;
+                fillStrokeOp = pdfjs.OPS.fillStroke;
+                eoFillStrokeOp = pdfjs.OPS.eoFillStroke;
+                closeFillStrokeOp = pdfjs.OPS.closeFillStroke;
+                closeEoFillStrokeOp = pdfjs.OPS.closeEOFillStroke;
+                endPathOp = pdfjs.OPS.endPath;
+                clipOp = pdfjs.OPS.clip;
+                eoClipOp = pdfjs.OPS.eoClip;
+                strokeGrayOp = pdfjs.OPS.setStrokeGray;
+                fillGrayOp = pdfjs.OPS.setFillGray;
                 strokeRgbOp = pdfjs.OPS.setStrokeRGBColor;
+                fillRgbOp = pdfjs.OPS.setFillRGBColor;
+                constructPathOp = pdfjs.OPS.constructPath;
               }
             } catch {
               // Keep standard OPS constants if dynamic import fails.
             }
           }
 
+          const fillPaintOps = new Set([
+            fillOp,
+            eoFillOp,
+            fillStrokeOp,
+            eoFillStrokeOp,
+            closeFillStrokeOp,
+            closeEoFillStrokeOp,
+          ]);
+          const strokePaintOps = new Set([
+            strokeOp,
+            closeStrokeOp,
+            fillStrokeOp,
+            eoFillStrokeOp,
+            closeFillStrokeOp,
+            closeEoFillStrokeOp,
+          ]);
+          const clipOrNoopOps = new Set([clipOp, eoClipOp, endPathOp]);
+
           const opList = await page1.getOperatorList();
           const fillCounts = new Map<string, number>();
           const strokeCounts = new Map<string, number>();
+          const bandFillCounts = new Map<string, number>();
+          const leftBarCounts = new Map<string, number>();
+          const underlineCounts = new Map<string, number>();
+          let wideBandCount = 0;
+          let darkHorizontalLineCount = 0;
+
+          let currentFill = '#000000';
+          let currentStroke = '#000000';
+          const stateStack: Array<{ fill: string; stroke: string }> = [];
+
+          const classifyDrawnRect = (
+            width: number,
+            height: number,
+            isFill: boolean,
+            isStroke: boolean,
+          ) => {
+            if (width >= pageWidth * 0.92 && height >= pageHeight * 0.92) return;
+
+            // Wide colored filled section band (e.g. Word shaded heading bar)
+            if (
+              isFill &&
+              isAccentHexColor(currentFill) &&
+              width >= pageWidth * 0.45 &&
+              height >= 10 &&
+              height <= 42
+            ) {
+              wideBandCount += 1;
+              bandFillCounts.set(currentFill, (bandFillCounts.get(currentFill) ?? 0) + 1);
+              return;
+            }
+
+            // Wide dark horizontal line (band border or rule)
+            if (
+              width >= pageWidth * 0.45 &&
+              height <= 2.5 &&
+              ((isStroke && isDarkNeutralColor(currentStroke)) ||
+                (isFill && isDarkNeutralColor(currentFill)))
+            ) {
+              darkHorizontalLineCount += 1;
+              return;
+            }
+
+            // Narrow vertical accent bar (left_bar heading style)
+            if (
+              isFill &&
+              isAccentHexColor(currentFill) &&
+              width >= 1 &&
+              width <= 8 &&
+              height >= 10 &&
+              height <= 42
+            ) {
+              leftBarCounts.set(currentFill, (leftBarCounts.get(currentFill) ?? 0) + 1);
+              return;
+            }
+
+            // Wide colored horizontal underline
+            if (width >= pageWidth * 0.35 && height <= 3) {
+              if (isStroke && isAccentHexColor(currentStroke)) {
+                underlineCounts.set(currentStroke, (underlineCounts.get(currentStroke) ?? 0) + 1);
+              } else if (isFill && isAccentHexColor(currentFill)) {
+                underlineCounts.set(currentFill, (underlineCounts.get(currentFill) ?? 0) + 1);
+              }
+            }
+          };
 
           for (let i = 0; i < opList.fnArray.length; i += 1) {
             const fn = opList.fnArray[i];
-            if (fn !== fillRgbOp && fn !== strokeRgbOp) continue;
-            const hex = rgbArrayToHex(opList.argsArray[i]);
-            if (!hex || !isAccentHexColor(hex)) continue;
+            const args = opList.argsArray[i];
+
+            if (fn === saveOp) {
+              stateStack.push({ fill: currentFill, stroke: currentStroke });
+              continue;
+            }
+            if (fn === restoreOp) {
+              const prev = stateStack.pop();
+              if (prev) {
+                currentFill = prev.fill;
+                currentStroke = prev.stroke;
+              }
+              continue;
+            }
+
             if (fn === fillRgbOp) {
-              fillCounts.set(hex, (fillCounts.get(hex) ?? 0) + 1);
-            } else {
-              strokeCounts.set(hex, (strokeCounts.get(hex) ?? 0) + 1);
+              const hex = rgbArrayToHex(args);
+              if (hex) {
+                currentFill = hex;
+                if (isAccentHexColor(hex)) {
+                  fillCounts.set(hex, (fillCounts.get(hex) ?? 0) + 1);
+                }
+              }
+              continue;
+            }
+            if (fn === strokeRgbOp) {
+              const hex = rgbArrayToHex(args);
+              if (hex) {
+                currentStroke = hex;
+                if (isAccentHexColor(hex)) {
+                  strokeCounts.set(hex, (strokeCounts.get(hex) ?? 0) + 1);
+                }
+              }
+              continue;
+            }
+            if (fn === fillGrayOp) {
+              const hex = grayArgToHex(args);
+              if (hex) currentFill = hex;
+              continue;
+            }
+            if (fn === strokeGrayOp) {
+              const hex = grayArgToHex(args);
+              if (hex) currentStroke = hex;
+              continue;
+            }
+
+            if (fn === constructPathOp) {
+              const nextFn = opList.fnArray[i + 1];
+              const firstArg = Array.isArray(args) ? args[0] : undefined;
+              // pdfjs-dist v5 encodes paintOp directly in args[0]; legacy pdfjs puts an ops array in args[0] and paints in nextFn
+              const paintOp = typeof firstArg === 'number' ? firstArg : nextFn;
+              if (
+                paintOp === undefined ||
+                clipOrNoopOps.has(paintOp) ||
+                (typeof firstArg !== 'number' && clipOrNoopOps.has(nextFn))
+              ) {
+                continue;
+              }
+              const bounds = extractBoundsFromConstructPath(args);
+              if (!bounds) continue;
+              const width = bounds.maxX - bounds.minX;
+              const height = bounds.maxY - bounds.minY;
+              classifyDrawnRect(
+                width,
+                height,
+                fillPaintOps.has(paintOp),
+                strokePaintOps.has(paintOp),
+              );
+              continue;
+            }
+
+            if (fn === rectangleOp && Array.isArray(args) && args.length >= 4) {
+              const nextFn = opList.fnArray[i + 1];
+              if (clipOrNoopOps.has(nextFn)) continue;
+              const width = Math.abs(Number(args[2]) || 0);
+              const height = Math.abs(Number(args[3]) || 0);
+              classifyDrawnRect(
+                width,
+                height,
+                fillPaintOps.has(nextFn),
+                strokePaintOps.has(nextFn),
+              );
             }
           }
 
-          const combinedCounts = new Map<string, number>();
-          for (const [hex, count] of fillCounts.entries()) {
-            combinedCounts.set(hex, (combinedCounts.get(hex) ?? 0) + count);
-          }
-          for (const [hex, count] of strokeCounts.entries()) {
-            combinedCounts.set(hex, (combinedCounts.get(hex) ?? 0) + count);
-          }
-
-          let bestHex = '#171717';
-          let bestCount = 0;
-          for (const [hex, count] of combinedCounts.entries()) {
-            if (count > bestCount) {
-              bestCount = count;
-              bestHex = hex;
-            }
-          }
-          accentColor = bestHex;
-
-          const totalAccentFill = fillCounts.get(bestHex) ?? 0;
-          const totalAccentStroke = strokeCounts.get(bestHex) ?? 0;
-          if (bestHex !== '#171717') {
-            dividerStyle = totalAccentStroke >= totalAccentFill ? 'underline' : 'left_bar';
+          if (wideBandCount >= 2) {
+            const topBand = pickMostFrequentHex(bandFillCounts);
+            dividerStyle = 'band';
+            accentColor = topBand.hex ?? '#171717';
+            bandBordered = darkHorizontalLineCount >= 2;
+            headerHasDivider = false;
           } else {
-            dividerStyle = 'minimal';
+            const topLeftBar = pickMostFrequentHex(leftBarCounts);
+            const topUnderline = pickMostFrequentHex(underlineCounts);
+            if (topLeftBar.total >= 2 && topLeftBar.hex) {
+              dividerStyle = 'left_bar';
+              accentColor = topLeftBar.hex;
+              bandBordered = false;
+              headerHasDivider = true;
+            } else if (topUnderline.total >= 2 && topUnderline.hex) {
+              dividerStyle = 'underline';
+              accentColor = topUnderline.hex;
+              bandBordered = false;
+              headerHasDivider = true;
+            } else {
+              const combinedCounts = new Map<string, number>();
+              for (const [hex, count] of fillCounts.entries()) {
+                combinedCounts.set(hex, (combinedCounts.get(hex) ?? 0) + count);
+              }
+              for (const [hex, count] of strokeCounts.entries()) {
+                combinedCounts.set(hex, (combinedCounts.get(hex) ?? 0) + count);
+              }
+
+              const dominant = pickMostFrequentHex(combinedCounts);
+              const bestHex = dominant.hex ?? '#171717';
+              accentColor = bestHex;
+
+              const totalAccentFill = fillCounts.get(bestHex) ?? 0;
+              const totalAccentStroke = strokeCounts.get(bestHex) ?? 0;
+              if (bestHex !== '#171717') {
+                dividerStyle = totalAccentStroke >= totalAccentFill ? 'underline' : 'left_bar';
+              } else {
+                dividerStyle = 'minimal';
+              }
+              bandBordered = false;
+              headerHasDivider = true;
+            }
           }
         } catch {
           // Malformed operator list: safely keep fallback accentColor/dividerStyle.
@@ -1048,6 +1495,8 @@ export async function extractLayoutFromPdfDocument(
     // Keep text-based fallback if PDF inspection throws.
   }
 
+  const showTargetSection = discoveredOrder.includes('target') || textProfile.showTargetSection;
+
   const notes: string[] = [
     '已保留原始 PDF 文件参考，并提取版面结构用于同款排版打印与导出',
     `版式识别：${columnMode === 'two_column' ? '双栏布局' : '单栏布局'} · ${
@@ -1056,7 +1505,13 @@ export async function extractLayoutFromPdfDocument(
       density === 'compact' ? '紧凑排版' : density === 'spacious' ? '舒朗排版' : '标准间距'
     }`,
   ];
-  if (accentColor !== '#171717') {
+  if (dividerStyle === 'band') {
+    notes.push(
+      bandBordered
+        ? `标题栏：实心色块背景（${accentColor}，含上下黑边）`
+        : `标题栏：实心色块背景（${accentColor}）`,
+    );
+  } else if (accentColor !== '#171717') {
     notes.push(`已提取 PDF 主题色：${accentColor}`);
   }
   if (textProfile.detectedNotes.length > 0) {
@@ -1072,10 +1527,16 @@ export async function extractLayoutFromPdfDocument(
     columnMode,
     sidebarSections,
     headerStyle,
+    headerHasDivider,
     dividerStyle,
+    bandBordered,
     accentColor,
     fontFamily,
     density,
+    showTargetSection,
+    skillsDisplayStyle: textProfile.skillsDisplayStyle,
+    entryRowStyle: textProfile.entryRowStyle,
+    projectStyle: textProfile.projectStyle,
     preservedDocxAvailable: false,
     preservedPdfAvailable: true,
     detectedNotes: notes,

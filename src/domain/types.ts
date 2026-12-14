@@ -173,13 +173,23 @@ export interface TailoredSummaryDiff {
 
 export type ResumeSourceFormat = 'docx' | 'pdf' | 'markdown' | 'text' | 'unknown';
 
-export type ResumeSectionId = 'summary' | 'skills' | 'work' | 'projects' | 'education' | 'extra';
+export type ResumeSectionId =
+  | 'target'
+  | 'summary'
+  | 'skills'
+  | 'work'
+  | 'projects'
+  | 'education'
+  | 'extra';
 
 export type LayoutHeaderStyle = 'split' | 'center' | 'left';
 export type LayoutColumnMode = 'single' | 'two_column';
 export type LayoutDividerStyle = 'underline' | 'left_bar' | 'band' | 'minimal';
 export type LayoutFontFamily = 'sans' | 'serif';
 export type LayoutDensity = 'compact' | 'standard' | 'spacious';
+export type LayoutSkillsStyle = 'inline' | 'list';
+export type LayoutEntryRowStyle = 'stacked' | 'table_row';
+export type LayoutProjectStyle = 'labeled' | 'bullets';
 
 export interface ResumeLayoutProfile {
   sourceFormat: ResumeSourceFormat;
@@ -189,10 +199,16 @@ export interface ResumeLayoutProfile {
   columnMode: LayoutColumnMode;
   sidebarSections: ResumeSectionId[];
   headerStyle: LayoutHeaderStyle;
+  headerHasDivider: boolean;
   dividerStyle: LayoutDividerStyle;
+  bandBordered: boolean;
   accentColor: string;
   fontFamily: LayoutFontFamily;
   density: LayoutDensity;
+  skillsDisplayStyle: LayoutSkillsStyle;
+  entryRowStyle: LayoutEntryRowStyle;
+  projectStyle: LayoutProjectStyle;
+  showTargetSection: boolean;
   bulletSymbol: string;
   markdownHeadingPrefix: string;
   preservedDocxAvailable: boolean;
