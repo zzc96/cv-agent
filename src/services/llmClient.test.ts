@@ -8,6 +8,12 @@ import {
   fetchAvailableModels,
   parseJsonBoundary,
 } from './llmClient';
+import { lintProjectDraft, computeRealismScore } from '../domain/realismCheck';
+import {
+  condenseProjectDraftWithLlm,
+  countDraftCharacters,
+  expandProjectWithLlm,
+} from './agentWorkflows';
 import {
   buildJdBookmarkletCode,
   detectPlatformFromUrl,
@@ -258,5 +264,133 @@ describe('heuristic resume parser and JD bookmarklet extractor', () => {
     });
 
     expect(parseBookmarkletPayload('普通手动粘贴的职位描述文本')).toBeNull();
+  });
+});
+
+describe('concise project expansion and one-click condense workflows', () => {
+  it('defaults expandProjectWithLlm to concise resume budget and enforces item caps', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  background: '面向售后工单排障场景，负责混合检索与工具调用路由落地。',
+                  architecture: '采用轻量意图路由 + BM25/BGE 双路召回 + 受控 Tool Calling，替代纯 ReAct 循环以压降延迟和 Token 成本。',
+                  challenges: [
+                    '跨页表格切分断层：引入版面解析与父子索引，Recall@5 提升 15% [待核实]。',
+                    '工具调用超时死循环：加 JSON Schema 校验与 3s 超时降级只读检索。',
+                    '第三条冗余难点应被精炼版截断。',
+                  ],
+                  outcomes: [
+                    '覆盖 3 条业务线，工单首排耗时降 25% [待核实]。',
+                    '沉淀 200 条黄金评测集保障灰度发布 [待核实]。',
+                    '第三条冗余成果应被截断。',
+                  ],
+                  techStack: ['Python', 'FastAPI', 'Qdrant', 'BM25', 'BGE', 'Tool Calling', 'ExtraTag'],
+                  metricsToVerify: ['核对 Recall@5 提升幅度与工单耗时变化'],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = fetchMock;
+
+    const draft = await expandProjectWithLlm(makeSettings(), {
+      project: {
+        id: 'p_concise',
+        name: '售后工单排障 Agent',
+        companyOrContext: '',
+        period: '',
+        role: '',
+        source: 'added_by_name',
+        userHint: '',
+        originalText: '',
+        decision: 'keep',
+        audit: null,
+        optimizedDraft: null,
+        realismFindings: [],
+        interviewQAs: [],
+      },
+      track: 'agent',
+      resume: null,
+      jd: null,
+    });
+
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(sentBody.messages[0].content).toContain('180-280');
+    expect(draft.challenges).toHaveLength(2);
+    expect(draft.outcomes).toHaveLength(2);
+    expect(draft.techStack).toHaveLength(6);
+    expect(countDraftCharacters(draft)).toBeLessThan(300);
+    expect(computeRealismScore(lintProjectDraft(draft))).toBe(100);
+  });
+
+  it('condenses an existing verbose draft via condenseProjectDraftWithLlm', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  background: '负责企业合同要素抽取与合规校验服务落地。',
+                  architecture: '采用 BERT+BiLSTM+CRF 抽取叠加规则库校验，相对纯大模型方案降低 P99 延迟与调用成本。',
+                  challenges: [
+                    '200+ 合同模板长文本截断：按段落滑窗分块并合并跨段实体边界。',
+                    '标注冷启动成本高：正则粗标结合人工复核构建训练集。',
+                  ],
+                  outcomes: ['1000 份测试集准确率超 90%，平均响应 60s 内。'],
+                  techStack: ['Python', 'BERT', 'BiLSTM-CRF', 'Docker'],
+                  metricsToVerify: [],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    globalThis.fetch = fetchMock;
+
+    const verboseDraft = {
+      background: '这是一个非常非常长的项目背景说明，包含大量铺垫与上下文介绍，用于测试一键精简功能是否正常工作。'.repeat(3),
+      architecture: '采用了非常冗长的架构说明并反复重复各种模块细节。'.repeat(4),
+      challenges: ['难点1很长很长', '难点2很长很长', '难点3很长很长'],
+      outcomes: ['成果1 [待核实: 这里写了一大段很长的核实说明塞在正文里]'],
+      techStack: ['Python', 'BERT', 'BiLSTM-CRF', 'Docker'],
+      metricsToVerify: ['核对准确率'],
+    };
+
+    const condensed = await condenseProjectDraftWithLlm(makeSettings(), {
+      project: {
+        id: 'p_nlp',
+        name: '智能合同审批',
+        companyOrContext: '',
+        period: '',
+        role: '',
+        source: 'original',
+        userHint: '',
+        originalText: '',
+        decision: 'keep',
+        audit: null,
+        optimizedDraft: verboseDraft,
+        realismFindings: [],
+        interviewQAs: [],
+      },
+      track: 'nlp',
+      draft: verboseDraft,
+    });
+
+    expect(countDraftCharacters(condensed)).toBeLessThan(countDraftCharacters(verboseDraft));
+    expect(condensed.challenges).toHaveLength(2);
+    expect(condensed.outcomes).toHaveLength(1);
+    expect(computeRealismScore(lintProjectDraft(condensed))).toBe(100);
   });
 });

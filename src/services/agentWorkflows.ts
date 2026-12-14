@@ -392,6 +392,50 @@ function isRawProjectDraft(val: unknown): val is Record<string, unknown> {
   );
 }
 
+export type ProjectConcisenessMode = 'concise' | 'standard';
+
+export function countDraftCharacters(draft: ProjectStructuredDraft): number {
+  return [
+    draft.background.trim(),
+    draft.architecture.trim(),
+    ...draft.challenges.map((c) => c.trim()),
+    ...draft.outcomes.map((o) => o.trim()),
+    draft.techStack.join(' / ').trim(),
+  ]
+    .filter(Boolean)
+    .join('').length;
+}
+
+function buildConcisenessRules(mode: ProjectConcisenessMode): string[] {
+  if (mode === 'standard') {
+    return [
+      '篇幅约束（主力项目适中版）：按 A4 技术简历标准输出，总字数控制在 280-400 字内，去掉套话与长段铺垫。',
+      '请只返回一个合法 JSON 对象：',
+      '{',
+      '  "background": "1-2 句短句（45-70 字），讲清业务场景、规模约束与个人职责边界",',
+      '  "architecture": "2 句短句（90-140 字），讲清核心模块链路与关键选型权衡（含基线对比或成本延迟取舍）",',
+      '  "challenges": ["严格 2-3 条，每条 45-70 字，直接写 瓶颈 -> 解法与取舍"],',
+      '  "outcomes": ["严格 2 条，每条 30-50 字，带指标口径；未核实数字在句尾只加简短 [待核实]，不要把长说明塞进正文"],',
+      '  "techStack": ["仅列 4-6 项真实核心技术词"],',
+      '  "metricsToVerify": ["需要候选人面试前核实或替换为真实数据的具体条目（不放入简历正文）"]',
+      '}',
+    ];
+  }
+
+  return [
+    '篇幅硬约束（精炼简历版）：严格按 A4 技术简历写法输出，拒绝写成技术方案文档，全项正文总字数控制在 180-280 字内，确保面试官 10 秒抓重点，删除一切空话铺垫。',
+    '请只返回一个合法 JSON 对象：',
+    '{',
+    '  "background": "严格 1 句短句（30-50 字），直给业务场景与个人职责，不写长背景",',
+    '  "architecture": "1-2 句短句（60-100 字），直给核心技术链路与 1 处关键选型权衡（基线对比或延迟/成本取舍）",',
+    '  "challenges": ["严格 2 条，每条 1 句短句（35-55 字），写清 具体瓶颈 -> 工程解法与取舍"],',
+    '  "outcomes": ["严格 1-2 条，每条 1 句短句（25-45 字）；正文里未核实数字只加简短 [待核实]，禁止把长段核实说明塞进正文"],',
+    '  "techStack": ["仅列 3-6 项最核心技术词，不凑数"],',
+    '  "metricsToVerify": ["把需要候选人面试前核对的具体数字与口径列在这里（不写入简历正文）"]',
+    '}',
+  ];
+}
+
 export async function expandProjectWithLlm(
   settings: LlmSettings,
   params: {
@@ -399,28 +443,22 @@ export async function expandProjectWithLlm(
     track: TargetTrackId;
     resume: ResumeDoc | null;
     jd: JobDescription | null;
+    conciseness?: ProjectConcisenessMode;
   },
 ): Promise<ProjectStructuredDraft> {
+  const mode: ProjectConcisenessMode = params.conciseness ?? 'concise';
   const isNameOnly = params.project.source === 'added_by_name' && !params.project.originalText.trim();
 
   const messages: ChatMessage[] = [
     {
       role: 'system',
       content: [
-        '你是一名资深 AI/算法工程架构师兼简历精修顾问。',
+        '你是一名资深 AI/算法工程架构师兼简历精修顾问，擅长写出极高信息密度、可直接放进 A4 简历的精炼技术条目。',
         buildTrackGuardrails(params.track),
         isNameOnly
-          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明），请你结合候选人技术栈与目标方向，补全一份真实、克制、单一工程师可落地、逻辑自洽的工业级项目经历草案。凡是用户未提供的量化数据，必须用 [待核实: ...] 占位并放入 metricsToVerify，方便候选人对照真实情况替换。'
-          : '当前场景：基于用户原简历中的项目经历进行专业重写与深度提炼。严禁篡改原项目基本事实，保留用户已给出的真实指标；若原项目缺少指标，用 [待核实: ...] 提示补齐而非虚构数字。',
-        '请只返回一个合法 JSON 对象：',
-        '{',
-        '  "background": "2-3 句话讲清业务痛点、数据/流量规模背景与个人职责边界",',
-        '  "architecture": "清晰讲出核心技术架构、模块链路及为什么选当前方案（含基线对比/成本延迟权衡）",',
-        '  "challenges": ["难点1：具体问题现象 -> 定位过程 -> 工程解法与取舍", "难点2：..."],',
-        '  "outcomes": ["成果1：带评测口径或 [待核实: ...] 占位的具体收益", "成果2：..."],',
-        '  "techStack": ["仅列该项目真实用到的核心技术，4-8项"],',
-        '  "metricsToVerify": ["需要候选人面试前核实或替换为真实数据的具体条目"]',
-        '}',
+          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明），请你结合候选人技术栈与目标方向，补全一份真实、克制、单一工程师可落地、精炼高密度的工业级项目简历条目。凡用户未提供的量化数字，在正文用简短 [待核实] 标注，并将具体核实说明写入 metricsToVerify。'
+          : '当前场景：基于用户原简历中的项目经历进行专业精炼与深度提炼。严禁篡改原项目基本事实，保留用户已给出的真实指标；若原项目缺少指标，用简短 [待核实] 标注而非虚构数字。',
+        ...buildConcisenessRules(mode),
       ].join('\n'),
     },
     {
@@ -446,15 +484,65 @@ export async function expandProjectWithLlm(
   ];
 
   const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历优化与扩展', {
-    temperature: 0.35,
+    temperature: 0.3,
+  });
+
+  const maxChallenges = mode === 'concise' ? 2 : 3;
+  const maxOutcomes = 2;
+
+  return {
+    background: asString(parsed.background),
+    architecture: asString(parsed.architecture),
+    challenges: asStringArray(parsed.challenges).slice(0, maxChallenges),
+    outcomes: asStringArray(parsed.outcomes).slice(0, maxOutcomes),
+    techStack: asStringArray(parsed.techStack).slice(0, 6),
+    metricsToVerify: asStringArray(parsed.metricsToVerify),
+  };
+}
+
+export async function condenseProjectDraftWithLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem;
+    track: TargetTrackId;
+    draft: ProjectStructuredDraft;
+  },
+): Promise<ProjectStructuredDraft> {
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一名资深技术简历精修编辑。你的唯一任务是在不丢失核心技术机制、工程权衡和真实数据的前提下，把一段偏长的项目草稿压成极度精炼的 A4 简历条目。',
+        buildTrackGuardrails(params.track),
+        '压缩硬规则：',
+        '- 全项正文总字数压到 160-240 字内，砍掉一切背景铺垫、连接词、重复主语和空泛修饰。',
+        '- background：1 句短句（25-45 字）。',
+        '- architecture：1-2 句短句（50-85 字），保留最核心链路与 1 个选型权衡。',
+        '- challenges：最多 2 条，每条 1 句短句（30-50 字）。',
+        '- outcomes：1-2 条，每条 1 句短句（20-40 字）；如果正文里有冗长的 [待核实: ...] 解释，一律压缩为简短 [待核实]，把核对说明保留在 metricsToVerify 里。',
+        '- techStack：3-6 个最核心技术词。',
+        '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `项目名称：${params.project.name}`,
+        `当前项目草稿（JSON）：\n${JSON.stringify(params.draft, null, 2)}`,
+      ].join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历一键精简', {
+    temperature: 0.2,
   });
 
   return {
     background: asString(parsed.background),
     architecture: asString(parsed.architecture),
-    challenges: asStringArray(parsed.challenges),
-    outcomes: asStringArray(parsed.outcomes),
-    techStack: asStringArray(parsed.techStack),
+    challenges: asStringArray(parsed.challenges).slice(0, 2),
+    outcomes: asStringArray(parsed.outcomes).slice(0, 2),
+    techStack: asStringArray(parsed.techStack).slice(0, 6),
     metricsToVerify: asStringArray(parsed.metricsToVerify),
   };
 }

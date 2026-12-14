@@ -12,6 +12,7 @@ import {
   MessageSquareText,
   Plus,
   RotateCcw,
+  Scissors,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -31,7 +32,13 @@ import type {
   TargetTrackId,
   WorkspaceStep,
 } from '../domain/types';
-import { auditProjectsWithLlm, expandProjectWithLlm } from '../services/agentWorkflows';
+import {
+  auditProjectsWithLlm,
+  condenseProjectDraftWithLlm,
+  countDraftCharacters,
+  expandProjectWithLlm,
+  type ProjectConcisenessMode,
+} from '../services/agentWorkflows';
 
 interface ProjectWorkbenchStepProps {
   projects: ProjectItem[];
@@ -116,8 +123,10 @@ export function ProjectWorkbenchStep({
 }: ProjectWorkbenchStepProps) {
   const [quickName, setQuickName] = useState('');
   const [quickHint, setQuickHint] = useState('');
+  const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('concise');
   const [auditingAll, setAuditingAll] = useState(false);
   const [expandingId, setExpandingId] = useState<string | null>(null);
+  const [condensingId, setCondensingId] = useState<string | null>(null);
   const [showOriginalCompare, setShowOriginalCompare] = useState(false);
   const [showDroppedList, setShowDroppedList] = useState(true);
   const [newTechTag, setNewTechTag] = useState('');
@@ -178,9 +187,13 @@ export function ProjectWorkbenchStep({
         track: targetTrack,
         resume,
         jd: activeJd,
+        conciseness,
       });
       onUpdateDraft(newId, draft);
-      onNotify(`已为「${trimmedName}」生成结构化工程草案，请核对标注 [待核实] 的指标项。`, 'success');
+      onNotify(
+        `已为「${trimmedName}」生成${conciseness === 'concise' ? '精炼简历版' : '适中版'}工程草案（约 ${countDraftCharacters(draft)} 字），请核对标注 [待核实] 的指标项。`,
+        'success',
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'AI 补全工程细节失败。', 'error');
     } finally {
@@ -226,13 +239,40 @@ export function ProjectWorkbenchStep({
         track: targetTrack,
         resume,
         jd: activeJd,
+        conciseness,
       });
       onUpdateDraft(project.id, draft);
-      onNotify(`已完成「${project.name}」的工程重构与反浮夸体检。`, 'success');
+      onNotify(
+        `已完成「${project.name}」的${conciseness === 'concise' ? '精炼简历版' : '适中版'}重构（约 ${countDraftCharacters(draft)} 字）。`,
+        'success',
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '项目重构失败。', 'error');
     } finally {
       setExpandingId(null);
+    }
+  }
+
+  async function handleCondenseSelected(project: ProjectItem) {
+    if (!project.optimizedDraft) return;
+    const beforeChars = countDraftCharacters(project.optimizedDraft);
+    setCondensingId(project.id);
+    try {
+      const condensed = await condenseProjectDraftWithLlm(settings, {
+        project,
+        track: targetTrack,
+        draft: project.optimizedDraft,
+      });
+      onUpdateDraft(project.id, condensed);
+      const afterChars = countDraftCharacters(condensed);
+      onNotify(
+        `已将「${project.name}」从约 ${beforeChars} 字精简至约 ${afterChars} 字。`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '一键精简失败。', 'error');
+    } finally {
+      setCondensingId(null);
     }
   }
 
@@ -302,11 +342,45 @@ export function ProjectWorkbenchStep({
       <section className="rounded-xl border border-[#e5e5e0] bg-white p-4 sm:p-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div className="flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-[#171717]">仅凭项目名称补全工程经历</h2>
-              <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#57534e]">
-                按「{TRACK_REGISTRY[targetTrack].shortLabel}」标准补全，未知指标自动标记 [待核实]
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#171717]">仅凭项目名称补全工程经历</h2>
+                <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#57534e]">
+                  按「{TRACK_REGISTRY[targetTrack].shortLabel}」标准精炼补全，未知数字标注 [待核实]
+                </span>
+              </div>
+              <div
+                className="inline-flex items-center rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5 text-[11px]"
+                role="radiogroup"
+                aria-label="项目补全篇幅"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={conciseness === 'concise'}
+                  onClick={() => setConciseness('concise')}
+                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                    conciseness === 'concise'
+                      ? 'bg-white text-[#0f766e] shadow-xs'
+                      : 'text-[#57534e] hover:text-[#171717]'
+                  }`}
+                >
+                  精炼简历版（约 220 字）
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={conciseness === 'standard'}
+                  onClick={() => setConciseness('standard')}
+                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                    conciseness === 'standard'
+                      ? 'bg-white text-[#0f766e] shadow-xs'
+                      : 'text-[#57534e] hover:text-[#171717]'
+                  }`}
+                >
+                  适中主力版（约 340 字）
+                </button>
+              </div>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
@@ -681,7 +755,7 @@ export function ProjectWorkbenchStep({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={expandingId === selectedProject.id}
+                    disabled={expandingId === selectedProject.id || condensingId === selectedProject.id}
                     onClick={() => void handleExpandSelected(selectedProject)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#115e59] disabled:opacity-60"
                   >
@@ -693,9 +767,33 @@ export function ProjectWorkbenchStep({
                     <span>
                       {expandingId === selectedProject.id
                         ? '正在 AI 补全工程细节...'
-                        : 'AI 补全/深化工程细节'}
+                        : conciseness === 'concise'
+                          ? 'AI 精炼补全/重写'
+                          : 'AI 适中版补全/重写'}
                     </span>
                   </button>
+
+                  {selectedProject.optimizedDraft && (
+                    <button
+                      type="button"
+                      disabled={condensingId === selectedProject.id || expandingId === selectedProject.id}
+                      onClick={() => void handleCondenseSelected(selectedProject)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f766e]/35 bg-[#0f766e]/5 px-3 py-2 text-xs font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/10 disabled:opacity-60"
+                      title="在不丢失技术机制与权衡的前提下，压缩字数至约 180-240 字"
+                    >
+                      {condensingId === selectedProject.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Scissors className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {condensingId === selectedProject.id ? '精简中...' : '一键精简'}
+                      </span>
+                      <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-[#57534e]">
+                        {countDraftCharacters(selectedProject.optimizedDraft)}字
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
