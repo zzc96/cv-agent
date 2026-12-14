@@ -5,6 +5,7 @@ import {
   ChevronUp,
   FileText,
   FlaskConical,
+  LayoutTemplate,
   Loader2,
   Plus,
   Sparkles,
@@ -17,17 +18,25 @@ import type {
   LlmSettings,
   ProjectItem,
   ResumeDoc,
+  ResumeLayoutProfile,
   WorkEntry,
   WorkspaceStep,
 } from '../domain/types';
 import { parseResumeWithLlm } from '../services/agentWorkflows';
-import { extractTextFromFile, parseResumeHeuristically } from '../services/resumeParser';
+import { extractLayoutFromText } from '../services/layoutExtractor';
+import { extractResumeFromFile, parseResumeHeuristically } from '../services/resumeParser';
 
 interface ResumeIntakeStepProps {
   resume: ResumeDoc | null;
   projects: ProjectItem[];
+  layoutProfile: ResumeLayoutProfile;
   settings: LlmSettings;
-  onSetResume: (resume: ResumeDoc, projects: ProjectItem[]) => void;
+  onSetResume: (
+    resume: ResumeDoc,
+    projects: ProjectItem[],
+    layoutProfile?: ResumeLayoutProfile,
+  ) => void;
+  onSetLayoutProfile: (layoutProfile: ResumeLayoutProfile) => void;
   onUpdateProfile: (patch: Partial<ResumeDoc['profile']>) => void;
   onUpdateResumeDoc: (patch: Partial<Omit<ResumeDoc, 'profile'>>) => void;
   onLoadDemo: () => void;
@@ -36,11 +45,21 @@ interface ResumeIntakeStepProps {
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
+const FORMAT_LABELS: Record<ResumeLayoutProfile['sourceFormat'], string> = {
+  docx: 'Word (.docx)',
+  pdf: 'PDF (.pdf)',
+  markdown: 'Markdown',
+  text: '纯文本',
+  unknown: '默认版式',
+};
+
 export function ResumeIntakeStep({
   resume,
   projects,
+  layoutProfile,
   settings,
   onSetResume,
+  onSetLayoutProfile,
   onUpdateProfile,
   onUpdateResumeDoc,
   onLoadDemo,
@@ -49,6 +68,7 @@ export function ResumeIntakeStep({
   onNotify,
 }: ResumeIntakeStepProps) {
   const [rawText, setRawText] = useState(resume?.rawText ?? '');
+  const [extractedLayout, setExtractedLayout] = useState<ResumeLayoutProfile | null>(null);
   const [showRawEditor, setShowRawEditor] = useState(!resume);
   const [dragging, setDragging] = useState(false);
   const [extractingFile, setExtractingFile] = useState(false);
@@ -60,17 +80,53 @@ export function ResumeIntakeStep({
     setRawText(resume?.rawText ?? '');
   }, [resume?.rawText]);
 
+  useEffect(() => {
+    if (layoutProfile.sourceFormat === 'unknown') {
+      setExtractedLayout(null);
+    }
+  }, [layoutProfile.sourceFormat]);
+
+  const activeDisplayLayout = extractedLayout ?? layoutProfile;
+
+  function resolveLayoutForParse(): ResumeLayoutProfile {
+    if (extractedLayout) {
+      return extractedLayout;
+    }
+    if (layoutProfile.sourceFormat === 'docx' || layoutProfile.sourceFormat === 'pdf') {
+      return layoutProfile;
+    }
+    return extractLayoutFromText(rawText, { format: 'text' });
+  }
+
   async function processFile(file: File) {
     setExtractingFile(true);
     try {
-      const text = await extractTextFromFile(file);
-      if (!text.trim()) {
+      const extracted = await extractResumeFromFile(file);
+      if (!extracted.rawText.trim()) {
         onNotify('未能从该文件中提取到文本内容，请尝试复制粘贴简历原文。', 'error');
         return;
       }
-      setRawText(text);
+      setRawText(extracted.rawText);
+      setExtractedLayout(extracted.layoutProfile);
+      onSetLayoutProfile(extracted.layoutProfile);
       setShowRawEditor(true);
-      onNotify(`已提取「${file.name}」文本（${text.length} 字符），请选择离线解析或 AI 精细解析。`, 'success');
+
+      if (extracted.layoutProfile.sourceFormat === 'docx') {
+        onNotify(
+          `已提取「${file.name}」（${extracted.rawText.length} 字符）并保留原 Word 排版模板，导出时可直接原样生成 .docx。`,
+          'success',
+        );
+      } else if (extracted.layoutProfile.sourceFormat === 'pdf') {
+        onNotify(
+          `已提取「${file.name}」（${extracted.rawText.length} 字符）文本与原版式特征，导出时将按原版式还原 A4 排版。`,
+          'success',
+        );
+      } else {
+        onNotify(
+          `已提取「${file.name}」（${extracted.rawText.length} 字符）并识别原模块顺序与列表符号，请选择离线解析或 AI 精细解析。`,
+          'success',
+        );
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '文件解析失败。', 'error');
     } finally {
@@ -101,7 +157,8 @@ export function ResumeIntakeStep({
       return;
     }
     const parsed = parseResumeHeuristically(rawText);
-    onSetResume(parsed.resume, parsed.projects);
+    const activeLayout = resolveLayoutForParse();
+    onSetResume(parsed.resume, parsed.projects, activeLayout);
     setShowRawEditor(false);
     onNotify(
       `离线解析完成：识别到 ${parsed.projects.length} 个项目、${parsed.resume.skills.length} 项技能。`,
@@ -117,7 +174,8 @@ export function ResumeIntakeStep({
     setParsingLlm(true);
     try {
       const parsed = await parseResumeWithLlm(settings, rawText);
-      onSetResume(parsed.resume, parsed.projects);
+      const activeLayout = resolveLayoutForParse();
+      onSetResume(parsed.resume, parsed.projects, activeLayout);
       setShowRawEditor(false);
       onNotify(
         `AI 精细解析完成：识别到 ${parsed.projects.length} 个项目、${parsed.resume.workExperiences.length} 段工作经历。`,
@@ -202,6 +260,61 @@ export function ResumeIntakeStep({
     onUpdateResumeDoc({
       education: resume.education.filter((ed) => ed.id !== id),
     });
+  }
+
+  function renderLayoutInfoCard() {
+    return (
+      <div className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <LayoutTemplate className="h-3.5 w-3.5 text-[#0f766e]" />
+            <span className="font-semibold text-[#171717]">原简历排版识别结果</span>
+            <span
+              className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                activeDisplayLayout.sourceFormat === 'docx'
+                  ? 'bg-[#0f766e]/12 text-[#0f766e]'
+                  : activeDisplayLayout.sourceFormat === 'pdf'
+                    ? 'bg-[#fffbeb] text-[#b45309]'
+                    : 'bg-white text-[#57534e] ring-1 ring-[#e5e5e0]'
+              }`}
+            >
+              {FORMAT_LABELS[activeDisplayLayout.sourceFormat]}
+              {activeDisplayLayout.sourceFileName ? ` · ${activeDisplayLayout.sourceFileName}` : ''}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#57534e]">
+            <span className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 ring-1 ring-[#e5e5e0]">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-full border border-black/15"
+                style={{ backgroundColor: activeDisplayLayout.accentColor }}
+              />
+              <span className="font-mono">{activeDisplayLayout.accentColor}</span>
+            </span>
+            <span>{activeDisplayLayout.columnMode === 'two_column' ? '双栏' : '单栏'}</span>
+            <span>·</span>
+            <span>{activeDisplayLayout.fontFamily === 'serif' ? '宋体/衬线' : '黑体/无衬线'}</span>
+          </div>
+        </div>
+
+        {activeDisplayLayout.detectedNotes.length > 0 && (
+          <ul className="mt-2 space-y-0.5 text-[11px] leading-relaxed text-[#57534e]">
+            {activeDisplayLayout.detectedNotes.map((note, idx) => (
+              <li key={`${idx}-${note.slice(0, 16)}`}>· {note}</li>
+            ))}
+          </ul>
+        )}
+
+        <p className="mt-2 border-t border-[#e5e5e0]/80 pt-2 text-[11px] leading-relaxed text-[#57534e]">
+          {activeDisplayLayout.sourceFormat === 'docx'
+            ? activeDisplayLayout.preservedDocxAvailable
+              ? '导出保真：已缓存原始 .docx 模板，第 4 步支持直接执行 XML 原地补丁导出 .docx，完整保留原字体、页边距、表格与配图。'
+              : '提示：浏览器中的原始 .docx 模板缓存已失效，如需无损导出原排版 Word，请重新上传原 .docx 文件。'
+            : activeDisplayLayout.sourceFormat === 'pdf'
+              ? '导出说明：PDF 为固定坐标格式，系统已自动提取原版式特征（栏数、模块顺序、标题、主题色与字体）套用到第 4 步 A4 导出，并支持与原版 PDF 并排对照；如需 100% 像素级原模板，可上传原 .docx 文件。'
+              : '导出说明：已记录原简历模块顺序、标题风格与列表符号，第 4 步导出 Markdown 与 A4 排版时将自动沿用。'}
+        </p>
+      </div>
+    );
   }
 
   return (
@@ -316,6 +429,8 @@ export function ResumeIntakeStep({
               />
             </div>
 
+            {activeDisplayLayout.sourceFormat !== 'unknown' && renderLayoutInfoCard()}
+
             {/* Raw Textarea */}
             <div>
               <div className="mb-1.5 flex items-center justify-between">
@@ -369,6 +484,10 @@ export function ResumeIntakeStep({
               </span>
             </div>
           </div>
+        )}
+
+        {!showRawEditor && activeDisplayLayout.sourceFormat !== 'unknown' && (
+          <div className="px-5 py-3.5">{renderLayoutInfoCard()}</div>
         )}
       </section>
 

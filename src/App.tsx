@@ -10,6 +10,7 @@ import { TopBar } from './components/TopBar';
 import type { WorkspaceState } from './domain/types';
 import { downloadTextFile, exportWorkspaceJson } from './services/exportResume';
 import { checkCompanionHealth, type CompanionHealth } from './services/jdExtractor';
+import { clearOriginalSourceFile, loadOriginalSourceFile } from './services/sourceFileStore';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
@@ -45,6 +46,32 @@ export default function App() {
   useEffect(() => {
     saveWorkspaceState(state);
   }, [state]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadOriginalSourceFile().then((stored) => {
+      if (cancelled) return;
+      const hasDocx = stored?.format === 'docx';
+      const hasPdf = stored?.format === 'pdf';
+      if (
+        state.layoutProfile.preservedDocxAvailable !== hasDocx ||
+        state.layoutProfile.preservedPdfAvailable !== hasPdf
+      ) {
+        dispatch({
+          type: 'UPDATE_LAYOUT_PROFILE',
+          patch: {
+            preservedDocxAvailable: hasDocx,
+            preservedPdfAvailable: hasPdf,
+          },
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Reconcile persisted layoutProfile binary flags with IndexedDB once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -86,6 +113,7 @@ export default function App() {
   );
 
   function handleLoadDemo() {
+    void clearOriginalSourceFile();
     dispatch({ type: 'LOAD_DEMO' });
     setProjectSelectedId('demo_proj_rag');
     setInterviewSelectedId('demo_proj_rag');
@@ -168,12 +196,16 @@ export default function App() {
           <ResumeIntakeStep
             resume={state.originalResume}
             projects={state.projects}
+            layoutProfile={state.layoutProfile}
             settings={state.settings}
-            onSetResume={(resume, projects) => {
-              dispatch({ type: 'SET_ORIGINAL_RESUME', resume, projects });
+            onSetResume={(resume, projects, layoutProfile) => {
+              dispatch({ type: 'SET_ORIGINAL_RESUME', resume, projects, layoutProfile });
               setProjectSelectedId(projects[0]?.id ?? null);
               setInterviewSelectedId(projects[0]?.id ?? null);
             }}
+            onSetLayoutProfile={(layoutProfile) =>
+              dispatch({ type: 'SET_LAYOUT_PROFILE', layoutProfile })
+            }
             onUpdateProfile={(patch) => dispatch({ type: 'UPDATE_RESUME_PROFILE', patch })}
             onUpdateResumeDoc={(patch) => dispatch({ type: 'UPDATE_RESUME_DOC', patch })}
             onLoadDemo={handleLoadDemo}
@@ -231,6 +263,7 @@ export default function App() {
           <ResumeDiffExportStep
             state={state}
             onSetTailoredDiff={(diff) => dispatch({ type: 'SET_TAILORED_DIFF', diff })}
+            onUpdateLayoutProfile={(patch) => dispatch({ type: 'UPDATE_LAYOUT_PROFILE', patch })}
             onNavigate={(step) => dispatch({ type: 'SET_STEP', step })}
             onNotify={notify}
           />
@@ -272,6 +305,7 @@ export default function App() {
         onExportWorkspace={handleExportWorkspace}
         onImportWorkspace={handleImportWorkspace}
         onResetWorkspace={() => {
+          void clearOriginalSourceFile();
           dispatch({ type: 'RESET_WORKSPACE' });
           setProjectSelectedId(null);
           setInterviewSelectedId(null);

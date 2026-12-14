@@ -59,6 +59,39 @@
 #resume-print-sheet {
   color: #171717;
   background-color: #ffffff;
+  font-size: 12px;
+  line-height: 1.55;
+  --resume-section-gap: 20px;
+}
+
+#resume-print-sheet[data-font='serif'] {
+  font-family: 'Songti SC', 'SimSun', 'Noto Serif SC', Georgia, serif;
+}
+
+#resume-print-sheet[data-density='compact'] {
+  font-size: 11px;
+  line-height: 1.42;
+  --resume-section-gap: 13px;
+  padding: 24px 30px;
+}
+
+#resume-print-sheet[data-density='standard'] {
+  font-size: 12px;
+  line-height: 1.55;
+  --resume-section-gap: 20px;
+}
+
+#resume-print-sheet[data-density='spacious'] {
+  font-size: 13px;
+  line-height: 1.68;
+  --resume-section-gap: 26px;
+  padding: 44px 48px;
+}
+
+#resume-print-sheet .resume-section-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--resume-section-gap, 20px);
 }
 
 @page {
@@ -100,6 +133,47 @@
     border-radius: 0 !important;
     font-size: 10.5pt !important;
     line-height: 1.5 !important;
+    --resume-section-gap: 15px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #resume-print-sheet * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #resume-print-sheet[data-density='compact'] {
+    font-size: 9.5pt !important;
+    line-height: 1.38 !important;
+    --resume-section-gap: 10px;
+  }
+
+  #resume-print-sheet[data-density='standard'] {
+    font-size: 10.5pt !important;
+    line-height: 1.5 !important;
+    --resume-section-gap: 15px;
+  }
+
+  #resume-print-sheet[data-density='spacious'] {
+    font-size: 11.2pt !important;
+    line-height: 1.65 !important;
+    --resume-section-gap: 21px;
+  }
+
+  #resume-print-sheet .resume-two-col {
+    display: grid !important;
+    grid-template-columns: 31% 1fr !important;
+    gap: 18px !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #resume-print-sheet .resume-sidebar {
+    border-right: 1px solid #e5e5e0 !important;
+    border-bottom: none !important;
+    padding-right: 14px !important;
+    padding-bottom: 0 !important;
   }
 
   #resume-print-sheet section,
