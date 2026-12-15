@@ -105,6 +105,7 @@ async def llm_proxy(request: LlmProxyRequest) -> Any:
 
     if request.payload.get("stream") is True:
         headers["Accept"] = "text/event-stream"
+        headers["Accept-Encoding"] = "identity"
         client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=20.0))
         try:
             upstream_cm = client.stream("POST", target_url, headers=headers, json=request.payload)

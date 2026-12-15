@@ -206,6 +206,7 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
     def _forward_stream(self, target_url, api_key, payload, timeout=120):
         headers = {
             "Accept": "text/event-stream",
+            "Accept-Encoding": "identity",
             "Content-Type": "application/json",
         }
         if api_key:
@@ -232,6 +233,7 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
             self.send_response(resp.getcode())
             self._write_cors_headers()
             self.send_header("Content-Type", content_type)
+            self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("Connection", "close")
@@ -240,8 +242,11 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
                 line = resp.readline()
                 if not line:
                     break
-                self.wfile.write(line)
+                frame = ("%x\r\n" % len(line)).encode("ascii") + line + b"\r\n"
+                self.wfile.write(frame)
                 self.wfile.flush()
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:

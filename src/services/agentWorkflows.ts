@@ -736,6 +736,7 @@ export async function askInterviewCoachWithLlm(
     history: CoachMessage[];
     userMessage: string;
     onDelta?: (delta: string, accumulated: string) => void;
+    onStreamFallback?: (reason: 'outdated_proxy' | 'upstream_non_streaming') => void;
     signal?: AbortSignal;
   },
 ): Promise<string> {
@@ -792,6 +793,7 @@ export async function askInterviewCoachWithLlm(
       temperature,
       signal: params.signal,
       onDelta: params.onDelta,
+      onStreamFallback: params.onStreamFallback,
     });
   }
 

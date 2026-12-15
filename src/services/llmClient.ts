@@ -345,6 +345,7 @@ export interface ChatStreamOptions {
   temperature?: number;
   signal?: AbortSignal;
   onDelta?: (delta: string, accumulated: string) => void;
+  onStreamFallback?: (reason: 'outdated_proxy' | 'upstream_non_streaming') => void;
 }
 
 export async function chatCompletionStream(
@@ -395,16 +396,21 @@ export async function chatCompletionStream(
           (data as { error: { message: string } }).error.message,
         ).trim();
         if (recovered) {
+          options.onStreamFallback?.('outdated_proxy');
           options.onDelta?.(recovered, recovered);
           return recovered;
         }
       }
       const content = readAssistantContent(data);
+      options.onStreamFallback?.('upstream_non_streaming');
       options.onDelta?.(content, content);
       return content;
     } catch (err) {
       const recovered = parseSseLinesFromText(raw).trim();
       if (recovered) {
+        options.onStreamFallback?.(
+          settings.useCompanionProxy ? 'outdated_proxy' : 'upstream_non_streaming',
+        );
         options.onDelta?.(recovered, recovered);
         return recovered;
       }

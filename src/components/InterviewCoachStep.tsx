@@ -202,6 +202,14 @@ export function InterviewCoachStep({
         onDelta: (_delta, accumulated) => {
           setStreamingContent(accumulated);
         },
+        onStreamFallback: (reason) => {
+          if (reason === 'outdated_proxy') {
+            onNotify(
+              '检测到本机代理脚本为旧版本（已自动兼容整段显示）。请在 companion 目录执行 git pull 并重启 proxy_zero_deps.py 开启逐字流式输出。',
+              'info',
+            );
+          }
+        },
       });
       if (reply.trim()) {
         const assistantMsg: CoachMessage = {
