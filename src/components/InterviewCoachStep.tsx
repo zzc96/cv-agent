@@ -10,9 +10,11 @@ import {
   MessageSquare,
   Send,
   Sparkles,
+  Square,
   Swords,
   Trash2,
 } from 'lucide-react';
+import { CoachMarkdown } from './CoachMarkdown';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   CoachMessage,
@@ -99,6 +101,9 @@ export function InterviewCoachStep({
   const [generatingQas, setGeneratingQas] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
+  const [streamingContent, setStreamingContent] = useState('');
+  const [streamingThreadKey, setStreamingThreadKey] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const keptProjects = projects.filter((p) => p.decision === 'keep');
@@ -112,8 +117,14 @@ export function InterviewCoachStep({
   const trackSpec = TRACK_REGISTRY[targetTrack];
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, sendingChat]);
+    chatEndRef.current?.scrollIntoView({ behavior: streamingContent ? 'auto' : 'smooth' });
+  }, [messages.length, sendingChat, streamingContent]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const filteredQas = activeProject
     ? activeProject.interviewQAs.filter(
@@ -147,6 +158,10 @@ export function InterviewCoachStep({
     }
   }
 
+  function handleStopStreaming() {
+    abortControllerRef.current?.abort();
+  }
+
   async function sendCoachPrompt(promptText: string, overrideMode?: CoachMode) {
     const trimmed = promptText.trim();
     if (!trimmed || sendingChat) return;
@@ -156,15 +171,23 @@ export function InterviewCoachStep({
       onSetCoachMode(overrideMode);
     }
 
+    const activeThreadKey = threadKey;
+    const historySnapshot = messages;
+
     const userMsg: CoachMessage = {
       id: `msg_u_${Date.now().toString(36)}`,
       role: 'user',
       content: trimmed,
       createdAt: new Date().toISOString(),
     };
-    onAppendCoachMessage(threadKey, userMsg);
+    onAppendCoachMessage(activeThreadKey, userMsg);
     setChatInput('');
     setSendingChat(true);
+    setStreamingContent('');
+    setStreamingThreadKey(activeThreadKey);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       const reply = await askInterviewCoachWithLlm(settings, {
@@ -173,20 +196,34 @@ export function InterviewCoachStep({
         resume,
         jd: activeJd,
         mode: effectiveMode,
-        history: messages,
+        history: historySnapshot,
         userMessage: trimmed,
+        signal: controller.signal,
+        onDelta: (_delta, accumulated) => {
+          setStreamingContent(accumulated);
+        },
       });
-      const assistantMsg: CoachMessage = {
-        id: `msg_a_${Date.now().toString(36)}`,
-        role: 'assistant',
-        content: reply,
-        createdAt: new Date().toISOString(),
-      };
-      onAppendCoachMessage(threadKey, assistantMsg);
+      if (reply.trim()) {
+        const assistantMsg: CoachMessage = {
+          id: `msg_a_${Date.now().toString(36)}`,
+          role: 'assistant',
+          content: reply,
+          createdAt: new Date().toISOString(),
+        };
+        onAppendCoachMessage(activeThreadKey, assistantMsg);
+      }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '发送私教问题失败。', 'error');
+      const message = err instanceof Error ? err.message : '发送私教问题失败。';
+      if (!message.includes('已取消')) {
+        onNotify(message, 'error');
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setSendingChat(false);
+      setStreamingContent('');
+      setStreamingThreadKey(null);
     }
   }
 
@@ -613,21 +650,32 @@ export function InterviewCoachStep({
                     : '面试私教'}
               </span>
               <div
-                className={`max-w-[92%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
+                className={`max-w-[94%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
                   msg.role === 'user'
-                    ? 'bg-[#0f766e] text-white'
+                    ? 'whitespace-pre-wrap bg-[#0f766e] text-white'
                     : 'border border-[#e5e5e0] bg-white text-[#171717]'
                 }`}
               >
-                {msg.content}
+                {msg.role === 'user' ? msg.content : <CoachMarkdown content={msg.content} />}
               </div>
             </div>
           ))}
 
-          {sendingChat && (
-            <div className="flex items-center gap-2 text-xs text-[#57534e]">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0f766e]" />
-              <span>私教正在思考回复...</span>
+          {sendingChat && streamingThreadKey === threadKey && (
+            <div className="flex flex-col items-start">
+              <span className="mb-1 text-[10px] font-medium text-[#57534e]">
+                {coachMode === 'mock_interview' ? '模拟面试官' : '面试私教'}
+              </span>
+              {streamingContent ? (
+                <div className="max-w-[94%] rounded-xl border border-[#0f766e]/30 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-[#171717]">
+                  <CoachMarkdown content={streamingContent} streaming />
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 rounded-xl border border-[#e5e5e0] bg-white px-3.5 py-2.5 text-xs text-[#57534e]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0f766e]" />
+                  <span>私教正在思考回复...</span>
+                </div>
+              )}
             </div>
           )}
           <div ref={chatEndRef} />
@@ -674,15 +722,27 @@ export function InterviewCoachStep({
               }
               className="flex-1 resize-none rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
             />
-            <button
-              type="button"
-              disabled={!chatInput.trim() || sendingChat}
-              onClick={() => void sendCoachPrompt(chatInput)}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0f766e] text-white hover:bg-[#115e59] disabled:opacity-40"
-              aria-label="发送消息"
-            >
-              <Send className="h-4 w-4" />
-            </button>
+            {sendingChat ? (
+              <button
+                type="button"
+                onClick={handleStopStreaming}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#be123c] text-white hover:bg-[#9f1239]"
+                aria-label="停止生成"
+                title="停止生成"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!chatInput.trim()}
+                onClick={() => void sendCoachPrompt(chatInput)}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0f766e] text-white hover:bg-[#115e59] disabled:opacity-40"
+                aria-label="发送消息"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
       </section>

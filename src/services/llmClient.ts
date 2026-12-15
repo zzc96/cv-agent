@@ -299,6 +299,178 @@ export async function chatCompletion(
   return readAssistantContent(data);
 }
 
+function extractDeltaText(parsed: unknown): string {
+  if (!parsed || typeof parsed !== 'object') return '';
+  const choices = (parsed as { choices?: unknown }).choices;
+  if (!Array.isArray(choices) || choices.length === 0) return '';
+  const first = choices[0] as {
+    delta?: { content?: unknown };
+    message?: { content?: unknown };
+  };
+  const content = first?.delta?.content ?? first?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') {
+          return part.text;
+        }
+        return '';
+      })
+      .join('');
+  }
+  return '';
+}
+
+export function parseSseLinesFromText(rawText: string): string {
+  let accumulated = '';
+  const lines = rawText.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const parsed: unknown = JSON.parse(payload);
+      accumulated += extractDeltaText(parsed);
+    } catch {
+      // Ignore partial or non-JSON SSE keepalive lines.
+    }
+  }
+  return accumulated;
+}
+
+export interface ChatStreamOptions {
+  temperature?: number;
+  signal?: AbortSignal;
+  onDelta?: (delta: string, accumulated: string) => void;
+}
+
+export async function chatCompletionStream(
+  settings: LlmSettings,
+  messages: ChatMessage[],
+  options: ChatStreamOptions = {},
+): Promise<string> {
+  const apiBaseUrl = settings.apiBaseUrl.trim();
+  const model = settings.model.trim();
+
+  if (!apiBaseUrl) {
+    throw new Error('请先在模型设置中填写 API Base URL。');
+  }
+  if (!model) {
+    throw new Error('请先在模型设置中填写模型名称（Model）。');
+  }
+  if (!settings.apiKey.trim() && !isLocalEndpoint(apiBaseUrl)) {
+    throw new Error('请先在模型设置中填写 API Key（本地 Ollama 接口可留空）。');
+  }
+
+  const payload: Record<string, unknown> = {
+    model,
+    messages,
+    temperature: options.temperature ?? settings.temperature,
+    stream: true,
+  };
+
+  const response = await sendRequest(settings, payload, options.signal);
+
+  if (!response.ok) {
+    const errBody = await response.text();
+    throw new Error(formatHttpError(response.status, extractErrorDetail(errBody)));
+  }
+
+  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  if (contentType.includes('application/json') || !response.body) {
+    const raw = await response.text();
+    try {
+      const data: unknown = JSON.parse(raw);
+      if (
+        data &&
+        typeof data === 'object' &&
+        'error' in data &&
+        typeof (data as { error?: { message?: unknown } }).error?.message === 'string' &&
+        (data as { error: { message: string } }).error.message.includes('data:')
+      ) {
+        const recovered = parseSseLinesFromText(
+          (data as { error: { message: string } }).error.message,
+        ).trim();
+        if (recovered) {
+          options.onDelta?.(recovered, recovered);
+          return recovered;
+        }
+      }
+      const content = readAssistantContent(data);
+      options.onDelta?.(content, content);
+      return content;
+    } catch (err) {
+      const recovered = parseSseLinesFromText(raw).trim();
+      if (recovered) {
+        options.onDelta?.(recovered, recovered);
+        return recovered;
+      }
+      throw err instanceof Error ? err : new Error('模型接口返回的响应无法解析。');
+    }
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let accumulated = '';
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') continue;
+        try {
+          const parsed: unknown = JSON.parse(dataStr);
+          const delta = extractDeltaText(parsed);
+          if (delta) {
+            accumulated += delta;
+            options.onDelta?.(delta, accumulated);
+          }
+        } catch {
+          // Ignore malformed keepalive fragments.
+        }
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const tail = parseSseLinesFromText(buffer);
+      if (tail) {
+        accumulated += tail;
+        options.onDelta?.(tail, accumulated);
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      if (accumulated.trim()) {
+        return accumulated.trim();
+      }
+      throw new Error('模型请求已取消。');
+    }
+    throw err;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const finalText = accumulated.trim();
+  if (!finalText) {
+    throw new Error('模型返回了空内容，请重试。');
+  }
+  return finalText;
+}
+
 export async function chatCompletionJson<T>(
   settings: LlmSettings,
   messages: ChatMessage[],

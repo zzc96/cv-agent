@@ -4,6 +4,7 @@ import type { LlmSettings } from '../domain/types';
 import {
   chatCompletion,
   chatCompletionJson,
+  chatCompletionStream,
   extractJsonFromText,
   fetchAvailableModels,
   parseJsonBoundary,
@@ -392,5 +393,60 @@ describe('concise project expansion and one-click condense workflows', () => {
     expect(condensed.challenges).toHaveLength(2);
     expect(condensed.outcomes).toHaveLength(1);
     expect(computeRealismScore(lintProjectDraft(condensed))).toBe(100);
+  });
+
+  it('streams OpenAI SSE chunks incrementally and falls back cleanly on JSON responses', async () => {
+    const encoder = new TextEncoder();
+    const sseStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('data: {"choices":[{"delta":{"content":"### 核心"}}]}\n\n'),
+        );
+        controller.enqueue(
+          encoder.encode('data: {"choices":[{"delta":{"content":"原理\\n- 第一点"}}]}\n\ndata: [DONE]\n\n'),
+        );
+        controller.close();
+      },
+    });
+
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(sseStream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      }),
+    );
+
+    const deltas: string[] = [];
+    const finalText = await chatCompletionStream(
+      makeSettings(),
+      [{ role: 'user', content: '讲一下原理' }],
+      {
+        onDelta: (delta) => deltas.push(delta),
+      },
+    );
+
+    expect(deltas).toEqual(['### 核心', '原理\n- 第一点']);
+    expect(finalText).toBe('### 核心原理\n- 第一点');
+
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '**加粗回答**' } }],
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      ),
+    );
+
+    const fallbackDeltas: string[] = [];
+    const fallbackText = await chatCompletionStream(
+      makeSettings(),
+      [{ role: 'user', content: 'test' }],
+      { onDelta: (d) => fallbackDeltas.push(d) },
+    );
+    expect(fallbackText).toBe('**加粗回答**');
+    expect(fallbackDeltas).toEqual(['**加粗回答**']);
   });
 });

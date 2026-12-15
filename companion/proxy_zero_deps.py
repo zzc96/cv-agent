@@ -203,6 +203,50 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
             parsed = {"error": {"message": raw or ("Upstream returned HTTP %s" % status)}}
         self._send_json(status, parsed)
 
+    def _forward_stream(self, target_url, api_key, payload, timeout=120):
+        headers = {
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
+        }
+        if api_key:
+            headers["Authorization"] = "Bearer " + api_key
+
+        body_bytes = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(target_url, data=body_bytes, headers=headers, method="POST")
+        try:
+            resp = urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = {"error": {"message": raw or ("Upstream returned HTTP %s" % exc.code)}}
+            self._send_json(exc.code, parsed)
+            return
+        except Exception as exc:
+            self._send_json(502, {"error": {"message": "Upstream stream request failed: %s" % exc}})
+            return
+
+        try:
+            content_type = resp.headers.get("Content-Type") or "text/event-stream; charset=utf-8"
+            self.send_response(resp.getcode())
+            self._write_cors_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while True:
+                line = resp.readline()
+                if not line:
+                    break
+                self.wfile.write(line)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            resp.close()
+
     def _handle_llm_proxy(self, data):
         try:
             base = _validate_http_url(data.get("api_base_url", "")).rstrip("/")
@@ -213,6 +257,9 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
         payload = data.get("payload")
         if not isinstance(payload, dict):
             payload = {}
+        if payload.get("stream") is True:
+            self._forward_stream(base + "/chat/completions", api_key, payload=payload, timeout=120)
+            return
         self._forward_json("POST", base + "/chat/completions", api_key, payload=payload, timeout=120)
 
     def _handle_llm_models(self, data):

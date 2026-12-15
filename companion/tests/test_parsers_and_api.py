@@ -500,7 +500,21 @@ def test_zero_deps_proxy_end_to_end() -> None:
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length") or "0")
-            _ = self.rfile.read(length)
+            raw_req = self.rfile.read(length)
+            req_json = json.loads(raw_req.decode("utf-8") or "{}")
+            if req_json.get("stream") is True:
+                sse = (
+                    'data: {"choices":[{"delta":{"content":"你好"}}]}\n\n'
+                    'data: {"choices":[{"delta":{"content":"，面试官"}}]}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(sse)))
+                self.end_headers()
+                self.wfile.write(sse)
+                return
+
             body = json.dumps(
                 {"choices": [{"message": {"content": "OK"}}]}
             ).encode("utf-8")
@@ -553,6 +567,20 @@ def test_zero_deps_proxy_end_to_end() -> None:
         )
         assert chat_resp.status_code == 200
         assert chat_resp.json()["choices"][0]["message"]["content"] == "OK"
+
+        stream_resp = httpx.post(
+            f"{proxy_base}/api/llm/proxy",
+            json={
+                "api_base_url": upstream_base,
+                "api_key": "magpie",
+                "payload": {"model": "workbuddy/claude-sonnet", "messages": [], "stream": True},
+            },
+        )
+        assert stream_resp.status_code == 200
+        assert "text/event-stream" in stream_resp.headers.get("content-type", "")
+        assert "你好" in stream_resp.text
+        assert "，面试官" in stream_resp.text
+        assert "[DONE]" in stream_resp.text
     finally:
         proxy.shutdown()
         upstream.shutdown()

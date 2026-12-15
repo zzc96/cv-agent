@@ -17,7 +17,12 @@ import type {
   WorkEntry,
 } from '../domain/types';
 import { detectPlatformFromUrl } from './jdExtractor';
-import { chatCompletion, chatCompletionJson, type ChatMessage } from './llmClient';
+import {
+  chatCompletion,
+  chatCompletionJson,
+  chatCompletionStream,
+  type ChatMessage,
+} from './llmClient';
 
 const VALID_TRACKS = new Set<TargetTrackId>(['ml_dm', 'nlp', 'agent', 'llm_app']);
 const VALID_RECOMMENDATIONS = new Set<AuditRecommendation>(['keep', 'rewrite', 'drop_candidate']);
@@ -730,6 +735,8 @@ export async function askInterviewCoachWithLlm(
     mode: CoachMode;
     history: CoachMessage[];
     userMessage: string;
+    onDelta?: (delta: string, accumulated: string) => void;
+    signal?: AbortSignal;
   },
 ): Promise<string> {
   const projectBlock = params.project
@@ -746,12 +753,12 @@ export async function askInterviewCoachWithLlm(
       ? [
           '你是一位务实、讲透原理的资深 AI/算法工程面试导师（答疑与口语化打磨模式）。',
           '请直接回答候选人关于项目细节、技术原理、指标口径、架构取舍的疑问，或帮其把书面内容改写成自然、2 分钟内能讲清且不堆砌黑话的中文口语表述。',
-          '回复保持清晰分层、直奔重点，必要时给出“面试官最可能接着问什么”的提醒。',
+          '请使用清晰简洁的 Markdown 分层输出（标题、要点列表、加粗关键词、必要时用代码块或表格对比），并在合适时给出“面试官最可能接着问什么”的提醒。',
         ].join('\n')
       : [
           '你是一位真实、严格的一线大厂资深技术面试官（模拟追问模式）。',
           '规则：',
-          '1. 若候选人刚回答了上一题，先用 3-4 行给出直白且可执行的点评（指出亮点、含糊处、容易被扣分的漏洞，并给一句更好的表达示范）。',
+          '1. 若候选人刚回答了上一题，先用 3-4 行 Markdown 要点给出直白且可执行的点评（指出亮点、含糊处、容易被扣分的漏洞，并给一句更好的表达示范）。',
           '2. 然后只提出【1 个】紧贴当前项目细节的尖锐追问，切忌一次抛出一堆问题。',
           '3. 追问聚焦真实工程边界、失败案例、指标口径与方案对比，不要客套敷衍。',
         ].join('\n');
@@ -779,7 +786,17 @@ export async function askInterviewCoachWithLlm(
     { role: 'user', content: params.userMessage.trim() },
   ];
 
+  const temperature = params.mode === 'mock_interview' ? 0.5 : 0.35;
+  if (params.onDelta) {
+    return chatCompletionStream(settings, messages, {
+      temperature,
+      signal: params.signal,
+      onDelta: params.onDelta,
+    });
+  }
+
   return chatCompletion(settings, messages, {
-    temperature: params.mode === 'mock_interview' ? 0.5 : 0.35,
+    temperature,
+    signal: params.signal,
   });
 }

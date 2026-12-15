@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from browser_session import BrowserSessionManager
 from parsers import detect_platform, parse_jd_html
@@ -94,7 +94,7 @@ async def health() -> HealthResponse:
 
 
 @app.post("/api/llm/proxy")
-async def llm_proxy(request: LlmProxyRequest) -> JSONResponse:
+async def llm_proxy(request: LlmProxyRequest) -> Any:
     base_url = validate_http_url(request.api_base_url).rstrip("/")
     target_url = f"{base_url}/chat/completions"
 
@@ -102,6 +102,49 @@ async def llm_proxy(request: LlmProxyRequest) -> JSONResponse:
     api_key = request.api_key.strip()
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+
+    if request.payload.get("stream") is True:
+        headers["Accept"] = "text/event-stream"
+        client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=20.0))
+        try:
+            upstream_cm = client.stream("POST", target_url, headers=headers, json=request.payload)
+            upstream = await upstream_cm.__aenter__()
+        except httpx.RequestError as exc:
+            await client.aclose()
+            return JSONResponse(
+                status_code=502,
+                content={"error": {"message": f"Upstream LLM request failed: {exc}"}},
+            )
+
+        if upstream.status_code >= 400:
+            raw_err = await upstream.aread()
+            status_code = upstream.status_code
+            await upstream_cm.__aexit__(None, None, None)
+            await client.aclose()
+            try:
+                body = httpx.Response(status_code, content=raw_err).json()
+            except ValueError:
+                body = {"error": {"message": raw_err.decode("utf-8", errors="replace") or f"Upstream returned HTTP {status_code}"}}
+            return JSONResponse(status_code=status_code, content=body)
+
+        async def event_stream() -> AsyncIterator[bytes]:
+            try:
+                async for chunk in upstream.aiter_bytes():
+                    if chunk:
+                        yield chunk
+            finally:
+                await upstream_cm.__aexit__(None, None, None)
+                await client.aclose()
+
+        return StreamingResponse(
+            event_stream(),
+            status_code=upstream.status_code,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
