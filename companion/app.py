@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 import re
 from collections.abc import AsyncIterator
@@ -14,10 +15,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from browser_session import BrowserSessionManager
+from docs_crawler import discover_docs_site_async
 from parsers import detect_platform, parse_jd_html
 from schemas import (
     BrowserOpenRequest,
     BrowserStateResponse,
+    DocsBatchFetchRequest,
+    DocsBatchFetchResponse,
+    DocsBatchPageItem,
+    DocsDiscoverPage,
+    DocsDiscoverResponse,
     DocsFetchResponse,
     FetchUrlRequest,
     HealthResponse,
@@ -369,6 +376,114 @@ async def fetch_official_docs(request: FetchUrlRequest) -> DocsFetchResponse:
         title=title,
         content=extracted[:_MAX_DOC_CHARS],
         content_type=content_type,
+        truncated=truncated,
+        error=None,
+    )
+
+
+@app.post("/api/docs/discover", response_model=DocsDiscoverResponse)
+async def discover_official_docs(request: FetchUrlRequest) -> DocsDiscoverResponse:
+    target_url = validate_http_url(request.url)
+
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=15.0,
+        headers=DEFAULT_FETCH_HEADERS,
+    ) as client:
+
+        async def _async_fetch(url: str) -> tuple[int, str, str, str]:
+            try:
+                resp = await client.get(url)
+                return (
+                    resp.status_code,
+                    str(resp.url) if resp.url else url,
+                    resp.headers.get("content-type", ""),
+                    resp.text,
+                )
+            except httpx.RequestError:
+                return 599, url, "", ""
+
+        result = await discover_docs_site_async(target_url, _async_fetch, max_pages=80)
+
+    return DocsDiscoverResponse(
+        ok=bool(result["ok"]),
+        url=str(result["url"]),
+        site_title=str(result.get("site_title") or ""),
+        docs_entry_url=result.get("docs_entry_url"),
+        github_repo_url=result.get("github_repo_url"),
+        total_discovered=int(result.get("total_discovered") or 0),
+        pages=[DocsDiscoverPage(**p) for p in result.get("pages", [])],
+        error=result.get("error"),
+    )
+
+
+@app.post("/api/docs/fetch-batch", response_model=DocsBatchFetchResponse)
+async def fetch_official_docs_batch(request: DocsBatchFetchRequest) -> DocsBatchFetchResponse:
+    raw_urls = [u.strip() for u in request.urls if isinstance(u, str) and u.strip()][:12]
+    if not raw_urls:
+        return DocsBatchFetchResponse(ok=False, error="请至少提供 1 个文档 URL。")
+
+    validated: list[tuple[str, str]] = []
+    for raw in raw_urls:
+        orig = validate_http_url(raw)
+        validated.append((orig, normalize_doc_url(orig)))
+
+    max_total = max(4000, min(60000, int(request.max_total_chars or 32000)))
+    per_page_budget = max(2500, max_total // len(validated))
+
+    sem = asyncio.Semaphore(5)
+
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=18.0,
+        headers=DEFAULT_FETCH_HEADERS,
+    ) as client:
+
+        async def _fetch_one(orig: str, resolved: str) -> tuple[str, str, str] | None:
+            async with sem:
+                try:
+                    resp = await client.get(resolved)
+                except httpx.RequestError:
+                    return None
+                if resp.status_code >= 400:
+                    return None
+                ct = resp.headers.get("content-type", "text/plain")
+                title, extracted = extract_doc_text(resp.text, ct, orig)
+                if not extracted:
+                    return None
+                return orig, title, extracted
+
+        results = await asyncio.gather(*(_fetch_one(o, r) for o, r in validated))
+
+    fetched_pages: list[DocsBatchPageItem] = []
+    sections: list[str] = []
+    truncated = False
+
+    for entry in results:
+        if entry is None:
+            continue
+        orig_url, title, extracted = entry
+        if len(extracted) > per_page_budget:
+            truncated = True
+        snippet = extracted[:per_page_budget].strip()
+        fetched_pages.append(DocsBatchPageItem(url=orig_url, title=title, chars=len(snippet)))
+        sections.append(f"=== PAGE: {title} (URL: {orig_url}) ===\n{snippet}")
+
+    if not sections:
+        return DocsBatchFetchResponse(
+            ok=False,
+            error="批量拉取的页面均未提取到有效正文内容，请改选其他页面或切换到关联 GitHub 源码仓扫描。",
+        )
+
+    combined = "\n\n".join(sections)
+    if len(combined) > max_total + 2000:
+        truncated = True
+        combined = combined[: max_total + 2000]
+
+    return DocsBatchFetchResponse(
+        ok=True,
+        fetched_pages=fetched_pages,
+        content=combined,
         truncated=truncated,
         error=None,
     )

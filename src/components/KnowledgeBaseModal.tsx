@@ -7,11 +7,14 @@ import {
   ExternalLink,
   EyeOff,
   FolderSearch,
+  GitBranch,
+  Globe,
   Layers,
   Loader2,
   Pin,
   PinOff,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   X,
@@ -30,11 +33,16 @@ import {
 } from '../services/agentWorkflows';
 import {
   REPO_CATEGORY_LABELS,
+  discoverDocsSite,
   discoverGithubRepoDocs,
+  fetchDocsSiteBundle,
   fetchGithubRepoBundle,
   fetchOfficialDocContent,
+  normalizeOfficialDocUrl,
   parseGithubRepoUrl,
+  type DiscoveredDocsSite,
   type DiscoveredGithubRepo,
+  type RepoFileCategory,
 } from '../services/frameworkDocsFetcher';
 
 interface KnowledgeBaseModalProps {
@@ -73,6 +81,15 @@ function canonicalKey(text: string): string {
   return text.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '');
 }
 
+function isDirectSingleFileUrl(rawUrl: string): boolean {
+  const resolved = normalizeOfficialDocUrl(rawUrl);
+  return (
+    /^https:\/\/raw\.githubusercontent\.com\//i.test(resolved) ||
+    /\/llms(?:-full)?\.txt$/i.test(resolved) ||
+    /\.md(?:\?.*)?$/i.test(resolved)
+  );
+}
+
 export function KnowledgeBaseModal({
   open,
   onClose,
@@ -103,6 +120,10 @@ export function KnowledgeBaseModal({
   ]);
   const [discoveredRepo, setDiscoveredRepo] = useState<DiscoveredGithubRepo | null>(null);
   const [selectedRepoPaths, setSelectedRepoPaths] = useState<string[]>([]);
+  const [discoveredSite, setDiscoveredSite] = useState<DiscoveredDocsSite | null>(null);
+  const [selectedSiteUrls, setSelectedSiteUrls] = useState<string[]>([]);
+  const [siteCategoryFilter, setSiteCategoryFilter] = useState<'all' | RepoFileCategory>('all');
+  const [siteSearchQuery, setSiteSearchQuery] = useState('');
   const [fetchingDoc, setFetchingDoc] = useState(false);
   const [distilling, setDistilling] = useState(false);
 
@@ -112,6 +133,8 @@ export function KnowledgeBaseModal({
     mergedSkills.find((s) => s.id === selectedSkillId) ?? mergedSkills[0] ?? null;
 
   const isRepoUrlInput = parseGithubRepoUrl(docUrl) !== null;
+  const isDocsSiteUrlInput =
+    /^https?:\/\//i.test(docUrl.trim()) && !isRepoUrlInput && !isDirectSingleFileUrl(docUrl);
 
   function toggleDimension(dim: string) {
     setSelectedDimensions((prev) =>
@@ -123,6 +146,42 @@ export function KnowledgeBaseModal({
     setSelectedRepoPaths((prev) =>
       prev.includes(path) ? prev.filter((item) => item !== path) : [...prev, path],
     );
+  }
+
+  function toggleSitePageUrl(url: string) {
+    setSelectedSiteUrls((prev) => {
+      if (prev.includes(url)) {
+        return prev.filter((item) => item !== url);
+      }
+      if (prev.length >= 12) {
+        onNotify('单次批量合并最多勾选 12 个官网页面，避免超出上下文预算；其余专题可分批追加。', 'info');
+        return prev;
+      }
+      return [...prev, url];
+    });
+  }
+
+  function autoPickDimensionsFromCategories(categories: RepoFileCategory[]) {
+    const ragHits = categories.filter((c) => c === 'rag_retrieval').length;
+    const agentHits = categories.filter((c) =>
+      ['context', 'tools_mcp', 'memory', 'multi_agent', 'sandbox_security'].includes(c),
+    ).length;
+    if (ragHits >= 2 && agentHits >= 2) {
+      setSelectedDimensions([
+        '整体架构与状态编排',
+        '文档解析与版面识别',
+        '切片策略与索引管道',
+        '混合检索权重与重排',
+        '工具调用 / MCP / Skills',
+        '长期记忆与检索引擎',
+        '多 Agent 协作与子智能体',
+        '沙箱隔离与安全审批',
+      ]);
+    } else if (ragHits > agentHits) {
+      setSelectedDimensions([...RAG_DISTILL_DIMENSIONS]);
+    } else {
+      setSelectedDimensions([...AGENT_DISTILL_DIMENSIONS]);
+    }
   }
 
   async function handleFetchSelectedRepoFiles(
@@ -145,65 +204,112 @@ export function KnowledgeBaseModal({
     }
   }
 
+  async function handleFetchSelectedSitePages(urls: string[]) {
+    setFetchingDoc(true);
+    try {
+      const bundle = await fetchDocsSiteBundle(urls, settings, 34000);
+      setRawContent(bundle.content);
+      setDistillMode(bundle.fetchedPages.length > 1 ? 'multi' : 'single');
+      onNotify(
+        `已批量抓取 ${bundle.fetchedPages.length} 个官网文档页面（共 ${bundle.content.length} 字符），可直接点击下方按钮一次拆解为多篇源码/架构专题卡片。`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '批量抓取官网页面失败。', 'error');
+    } finally {
+      setFetchingDoc(false);
+    }
+  }
+
+  async function handleScanGithubRepo(targetUrl: string) {
+    setDiscoveredSite(null);
+    setSelectedSiteUrls([]);
+    setFetchingDoc(true);
+    try {
+      const discovered = await discoverGithubRepoDocs(targetUrl);
+      setDiscoveredRepo(discovered);
+      const defaultPaths = discovered.files.slice(0, 7).map((f) => f.path);
+      setSelectedRepoPaths(defaultPaths);
+      autoPickDimensionsFromCategories(discovered.files.slice(0, 7).map((f) => f.category));
+
+      const bundle = await fetchGithubRepoBundle(discovered, defaultPaths, 32000);
+      setRawContent(bundle.content);
+      setDistillMode('multi');
+      onNotify(
+        `已扫描 ${discovered.owner}/${discovered.repo}@${discovered.branch}，发现 ${discovered.files.length} 份核心文件并自动合并拉取前 ${bundle.fetchedFiles.length} 份（${bundle.content.length} 字符）。你可勾选调整文件后一键拆解多篇专题。`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '扫描 GitHub 仓库失败。', 'error');
+    } finally {
+      setFetchingDoc(false);
+    }
+  }
+
+  async function handleFetchSinglePageOnly() {
+    if (!docUrl.trim()) {
+      onNotify('请先输入链接。', 'error');
+      return;
+    }
+    setDiscoveredRepo(null);
+    setSelectedRepoPaths([]);
+    setDiscoveredSite(null);
+    setSelectedSiteUrls([]);
+    setFetchingDoc(true);
+    try {
+      const fetched = await fetchOfficialDocContent(docUrl, settings);
+      setRawContent(fetched.content);
+      onNotify(
+        `已${fetched.via === 'direct' ? '直连免代理' : '经本地代理'}获取单页「${fetched.title}」（${fetched.content.length} 字符${fetched.truncated ? '，已截断前 18000 字符' : ''}）。`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '抓取单页文档失败。', 'error');
+    } finally {
+      setFetchingDoc(false);
+    }
+  }
+
   async function handleFetchDoc() {
     if (!docUrl.trim()) {
       onNotify('请先输入 GitHub 仓库链接、源码链接或官网文档链接。', 'error');
       return;
     }
 
-    // Auto-detect GitHub repository root / tree URL -> scan multi-dimension docs & source files
+    // 1. GitHub repository root / tree URL -> zero-proxy multi-file scan
     if (parseGithubRepoUrl(docUrl)) {
-      setFetchingDoc(true);
-      try {
-        const discovered = await discoverGithubRepoDocs(docUrl);
-        setDiscoveredRepo(discovered);
-        const defaultPaths = discovered.files.slice(0, 7).map((f) => f.path);
-        setSelectedRepoPaths(defaultPaths);
-
-        // Auto-select RAG dimensions if the discovered files are mostly RAG-focused
-        const ragHits = discovered.files
-          .slice(0, 7)
-          .filter((f) => f.category === 'rag_retrieval').length;
-        const agentHits = discovered.files
-          .slice(0, 7)
-          .filter((f) =>
-            ['context', 'tools_mcp', 'memory', 'multi_agent', 'sandbox_security'].includes(
-              f.category,
-            ),
-          ).length;
-        if (ragHits > agentHits) {
-          setSelectedDimensions([...RAG_DISTILL_DIMENSIONS]);
-        } else {
-          setSelectedDimensions([...AGENT_DISTILL_DIMENSIONS]);
-        }
-
-        const bundle = await fetchGithubRepoBundle(discovered, defaultPaths, 32000);
-        setRawContent(bundle.content);
-        setDistillMode('multi');
-        onNotify(
-          `已扫描 ${discovered.owner}/${discovered.repo}@${discovered.branch}，发现 ${discovered.files.length} 份核心文件并自动合并拉取前 ${bundle.fetchedFiles.length} 份（${bundle.content.length} 字符）。你可勾选调整文件后一键拆解多篇专题。`,
-          'success',
-        );
-      } catch (err) {
-        onNotify(err instanceof Error ? err.message : '扫描 GitHub 仓库失败。', 'error');
-      } finally {
-        setFetchingDoc(false);
-      }
+      await handleScanGithubRepo(docUrl);
       return;
     }
 
+    // 2. Direct single raw/markdown/blob file URL -> direct zero-proxy fetch
+    if (isDirectSingleFileUrl(docUrl)) {
+      await handleFetchSinglePageOnly();
+      return;
+    }
+
+    // 3. Documentation website URL -> 2-hop multi-page discovery + batch fetch
     setDiscoveredRepo(null);
     setSelectedRepoPaths([]);
+    setSiteCategoryFilter('all');
+    setSiteSearchQuery('');
     setFetchingDoc(true);
     try {
-      const fetched = await fetchOfficialDocContent(docUrl, settings);
-      setRawContent(fetched.content);
+      const site = await discoverDocsSite(docUrl, settings);
+      setDiscoveredSite(site);
+      const defaultUrls = site.pages.slice(0, 8).map((p) => p.url);
+      setSelectedSiteUrls(defaultUrls);
+      autoPickDimensionsFromCategories(site.pages.slice(0, 8).map((p) => p.category));
+
+      const bundle = await fetchDocsSiteBundle(defaultUrls, settings, 34000);
+      setRawContent(bundle.content);
+      setDistillMode(bundle.fetchedPages.length > 1 ? 'multi' : 'single');
       onNotify(
-        `已${fetched.via === 'direct' ? '直连免代理' : '经本地代理'}获取「${fetched.title}」（${fetched.content.length} 字符${fetched.truncated ? '，已截断前 18000 字符' : ''}），可点击下方按钮提炼为源码级 Skill 卡片。`,
+        `已穿透官网目录发现 ${site.totalDiscovered} 个文档页面，并自动合并拉取前 ${bundle.fetchedPages.length} 个核心模块页（${bundle.content.length} 字符）${site.githubRepoUrl ? '；同时检测到开源 GitHub 仓库，可一键切至源码扫描' : ''}。`,
         'success',
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '抓取官网文档失败。', 'error');
+      onNotify(err instanceof Error ? err.message : '扫描官网文档目录失败。', 'error');
     } finally {
       setFetchingDoc(false);
     }
@@ -216,7 +322,7 @@ export function KnowledgeBaseModal({
       return;
     }
     if (rawContent.trim().length < 80) {
-      onNotify('请先抓取官网文档/仓库源码，或直接粘贴至少 80 字的技术文档/源码正文。', 'error');
+      onNotify('请先扫描官网目录/仓库源码，或直接粘贴至少 80 字的技术文档/源码正文。', 'error');
       return;
     }
 
@@ -230,7 +336,7 @@ export function KnowledgeBaseModal({
               rawContent,
               targetDimensions: selectedDimensions,
               focusHint: focusHint.trim(),
-              maxTopics: Math.max(3, Math.min(6, selectedDimensions.length || 6)),
+              maxTopics: Math.max(3, Math.min(8, selectedDimensions.length || 6)),
             })
           : [
               await distillFrameworkDocToTopicWithLlm(settings, {
@@ -257,14 +363,16 @@ export function KnowledgeBaseModal({
       const inferredRepoUrl =
         discoveredRepo
           ? `https://github.com/${discoveredRepo.owner}/${discoveredRepo.repo}`
-          : /^https?:\/\/github\.com\/[^/]+\/[^/]+/i.exec(docUrl.trim())?.[0] ?? '';
+          : discoveredSite?.githubRepoUrl ||
+            /^https?:\/\/github\.com\/[^/]+\/[^/]+/i.exec(docUrl.trim())?.[0] ||
+            '';
 
       const skillPayload: FrameworkSkill = {
         id: targetId,
         name: matchedExisting?.name ?? trimmedName,
         source: matchedExisting?.source ?? 'custom',
         versionNote: matchedExisting?.versionNote ?? '用户从官方文档 / 源码提炼',
-        docsHomeUrl: matchedExisting?.docsHomeUrl || docUrl.trim(),
+        docsHomeUrl: matchedExisting?.docsHomeUrl || discoveredSite?.docsEntryUrl || docUrl.trim(),
         repoUrl: matchedExisting?.repoUrl || inferredRepoUrl,
         aliases: Array.from(
           new Set([
@@ -276,6 +384,7 @@ export function KnowledgeBaseModal({
         description:
           matchedExisting?.description ||
           discoveredRepo?.description ||
+          (discoveredSite?.siteTitle ? `${discoveredSite.siteTitle} 官方文档提炼知识库 Skill。` : '') ||
           `由 ${trimmedName} 官方文档与源码提炼的技术原理知识库 Skill。`,
         lastSyncedAt: new Date().toISOString().slice(0, 10),
         topics,
@@ -288,7 +397,7 @@ export function KnowledgeBaseModal({
       setFocusHint('');
       onNotify(
         topics.length > 1
-          ? `已按多子系统维度提炼并写入「${skillPayload.name}」共 ${topics.length} 篇源码级原理卡片。`
+          ? `已按多子系统维度提炼并写入「${skillPayload.name}」共 ${topics.length} 篇源码/文档原理卡片。`
           : `已提炼并写入「${skillPayload.name}」知识库：${topics[0]?.title ?? ''}。`,
         'success',
       );
@@ -623,10 +732,10 @@ export function KnowledgeBaseModal({
                   <div className="rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/5 p-3.5 text-[#171717]">
                     <div className="flex items-center gap-1.5 font-semibold text-[#0f766e]">
                       <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>支持 GitHub 整仓扫描（自动覆盖多维 Docs/源码）+ 单文件直连 + 官网 Docs 抓取</span>
+                      <span>支持官网多级文档目录穿透 + GitHub 整仓扫描 + 多专题拆解</span>
                     </div>
                     <p className="mt-1 leading-relaxed text-[#57534e]">
-                      直接粘贴 <strong>GitHub 仓库根链接</strong>（如 <code className="font-mono">https://github.com/bytedance/deer-flow</code>）会自动扫描仓库里的架构、上下文、工具/MCP、记忆、多 Agent、沙箱、检索等核心 Docs 与源码并批量拉取，再按子系统维度一次拆解为 <strong>3-6 篇深度 Skill 卡片</strong>（不再只生成 1 篇概览）。
+                      粘贴 <strong>官网首页或文档链接</strong>（如 <code className="font-mono">https://weknora.weixin.qq.com/</code>、<code className="font-mono">https://ragflow.io/docs/</code>，经本地代理自动穿透 <code className="font-mono">/docs/</code> 与侧边栏发现全站各模块页并识别关联 GitHub 仓库），或粘贴 <strong>GitHub 仓库链接</strong>（如 <code className="font-mono">https://github.com/Tencent/WeKnora</code>，免代理直连扫描），按子系统维度一次拆解为 <strong>3-8 篇深度 Skill 卡片</strong>。
                     </p>
                   </div>
 
@@ -692,15 +801,15 @@ export function KnowledgeBaseModal({
 
                   <div>
                     <label className="mb-1 block font-medium text-[#171717]">
-                      GitHub 仓库链接 / 源码链接 / 官网 Docs URL
+                      官网文档链接 / GitHub 仓库链接 / 单源码链接
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <input
                         type="url"
                         value={docUrl}
                         onChange={(e) => setDocUrl(e.target.value)}
-                        placeholder="https://github.com/owner/repo（整仓多维扫描）或 .../blob/main/... 或官网 Docs"
-                        className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 font-mono text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                        placeholder="官网地址（自动扫全站文档目录）或 https://github.com/owner/repo（免代理扫源码）"
+                        className="min-w-[240px] flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 font-mono text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                       />
                       <button
                         type="button"
@@ -712,6 +821,8 @@ export function KnowledgeBaseModal({
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : isRepoUrlInput ? (
                           <FolderSearch className="h-3.5 w-3.5" />
+                        ) : isDocsSiteUrlInput ? (
+                          <Globe className="h-3.5 w-3.5" />
                         ) : (
                           <DownloadCloud className="h-3.5 w-3.5" />
                         )}
@@ -720,11 +831,161 @@ export function KnowledgeBaseModal({
                             ? '扫描拉取中...'
                             : isRepoUrlInput
                               ? '扫描仓库并批量拉取'
-                              : '抓取正文/源码'}
+                              : isDocsSiteUrlInput
+                                ? '扫描站点目录并批量拉取'
+                                : '抓取正文/源码'}
                         </span>
                       </button>
+                      {isDocsSiteUrlInput && (
+                        <button
+                          type="button"
+                          disabled={fetchingDoc || !docUrl.trim()}
+                          onClick={() => void handleFetchSinglePageOnly()}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#e5e5e0] bg-white px-2.5 py-2 text-[11px] font-medium text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#171717] disabled:opacity-50"
+                          title="不扫描子目录，仅拉取当前这一页正文"
+                        >
+                          <span>仅抓单页</span>
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {/* Discovered Official Docs Site Pages Picker */}
+                  {discoveredSite && (
+                    <div className="space-y-2.5 rounded-lg border border-[#0f766e]/30 bg-[#faf9f6] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div className="text-[11px] font-semibold text-[#171717]">
+                            已发现官网文档目录：{discoveredSite.siteTitle}（共 {discoveredSite.totalDiscovered} 页，已勾选{' '}
+                            {selectedSiteUrls.length}/12 页）
+                          </div>
+                          {discoveredSite.docsEntryUrl && (
+                            <div className="font-mono text-[10px] text-[#57534e]">
+                              文档入口：{discoveredSite.docsEntryUrl}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {discoveredSite.githubRepoUrl && (
+                            <button
+                              type="button"
+                              disabled={fetchingDoc}
+                              onClick={() => {
+                                const ghUrl = discoveredSite.githubRepoUrl!;
+                                setDocUrl(ghUrl);
+                                void handleScanGithubRepo(ghUrl);
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-[#171717] bg-[#171717] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#292524] disabled:opacity-50"
+                              title={`检测到官网关联开源仓库 ${discoveredSite.githubRepoUrl}，点击直接扫描仓库源码与 Docs`}
+                            >
+                              <GitBranch className="h-3 w-3" />
+                              <span>切到关联 GitHub 源码仓</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={fetchingDoc || selectedSiteUrls.length === 0}
+                            onClick={() => void handleFetchSelectedSitePages(selectedSiteUrls)}
+                            className="inline-flex items-center gap-1 rounded border border-[#0f766e] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] hover:bg-[#0f766e]/10 disabled:opacity-50"
+                          >
+                            <DownloadCloud className="h-3 w-3" />
+                            <span>重新合并拉取已选页面</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Category Filter + Search Filter */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="relative min-w-[160px] flex-1">
+                          <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-[#78716c]" />
+                          <input
+                            type="text"
+                            value={siteSearchQuery}
+                            onChange={(e) => setSiteSearchQuery(e.target.value)}
+                            placeholder="筛选模块名或路径（如：分块、检索、Agent、记忆、沙箱）"
+                            className="w-full rounded border border-[#e5e5e0] bg-white py-1 pr-2 pl-6 text-[11px] text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSiteCategoryFilter('all')}
+                          className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                            siteCategoryFilter === 'all'
+                              ? 'border-[#0f766e] bg-[#0f766e] text-white'
+                              : 'border-[#e5e5e0] bg-white text-[#57534e]'
+                          }`}
+                        >
+                          全部({discoveredSite.pages.length})
+                        </button>
+                        {(
+                          Array.from(
+                            new Set(discoveredSite.pages.map((p) => p.category)),
+                          ) as RepoFileCategory[]
+                        ).map((cat) => {
+                          const count = discoveredSite.pages.filter((p) => p.category === cat).length;
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setSiteCategoryFilter(cat)}
+                              className={`rounded border px-2 py-0.5 text-[10px] font-medium ${
+                                siteCategoryFilter === cat
+                                  ? 'border-[#0f766e] bg-[#0f766e] text-white'
+                                  : 'border-[#e5e5e0] bg-white text-[#57534e]'
+                              }`}
+                            >
+                              {REPO_CATEGORY_LABELS[cat]}({count})
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid max-h-52 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                        {discoveredSite.pages
+                          .filter((page) => {
+                            if (siteCategoryFilter !== 'all' && page.category !== siteCategoryFilter) {
+                              return false;
+                            }
+                            if (!siteSearchQuery.trim()) return true;
+                            const q = siteSearchQuery.trim().toLowerCase();
+                            return (
+                              page.title.toLowerCase().includes(q) ||
+                              page.path.toLowerCase().includes(q)
+                            );
+                          })
+                          .map((page) => {
+                            const checked = selectedSiteUrls.includes(page.url);
+                            return (
+                              <label
+                                key={page.url}
+                                className={`flex cursor-pointer items-center gap-2 rounded border px-2 py-1.5 text-[11px] transition-colors ${
+                                  checked
+                                    ? 'border-[#0f766e]/40 bg-white text-[#171717]'
+                                    : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e]'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleSitePageUrl(page.url)}
+                                  className="accent-[#0f766e]"
+                                />
+                                <span className="shrink-0 rounded bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                                  {REPO_CATEGORY_LABELS[page.category]}
+                                </span>
+                                <span className="min-w-0 flex-1 truncate" title={`${page.title} (${page.path})`}>
+                                  <span className="font-medium text-[#171717]">{page.title}</span>{' '}
+                                  <span className="font-mono text-[10px] text-[#78716c]">
+                                    {page.path}
+                                  </span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Discovered GitHub Repository Files Picker */}
                   {discoveredRepo && (
@@ -907,7 +1168,7 @@ export function KnowledgeBaseModal({
                             ? '正在按多子系统维度拆解 Skill...'
                             : '正在提炼源码级 Skill...'
                           : distillMode === 'multi'
-                            ? 'AI 多专题拆解并存入知识库（3-6 篇）'
+                            ? 'AI 多专题拆解并存入知识库（3-8 篇）'
                             : 'AI 单篇源码提炼并存入知识库'}
                       </span>
                     </button>

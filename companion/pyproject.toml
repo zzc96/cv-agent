@@ -26,7 +26,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-only-include = ["app.py", "schemas.py", "parsers.py", "browser_session.py"]
+only-include = ["app.py", "schemas.py", "parsers.py", "browser_session.py", "docs_crawler.py"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

@@ -473,3 +473,157 @@ export async function fetchOfficialDocContent(
     '浏览器直连该官网文档被 CORS 限制，且本地代理未启动。你可以：1) 直接贴 GitHub 仓库或源码链接（免代理直连，如 github.com/owner/repo 或 .../blob/...）；2) 运行最新版 python3 companion/proxy_zero_deps.py 后重试；3) 或直接复制官网正文粘贴到下方文本框提炼。',
   );
 }
+
+export interface DiscoveredDocsSitePage {
+  url: string;
+  path: string;
+  title: string;
+  category: RepoFileCategory;
+  score: number;
+}
+
+export interface DiscoveredDocsSite {
+  url: string;
+  siteTitle: string;
+  docsEntryUrl: string | null;
+  githubRepoUrl: string | null;
+  totalDiscovered: number;
+  pages: DiscoveredDocsSitePage[];
+}
+
+export interface FetchedDocsSiteBundle {
+  fetchedPages: Array<{ url: string; title: string; chars: number }>;
+  content: string;
+  truncated: boolean;
+}
+
+function normalizeCategory(raw: string | undefined): RepoFileCategory {
+  if (raw && raw in REPO_CATEGORY_LABELS) {
+    return raw as RepoFileCategory;
+  }
+  return 'overview';
+}
+
+export async function discoverDocsSite(
+  rawUrl: string,
+  settings: LlmSettings,
+): Promise<DiscoveredDocsSite> {
+  const originalUrl = rawUrl.trim();
+  if (!/^https?:\/\//i.test(originalUrl)) {
+    throw new Error('请输入以 http:// 或 https:// 开头的官网文档链接。');
+  }
+  const companionBase = settings.companionUrl.trim().replace(/\/+$/, '');
+  if (!companionBase) {
+    throw new Error(
+      '扫描官网多页面目录需要本地代理以绕过浏览器 CORS：请在 companion 目录执行 git pull && python3 proxy_zero_deps.py 后重试，或直接粘贴该项目的 GitHub 仓库链接（免代理直连扫描）。',
+    );
+  }
+
+  let resp: Response;
+  try {
+    resp = await fetch(`${companionBase}/api/docs/discover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: originalUrl }),
+    });
+  } catch {
+    throw new Error(
+      '未能连接到本地代理（无法扫描官网多页面目录）。请在 companion 目录运行最新版 python3 proxy_zero_deps.py，或直接粘贴该框架的 GitHub 仓库链接（免代理直连）。',
+    );
+  }
+
+  if (resp.status === 404) {
+    throw new Error(
+      '检测到本机运行的是旧版代理脚本（缺少 /api/docs/discover 多页目录扫描接口）。请在 companion 目录执行 git pull 并重启 python3 proxy_zero_deps.py 后重试。',
+    );
+  }
+  if (!resp.ok) {
+    throw new Error(`本地代理扫描官网目录失败（HTTP ${resp.status}）。`);
+  }
+
+  const data = (await resp.json()) as {
+    ok?: boolean;
+    url?: string;
+    site_title?: string;
+    docs_entry_url?: string | null;
+    github_repo_url?: string | null;
+    total_discovered?: number;
+    pages?: Array<{
+      url: string;
+      path: string;
+      title: string;
+      category?: string;
+      score?: number;
+    }>;
+    error?: string | null;
+  };
+
+  if (!data.ok) {
+    throw new Error(data.error || '未能从该官网发现文档目录。');
+  }
+
+  const pages: DiscoveredDocsSitePage[] = (data.pages ?? []).map((p) => ({
+    url: p.url,
+    path: p.path,
+    title: p.title,
+    category: normalizeCategory(p.category),
+    score: Number(p.score ?? 0),
+  }));
+
+  return {
+    url: data.url || originalUrl,
+    siteTitle: data.site_title || originalUrl,
+    docsEntryUrl: data.docs_entry_url ?? null,
+    githubRepoUrl: data.github_repo_url ?? null,
+    totalDiscovered: Number(data.total_discovered ?? pages.length),
+    pages,
+  };
+}
+
+export async function fetchDocsSiteBundle(
+  selectedUrls: string[],
+  settings: LlmSettings,
+  maxTotalChars = 32000,
+): Promise<FetchedDocsSiteBundle> {
+  const cleaned = selectedUrls.map((u) => u.trim()).filter(Boolean).slice(0, 12);
+  if (cleaned.length === 0) {
+    throw new Error('请至少勾选 1 个官网文档页面。');
+  }
+  const companionBase = settings.companionUrl.trim().replace(/\/+$/, '');
+  if (!companionBase) {
+    throw new Error('批量抓取官网文档页面需要启动本地代理（companion/proxy_zero_deps.py）。');
+  }
+
+  const resp = await fetch(`${companionBase}/api/docs/fetch-batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ urls: cleaned, max_total_chars: maxTotalChars }),
+  });
+
+  if (resp.status === 404) {
+    throw new Error(
+      '本机代理脚本为旧版本（缺少 /api/docs/fetch-batch 接口），请在 companion 目录执行 git pull 并重启 python3 proxy_zero_deps.py。',
+    );
+  }
+  if (!resp.ok) {
+    throw new Error(`批量抓取官网文档失败（HTTP ${resp.status}）。`);
+  }
+
+  const data = (await resp.json()) as {
+    ok?: boolean;
+    fetched_pages?: Array<{ url: string; title: string; chars: number }>;
+    content?: string;
+    truncated?: boolean;
+    error?: string | null;
+  };
+
+  if (!data.ok || !data.content) {
+    throw new Error(data.error || '未能从所选页面提取到有效文档正文。');
+  }
+
+  return {
+    fetchedPages: data.fetched_pages ?? [],
+    content: data.content,
+    truncated: Boolean(data.truncated),
+  };
+}

@@ -724,5 +724,156 @@ def test_zero_deps_proxy_docs_fetch_end_to_end() -> None:
         docs_srv.server_close()
 
 
+def test_docs_discover_two_hop_sidebar_and_batch_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = {
+        "https://docs.example.com": (
+            '<!doctype html><html><head><title>Example Framework</title></head><body>'
+            '<header><a href="/docs/">文档</a>'
+            '<a href="https://github.com/acme/example-rag">GitHub</a></header>'
+            '<main><a href="/docs/03-features/07-agent">了解更多</a></main></body></html>'
+        ),
+        "https://docs.example.com/docs/": (
+            '<!doctype html><html><head><title>Docs Home</title></head><body>'
+            '<main><a href="/docs/02-architecture/01-overview">总体架构</a>'
+            '<a href="/docs/03-features/07-agent">Agent 引擎</a></main></body></html>'
+        ),
+        "https://docs.example.com/docs/02-architecture/01-overview": (
+            '<!doctype html><html><head><title>总体架构</title></head><body>'
+            '<aside><nav>'
+            '<a href="/docs/02-architecture/01-overview">总体架构</a>'
+            '<a href="/docs/02-architecture/02-backend-design">下一篇 Go 后端设计</a>'
+            '<a href="/docs/02-architecture/04-rag-pipeline">检索问答全流程</a>'
+            '<a href="/docs/03-features/04-chunking">分块策略</a>'
+            '<a href="/docs/03-features/07-agent">Agent 引擎</a>'
+            '<a href="/docs/03-features/08-mcp">MCP 集成</a>'
+            '<a href="/docs/03-features/23-memory">跨会话长期记忆</a>'
+            '<a href="/docs/03-features/22-skills-sandbox">技能与沙箱</a>'
+            '</nav></aside>'
+            '<main><h1>总体架构</h1><p>基于分层 Pipeline 串联文档解析、分块、向量/BM25 检索与 Agent 推理。</p></main>'
+            '</body></html>'
+        ),
+        "https://docs.example.com/docs/03-features/07-agent": (
+            '<!doctype html><html><head><title>Agent 引擎</title></head><body>'
+            '<main><h1>Agent 引擎</h1><p>支持 ReAct 推理循环、工具调用、子智能体委派与执行权限审批。</p></main>'
+            '</body></html>'
+        ),
+        "https://docs.example.com/docs/03-features/23-memory": (
+            '<!doctype html><html><head><title>跨会话长期记忆</title></head><body>'
+            '<main><h1>跨会话长期记忆</h1><p>自动提取用户偏好事实并按置信度与时间衰减检索。</p></main>'
+            '</body></html>'
+        ),
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        body = pages.get(url) or pages.get(url.rstrip("/"))
+        if body is None:
+            return httpx.Response(404, text="Not Found", request=request)
+        return httpx.Response(200, text=body, headers={"Content-Type": "text/html; charset=utf-8"}, request=request)
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", _make_mock_async_client(handler))
+    client = TestClient(companion_app.app)
+
+    discover_resp = client.post("/api/docs/discover", json={"url": "https://docs.example.com/"})
+    assert discover_resp.status_code == 200
+    d = discover_resp.json()
+    assert d["ok"] is True
+    assert d["github_repo_url"] == "https://github.com/acme/example-rag"
+    assert d["total_discovered"] == 8
+    discovered_paths = {p["path"]: p for p in d["pages"]}
+    assert "/docs/03-features/23-memory" in discovered_paths
+    assert "/docs/03-features/04-chunking" in discovered_paths
+    # Sidebar clean title must replace generic CTA "了解更多" and strip "下一篇 "
+    assert discovered_paths["/docs/03-features/07-agent"]["title"] == "Agent 引擎"
+    assert discovered_paths["/docs/02-architecture/02-backend-design"]["title"] == "Go 后端设计"
+
+    batch_resp = client.post(
+        "/api/docs/fetch-batch",
+        json={
+            "urls": [
+                "https://docs.example.com/docs/02-architecture/01-overview",
+                "https://docs.example.com/docs/03-features/07-agent",
+                "https://docs.example.com/docs/03-features/23-memory",
+            ],
+            "max_total_chars": 15000,
+        },
+    )
+    assert batch_resp.status_code == 200
+    b = batch_resp.json()
+    assert b["ok"] is True
+    assert len(b["fetched_pages"]) == 3
+    assert "=== PAGE: 总体架构" in b["content"]
+    assert "ReAct 推理循环" in b["content"]
+    assert "时间衰减检索" in b["content"]
+
+
+def test_zero_deps_proxy_discover_and_batch_end_to_end() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import proxy_zero_deps
+
+    class FakePortal(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            routes = {
+                "/": '<html><head><title>Portal</title></head><body><a href="/docs/">文档</a><a href="https://github.com/acme/portal-ai">GitHub</a></body></html>',
+                "/docs/": '<html><head><title>Docs</title></head><body><a href="/docs/guide/arch">系统架构</a></body></html>',
+                "/docs/guide/arch": (
+                    '<html><head><title>系统架构</title></head><body>'
+                    '<aside><a href="/docs/guide/arch">系统架构</a><a href="/docs/guide/memory">记忆系统</a><a href="/docs/guide/agent">Agent 编排</a></aside>'
+                    '<main><h1>系统架构</h1><p>核心编排引擎与状态管理。</p></main></body></html>'
+                ),
+                "/docs/guide/memory": '<html><head><title>记忆系统</title></head><body><main><h1>记忆系统</h1><p>持久化事实抽取与检索。</p></main></body></html>',
+                "/docs/guide/agent": '<html><head><title>Agent 编排</title></head><body><main><h1>Agent 编排</h1><p>多智能体委派与工具治理。</p></main></body></html>',
+            }
+            html = routes.get(self.path)
+            if not html:
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    portal_srv = ThreadingHTTPServer(("127.0.0.1", 0), FakePortal)
+    proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), proxy_zero_deps.CompanionProxyHandler)
+    threading.Thread(target=portal_srv.serve_forever, daemon=True).start()
+    threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+    try:
+        portal_base = f"http://127.0.0.1:{portal_srv.server_address[1]}"
+        proxy_base = f"http://127.0.0.1:{proxy_srv.server_address[1]}"
+
+        disc = httpx.post(f"{proxy_base}/api/docs/discover", json={"url": f"{portal_base}/"})
+        assert disc.status_code == 200
+        dd = disc.json()
+        assert dd["ok"] is True
+        assert dd["github_repo_url"] == "https://github.com/acme/portal-ai"
+        assert dd["total_discovered"] == 3
+
+        batch = httpx.post(
+            f"{proxy_base}/api/docs/fetch-batch",
+            json={"urls": [f"{portal_base}/docs/guide/arch", f"{portal_base}/docs/guide/memory"]},
+        )
+        assert batch.status_code == 200
+        bd = batch.json()
+        assert bd["ok"] is True
+        assert len(bd["fetched_pages"]) == 2
+        assert "核心编排引擎" in bd["content"]
+        assert "持久化事实抽取" in bd["content"]
+    finally:
+        proxy_srv.shutdown()
+        portal_srv.shutdown()
+        proxy_srv.server_close()
+        portal_srv.server_close()
+
+
+
 
 

@@ -4,7 +4,7 @@
 
 1. **本地 LLM 流式代理（`/api/llm/proxy` 与 `/api/llm/models`）**：转发 OpenAI 兼容的 `/chat/completions`（含 `stream: true` SSE 逐字流式透传）与 `/models` 请求，解决浏览器直接请求部分 API（或本机 Magpie / Ollama）时的 CORS 与 Private Network Access 拦截问题。
 2. **职位 JD 采集（`/api/jd/fetch-url` 与 `/api/jd/browser/*`）**：支持直接拉取公开职位页，或在遇到登录/验证拦截时打开本机可见的 Chromium 窗口，由你自行登录 Boss直聘、智联招聘、前程无忧、拉勾或猎聘后一键读取当前页面 JD。
-3. **框架官方文档与源码拉取（`/api/docs/fetch`）**：自动将 GitHub `blob` 链接改写为 `raw.githubusercontent.com` 原文拉取，并清洗 `ragflow.io/docs/*` 等 HTML 官网文档的导航与脚本噪声，供「技术知识库 / Skills」一键提炼底层原理卡片。
+3. **框架官方文档多页目录穿透与源码拉取（`/api/docs/discover`、`/api/docs/fetch-batch`、`/api/docs/fetch`）**：自动从官网首页穿透 `/docs/` 与 VitePress/Docusaurus 侧边栏发现全站各模块子页面、识别关联 GitHub 开源仓库并并发批量清洗正文，供「技术知识库 / Skills」按子系统维度一次拆解多篇底层原理卡片。
 
 ## 快速启动：零依赖轻量代理（推荐，兼容 Python 3.7+）
 

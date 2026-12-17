@@ -190,6 +190,12 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
         if path == "/api/docs/fetch":
             self._handle_fetch_docs(data)
             return
+        if path == "/api/docs/discover":
+            self._handle_discover_docs(data)
+            return
+        if path == "/api/docs/fetch-batch":
+            self._handle_fetch_docs_batch(data)
+            return
         if path == "/api/jd/fetch-url":
             self._handle_fetch_jd(data)
             return
@@ -503,6 +509,132 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
                 "content": text[:max_chars],
                 "content_type": content_type,
                 "truncated": len(text) > max_chars,
+                "error": None,
+            },
+        )
+
+    def _fetch_raw_url(self, target_url, timeout=15):
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "text/html,text/plain,text/markdown,application/xml,*/*;q=0.8",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        }
+        req = urllib.request.Request(target_url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                ct = resp.headers.get("Content-Type") or "text/plain"
+                final_url = resp.geturl() or target_url
+                body = resp.read().decode("utf-8", errors="replace")
+                return getattr(resp, "status", 200), final_url, ct, body
+        except urllib.error.HTTPError as exc:
+            return exc.code, target_url, "", ""
+        except Exception:
+            return 599, target_url, "", ""
+
+    def _extract_doc_body(self, raw_body, content_type, original_url):
+        is_html = "text/html" in (content_type or "").lower() or raw_body.lstrip()[:64].lower().startswith(("<!doctype html", "<html"))
+        if is_html:
+            extractor = _DocTextExtractor()
+            extractor.feed(raw_body)
+            title = extractor.title or urllib.parse.urlparse(original_url).netloc
+            text = re.sub(r"[ \t]+", " ", "".join(extractor.chunks))
+            text = re.sub(r"\n{3,}", "\n\n", text).strip()
+            return title, text
+        md_heading = re.search(r"^#\s+(.+)$", raw_body, re.M)
+        title = md_heading.group(1).strip() if md_heading else (urllib.parse.urlparse(original_url).path.rsplit("/", 1)[-1] or "官方文档")
+        return title, raw_body.strip()
+
+    def _handle_discover_docs(self, data):
+        import docs_crawler
+
+        raw_url = str(data.get("url", "") or "").strip()
+        try:
+            target_url = _validate_http_url(raw_url)
+        except ValueError as exc:
+            self._send_json(400, {"detail": str(exc)})
+            return
+
+        result = docs_crawler.discover_docs_site(target_url, self._fetch_raw_url, max_pages=80)
+        self._send_json(200, result)
+
+    def _handle_fetch_docs_batch(self, data):
+        from concurrent.futures import ThreadPoolExecutor
+
+        raw_urls = data.get("urls")
+        if not isinstance(raw_urls, list):
+            self._send_json(400, {"detail": "urls must be a list"})
+            return
+        cleaned_urls = [str(u).strip() for u in raw_urls if str(u).strip()][:12]
+        if not cleaned_urls:
+            self._send_json(200, {"ok": False, "fetched_pages": [], "content": "", "truncated": False, "error": "请至少提供 1 个文档 URL。"})
+            return
+
+        validated = []
+        for raw in cleaned_urls:
+            try:
+                orig = _validate_http_url(raw)
+                validated.append((orig, _normalize_doc_url(orig)))
+            except ValueError as exc:
+                self._send_json(400, {"detail": str(exc)})
+                return
+
+        try:
+            max_total = max(4000, min(60000, int(data.get("max_total_chars") or 32000)))
+        except (TypeError, ValueError):
+            max_total = 32000
+        per_page_budget = max(2500, max_total // len(validated))
+
+        def _worker(pair):
+            orig, resolved = pair
+            status, _final, ct, body = self._fetch_raw_url(resolved, timeout=18)
+            if status >= 400 or not body:
+                return None
+            title, text = self._extract_doc_body(body, ct, orig)
+            if not text:
+                return None
+            return orig, title, text
+
+        with ThreadPoolExecutor(max_workers=min(5, len(validated))) as pool:
+            results = list(pool.map(_worker, validated))
+
+        fetched_pages = []
+        sections = []
+        truncated = False
+        for entry in results:
+            if not entry:
+                continue
+            orig_url, title, text = entry
+            if len(text) > per_page_budget:
+                truncated = True
+            snippet = text[:per_page_budget].strip()
+            fetched_pages.append({"url": orig_url, "title": title, "chars": len(snippet)})
+            sections.append("=== PAGE: %s (URL: %s) ===\n%s" % (title, orig_url, snippet))
+
+        if not sections:
+            self._send_json(
+                200,
+                {
+                    "ok": False,
+                    "fetched_pages": [],
+                    "content": "",
+                    "truncated": False,
+                    "error": "批量拉取的页面均未提取到有效正文内容，请改选其他页面或切换到关联 GitHub 源码仓扫描。",
+                },
+            )
+            return
+
+        combined = "\n\n".join(sections)
+        if len(combined) > max_total + 2000:
+            truncated = True
+            combined = combined[: max_total + 2000]
+
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "fetched_pages": fetched_pages,
+                "content": combined,
+                "truncated": truncated,
                 "error": None,
             },
         )

@@ -29,7 +29,9 @@ import {
   tailorSummaryAndSkillsWithLlm,
 } from './agentWorkflows';
 import {
+  discoverDocsSite,
   discoverGithubRepoDocs,
+  fetchDocsSiteBundle,
   fetchGithubRepoBundle,
   fetchOfficialDocContent,
   normalizeOfficialDocUrl,
@@ -1241,7 +1243,76 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(topics[1].codeOrConfigAnchors).toContain('eviction.py');
     expect(topics[2].title).toContain('Subagent');
   });
+
+  it('discovers multi-page official docs websites via companion /api/docs/discover and batches content via /api/docs/fetch-batch', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            url: 'https://docs.example.com/',
+            site_title: 'Example Docs',
+            docs_entry_url: 'https://docs.example.com/docs/',
+            github_repo_url: 'https://github.com/acme/example-ai',
+            total_discovered: 24,
+            pages: [
+              {
+                url: 'https://docs.example.com/docs/02-architecture/01-overview',
+                path: '/docs/02-architecture/01-overview',
+                title: '总体架构',
+                category: 'architecture',
+                score: 86,
+              },
+              {
+                url: 'https://docs.example.com/docs/03-features/07-agent',
+                path: '/docs/03-features/07-agent',
+                title: 'Agent 引擎',
+                category: 'multi_agent',
+                score: 86,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            fetched_pages: [
+              { url: 'https://docs.example.com/docs/02-architecture/01-overview', title: '总体架构', chars: 1200 },
+              { url: 'https://docs.example.com/docs/03-features/07-agent', title: 'Agent 引擎', chars: 1400 },
+            ],
+            content: '=== PAGE: 总体架构 ===\nPipeline\n\n=== PAGE: Agent 引擎 ===\nReAct + MCP',
+            truncated: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
+    globalThis.fetch = fetchMock;
+
+    const settings = makeSettings({ companionUrl: 'http://127.0.0.1:8787' });
+    const site = await discoverDocsSite('https://docs.example.com/', settings);
+    expect(site.totalDiscovered).toBe(24);
+    expect(site.githubRepoUrl).toBe('https://github.com/acme/example-ai');
+    expect(site.pages[0].title).toBe('总体架构');
+    expect(site.pages[1].category).toBe('multi_agent');
+
+    const bundle = await fetchDocsSiteBundle(
+      site.pages.map((p) => p.url),
+      settings,
+    );
+    expect(bundle.fetchedPages).toHaveLength(2);
+    expect(bundle.content).toContain('ReAct + MCP');
+
+    await expect(discoverDocsSite('https://docs.example.com/', settings)).rejects.toThrow(
+      /旧版代理脚本/,
+    );
+  });
 });
+
 
 
 
