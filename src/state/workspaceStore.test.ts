@@ -190,5 +190,73 @@ describe('workspaceStore', () => {
       topicId: 'legacy_topic_1',
     });
     expect(state.customSkills).toHaveLength(0);
+
+    // Replace mode overwrites stale custom topics cleanly during rebuild
+    state = workspaceReducer(state, {
+      type: 'UPSERT_CUSTOM_SKILL',
+      skill: {
+        id: 'weknora',
+        name: 'WeKnora',
+        source: 'custom',
+        versionNote: 'old',
+        docsHomeUrl: 'https://weknora.weixin.qq.com/docs/',
+        repoUrl: 'https://github.com/Tencent/WeKnora',
+        aliases: ['weknora'],
+        description: 'old custom',
+        lastSyncedAt: '2026-12-16',
+        topics: [
+          {
+            id: 'old_t1',
+            title: '旧版代码片段卡片',
+            keywords: ['weknora'],
+            sourceUrl: '',
+            internalsSummary: '旧内容',
+            codeOrConfigAnchors: [],
+            resumeAngles: [],
+            interviewProbes: [],
+          },
+        ],
+      },
+    });
+    state = workspaceReducer(state, { type: 'TOGGLE_PIN_SKILL', skillId: 'weknora' });
+    state = workspaceReducer(state, {
+      type: 'UPSERT_CUSTOM_SKILL',
+      mode: 'replace',
+      skill: {
+        id: 'weknora',
+        name: 'WeKnora',
+        source: 'custom',
+        versionNote: 'rebuilt',
+        docsHomeUrl: 'https://weknora.weixin.qq.com/docs/',
+        repoUrl: 'https://github.com/Tencent/WeKnora',
+        aliases: ['weknora'],
+        description: 'rebuilt custom',
+        lastSyncedAt: '2026-12-17',
+        topics: [
+          {
+            id: 'new_t1',
+            title: '新版设计逻辑卡片',
+            keywords: ['weknora'],
+            sourceUrl: '',
+            internalsSummary: '新公式内容',
+            codeOrConfigAnchors: [],
+            resumeAngles: [],
+            interviewProbes: [],
+          },
+        ],
+      },
+    });
+    expect(state.customSkills.find((s) => s.id === 'weknora')?.topics.map((t) => t.id)).toEqual([
+      'new_t1',
+    ]);
+
+    // Clearing custom topics attached to a built-in skill with keepFlags preserves pin status
+    state = workspaceReducer(state, {
+      type: 'REMOVE_CUSTOM_SKILL',
+      skillId: 'weknora',
+      keepFlags: true,
+    });
+    expect(state.customSkills).toHaveLength(0);
+    expect(state.pinnedSkillIds).toContain('weknora');
   });
 });

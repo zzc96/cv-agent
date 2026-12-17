@@ -68,8 +68,8 @@ export type WorkspaceAction =
   | { type: 'SET_COACH_MODE'; mode: CoachMode }
   | { type: 'APPEND_COACH_MESSAGE'; threadKey: string; message: CoachMessage }
   | { type: 'CLEAR_COACH_THREAD'; threadKey: string }
-  | { type: 'UPSERT_CUSTOM_SKILL'; skill: FrameworkSkill }
-  | { type: 'REMOVE_CUSTOM_SKILL'; skillId: string }
+  | { type: 'UPSERT_CUSTOM_SKILL'; skill: FrameworkSkill; mode?: 'append' | 'replace' }
+  | { type: 'REMOVE_CUSTOM_SKILL'; skillId: string; keepFlags?: boolean }
   | { type: 'REMOVE_CUSTOM_SKILL_TOPIC'; skillId: string; topicId: string }
   | { type: 'TOGGLE_PIN_SKILL'; skillId: string }
   | { type: 'TOGGLE_DISABLE_SKILL'; skillId: string }
@@ -612,15 +612,21 @@ export function workspaceReducer(
         };
       }
       const existing = state.customSkills[existingIdx];
-      const existingTopicMap = new Map(existing.topics.map((t) => [t.id, t]));
-      for (const topic of incoming.topics) {
-        existingTopicMap.set(topic.id, topic);
+      let nextTopics: FrameworkSkill['topics'];
+      if (action.mode === 'replace') {
+        nextTopics = [...incoming.topics];
+      } else {
+        const existingTopicMap = new Map(existing.topics.map((t) => [t.id, t]));
+        for (const topic of incoming.topics) {
+          existingTopicMap.set(topic.id, topic);
+        }
+        nextTopics = Array.from(existingTopicMap.values());
       }
       const merged: FrameworkSkill = {
         ...existing,
         ...incoming,
         aliases: Array.from(new Set([...existing.aliases, ...incoming.aliases])),
-        topics: Array.from(existingTopicMap.values()),
+        topics: nextTopics,
       };
       const next = [...state.customSkills];
       next[existingIdx] = merged;
@@ -639,8 +645,12 @@ export function workspaceReducer(
             s.id !== action.skillId &&
             s.id.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '') !== targetKey,
         ),
-        pinnedSkillIds: state.pinnedSkillIds.filter((id) => id !== action.skillId),
-        disabledSkillIds: state.disabledSkillIds.filter((id) => id !== action.skillId),
+        pinnedSkillIds: action.keepFlags
+          ? state.pinnedSkillIds
+          : state.pinnedSkillIds.filter((id) => id !== action.skillId),
+        disabledSkillIds: action.keepFlags
+          ? state.disabledSkillIds
+          : state.disabledSkillIds.filter((id) => id !== action.skillId),
       };
     }
 

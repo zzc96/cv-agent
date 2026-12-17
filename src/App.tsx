@@ -330,8 +330,12 @@ export default function App() {
         customSkills={state.customSkills}
         pinnedSkillIds={state.pinnedSkillIds}
         disabledSkillIds={state.disabledSkillIds}
-        onUpsertCustomSkill={(skill) => dispatch({ type: 'UPSERT_CUSTOM_SKILL', skill })}
-        onRemoveCustomSkill={(skillId) => dispatch({ type: 'REMOVE_CUSTOM_SKILL', skillId })}
+        onUpsertCustomSkill={(skill, mode) =>
+          dispatch({ type: 'UPSERT_CUSTOM_SKILL', skill, mode })
+        }
+        onRemoveCustomSkill={(skillId, keepFlags) =>
+          dispatch({ type: 'REMOVE_CUSTOM_SKILL', skillId, keepFlags })
+        }
         onRemoveCustomTopic={(skillId, topicId) =>
           dispatch({ type: 'REMOVE_CUSTOM_SKILL_TOPIC', skillId, topicId })
         }

@@ -16,6 +16,7 @@ import {
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -55,8 +56,8 @@ interface KnowledgeBaseModalProps {
   customSkills: FrameworkSkill[];
   pinnedSkillIds: string[];
   disabledSkillIds: string[];
-  onUpsertCustomSkill: (skill: FrameworkSkill) => void;
-  onRemoveCustomSkill: (skillId: string) => void;
+  onUpsertCustomSkill: (skill: FrameworkSkill, mode?: 'append' | 'replace') => void;
+  onRemoveCustomSkill: (skillId: string, keepFlags?: boolean) => void;
   onRemoveCustomTopic: (skillId: string, topicId: string) => void;
   onTogglePinSkill: (skillId: string) => void;
   onToggleDisableSkill: (skillId: string) => void;
@@ -65,6 +66,7 @@ interface KnowledgeBaseModalProps {
 
 type ModalTab = 'browse' | 'import';
 type DistillMode = 'multi' | 'single';
+type SaveMode = 'append' | 'replace';
 
 const BUILTIN_TOPIC_IDS = new Set(
   BUILTIN_FRAMEWORK_SKILLS.flatMap((skill) => skill.topics.map((t) => t.id)),
@@ -119,6 +121,7 @@ export function KnowledgeBaseModal({
   const [focusHint, setFocusHint] = useState('');
   const [rawContent, setRawContent] = useState('');
   const [distillMode, setDistillMode] = useState<DistillMode>('multi');
+  const [saveMode, setSaveMode] = useState<SaveMode>('append');
   const [selectedDimensions, setSelectedDimensions] = useState<string[]>([
     ...AGENT_DISTILL_DIMENSIONS,
   ]);
@@ -158,6 +161,30 @@ export function KnowledgeBaseModal({
         block: 'start',
       });
     });
+  }
+
+  function handleStartRebuild(skill: FrameworkSkill) {
+    setFrameworkName(skill.name);
+    setAliasesInput(skill.aliases.join(', '));
+    setDocUrl(skill.repoUrl || skill.docsHomeUrl || '');
+    setRawContent('');
+    setFocusHint('');
+    setDiscoveredRepo(null);
+    setSelectedRepoPaths([]);
+    setDiscoveredSite(null);
+    setSelectedSiteUrls([]);
+    setDistillMode('multi');
+    setSaveMode('replace');
+    if (skill.id === 'ragflow' || skill.id === 'weknora') {
+      setSelectedDimensions([...RAG_DISTILL_DIMENSIONS]);
+    } else {
+      setSelectedDimensions([...AGENT_DISTILL_DIMENSIONS]);
+    }
+    setTab('import');
+    onNotify(
+      `已预填「${skill.name}」并切换为「覆盖重建」模式：点击扫描文档/仓库后重新 AI 提炼，即可替换该框架下的旧自定义卡片。`,
+      'info',
+    );
   }
 
   const isRepoUrlInput = parseGithubRepoUrl(docUrl) !== null;
@@ -418,15 +445,16 @@ export function KnowledgeBaseModal({
         topics,
       };
 
-      onUpsertCustomSkill(skillPayload);
+      onUpsertCustomSkill(skillPayload, saveMode);
       setSelectedSkillId(targetId);
       setTab('browse');
       setRawContent('');
       setFocusHint('');
+      const verb = saveMode === 'replace' ? '覆盖重建' : '写入';
       onNotify(
         topics.length > 1
-          ? `已按多子系统维度提炼并写入「${skillPayload.name}」共 ${topics.length} 篇源码/文档原理卡片。`
-          : `已提炼并写入「${skillPayload.name}」知识库：${topics[0]?.title ?? ''}。`,
+          ? `已按多子系统维度提炼并${verb}「${skillPayload.name}」共 ${topics.length} 章原理调研卡片。`
+          : `已提炼并${verb}「${skillPayload.name}」知识库：${topics[0]?.title ?? ''}。`,
         'success',
       );
     } catch (err) {
@@ -491,6 +519,9 @@ export function KnowledgeBaseModal({
                 const isPinned = pinnedSkillIds.includes(skill.id);
                 const isDisabled = disabledSkillIds.includes(skill.id);
                 const isCustomOnly = !BUILTIN_SKILL_IDS.has(skill.id);
+                const customTopicCount = skill.topics.filter(
+                  (t) => !BUILTIN_TOPIC_IDS.has(t.id),
+                ).length;
 
                 return (
                   <div
@@ -512,13 +543,18 @@ export function KnowledgeBaseModal({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[#171717]">{skill.name}</span>
                         <span className="rounded bg-[#faf9f6] px-1.5 py-0.5 font-mono text-[10px] text-[#57534e]">
-                          {skill.topics.length} 篇原理
+                          {skill.topics.length} 章原理
                         </span>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1">
                         <span className="rounded border border-[#e5e5e0] bg-[#faf9f6] px-1.5 py-0.5 text-[10px] text-[#57534e]">
-                          {BUILTIN_SKILL_IDS.has(skill.id) ? '内置源码核实' : '自定义导入'}
+                          {BUILTIN_SKILL_IDS.has(skill.id) ? '内置调研版' : '自定义导入'}
                         </span>
+                        {!isCustomOnly && customTopicCount > 0 && (
+                          <span className="rounded border border-[#fde68a] bg-[#fffbeb] px-1.5 py-0.5 text-[10px] text-[#92400e]">
+                            +{customTopicCount} 自定义
+                          </span>
+                        )}
                         {isPinned && (
                           <span className="rounded border border-[#0f766e]/30 bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
                             已固定挂载
@@ -560,7 +596,7 @@ export function KnowledgeBaseModal({
                           type="button"
                           onClick={() => {
                             onRemoveCustomSkill(skill.id);
-                            onNotify(`已移除自定义知识库「${skill.name}」。`, 'info');
+                            onNotify(`已删除自定义知识库「${skill.name}」。`, 'info');
                           }}
                           className="ml-auto rounded p-1 text-[#57534e] hover:text-[#be123c]"
                           aria-label={`删除 ${skill.name}`}
@@ -658,6 +694,60 @@ export function KnowledgeBaseModal({
                         </span>
                       ))}
                     </div>
+
+                    {/* Rebuild & Delete / Clear Custom Topics Action Bar */}
+                    {(() => {
+                      const isBuiltin = BUILTIN_SKILL_IDS.has(activeSkill.id);
+                      const customTopicCount = activeSkill.topics.filter(
+                        (t) => !BUILTIN_TOPIC_IDS.has(t.id),
+                      ).length;
+                      return (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#e5e5e0] pt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => handleStartRebuild(activeSkill)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[#0f766e]/35 bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] hover:bg-[#0f766e]/8"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>
+                              {isBuiltin ? '补充 / 重建自定义卡片' : '重新抓取并覆盖重建'}
+                            </span>
+                          </button>
+
+                          {isBuiltin && customTopicCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRemoveCustomSkill(activeSkill.id, true);
+                                onNotify(
+                                  `已一键清空「${activeSkill.name}」下的 ${customTopicCount} 篇自定义卡片，已恢复纯内置调研版。`,
+                                  'info',
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#fecdd3] bg-[#fff1f2] px-2.5 py-1 text-[11px] font-medium text-[#be123c] hover:bg-[#ffe4e6]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>清空 {customTopicCount} 篇自定义卡片（恢复纯内置）</span>
+                            </button>
+                          )}
+
+                          {!isBuiltin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRemoveCustomSkill(activeSkill.id, false);
+                                setSelectedSkillId('ragflow');
+                                onNotify(`已删除自定义知识库「${activeSkill.name}」。`, 'info');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-[#fecdd3] bg-[#fff1f2] px-2.5 py-1 text-[11px] font-medium text-[#be123c] hover:bg-[#ffe4e6]"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>删除整个 Skill</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Chapter TOC Navigation & Expand/Collapse Controls */}
@@ -1270,7 +1360,35 @@ export function KnowledgeBaseModal({
                     />
                   </div>
 
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2">
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <span className="font-medium text-[#171717]">写入策略：</span>
+                      <div className="inline-flex rounded-md border border-[#e5e5e0] bg-white p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSaveMode('append')}
+                          className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                            saveMode === 'append'
+                              ? 'bg-[#0f766e] text-white'
+                              : 'text-[#57534e] hover:text-[#171717]'
+                          }`}
+                        >
+                          追加新专题
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSaveMode('replace')}
+                          className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                            saveMode === 'replace'
+                              ? 'bg-[#b45309] text-white'
+                              : 'text-[#57534e] hover:text-[#171717]'
+                          }`}
+                        >
+                          覆盖重建（清空旧自定义）
+                        </button>
+                      </div>
+                    </div>
+
                     <button
                       type="button"
                       disabled={distilling || rawContent.trim().length < 80}
@@ -1285,11 +1403,15 @@ export function KnowledgeBaseModal({
                       <span>
                         {distilling
                           ? distillMode === 'multi'
-                            ? '正在按多子系统维度拆解 Skill...'
-                            : '正在提炼源码级 Skill...'
-                          : distillMode === 'multi'
-                            ? 'AI 多专题拆解并存入知识库（3-8 篇）'
-                            : 'AI 单篇源码提炼并存入知识库'}
+                            ? '正在按设计逻辑与公式拆解 Skill...'
+                            : '正在提炼设计逻辑与公式 Skill...'
+                          : saveMode === 'replace'
+                            ? distillMode === 'multi'
+                              ? 'AI 多专题拆解并覆盖重建（3-8 章）'
+                              : 'AI 单篇提炼并覆盖重建'
+                            : distillMode === 'multi'
+                              ? 'AI 多专题拆解并追加（3-8 章）'
+                              : 'AI 单篇提炼并追加'}
                       </span>
                     </button>
                   </div>
