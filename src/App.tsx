@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { InterviewCoachStep } from './components/InterviewCoachStep';
 import { JdManagerStep } from './components/JdManagerStep';
+import { KnowledgeBaseModal } from './components/KnowledgeBaseModal';
 import { ProjectWorkbenchStep } from './components/ProjectWorkbenchStep';
 import { ResumeDiffExportStep } from './components/ResumeDiffExportStep';
 import { ResumeIntakeStep } from './components/ResumeIntakeStep';
 import { SettingsModal } from './components/SettingsModal';
 import { TopBar } from './components/TopBar';
+import { mergeFrameworkSkills } from './domain/frameworkSkills';
 import type { WorkspaceState } from './domain/types';
 import { downloadTextFile, exportWorkspaceJson } from './services/exportResume';
 import { checkCompanionHealth, type CompanionHealth } from './services/jdExtractor';
@@ -33,6 +35,7 @@ const DEFAULT_COMPANION_HEALTH: CompanionHealth = {
 export default function App() {
   const [state, dispatch] = useReducer(workspaceReducer, undefined, loadWorkspaceState);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [kbOpen, setKbOpen] = useState(false);
   const [projectSelectedId, setProjectSelectedId] = useState<string | null>(
     () => state.projects[0]?.id ?? null,
   );
@@ -42,6 +45,23 @@ export default function App() {
   const [companionHealth, setCompanionHealth] = useState<CompanionHealth>(DEFAULT_COMPANION_HEALTH);
   const [checkingCompanion, setCheckingCompanion] = useState(false);
   const [toast, setToast] = useState<ToastItem | null>(null);
+
+  const mergedSkills = useMemo(
+    () => mergeFrameworkSkills(state.customSkills),
+    [state.customSkills],
+  );
+  const skillContext = useMemo(
+    () => ({
+      skills: mergedSkills,
+      pinnedSkillIds: state.pinnedSkillIds,
+      disabledSkillIds: state.disabledSkillIds,
+    }),
+    [mergedSkills, state.pinnedSkillIds, state.disabledSkillIds],
+  );
+  const totalSkillTopicsCount = useMemo(
+    () => mergedSkills.reduce((acc, s) => acc + s.topics.length, 0),
+    [mergedSkills],
+  );
 
   useEffect(() => {
     saveWorkspaceState(state);
@@ -152,6 +172,9 @@ export default function App() {
         checkingCompanion={checkingCompanion}
         onRefreshCompanion={() => void refreshCompanionHealth()}
         onLoadDemo={handleLoadDemo}
+        onOpenKnowledgeBase={() => setKbOpen(true)}
+        pinnedSkillCount={state.pinnedSkillIds.length}
+        totalSkillTopicsCount={totalSkillTopicsCount}
         onOpenSettings={() => setSettingsOpen(true)}
         llmConfigured={llmConfigured}
         magpieWebUrl={state.settings.magpieWebUrl}
@@ -241,6 +264,9 @@ export default function App() {
             activeJd={activeJd}
             targetTrack={state.targetTrack}
             settings={state.settings}
+            skillContext={skillContext}
+            onTogglePinSkill={(skillId) => dispatch({ type: 'TOGGLE_PIN_SKILL', skillId })}
+            onOpenKnowledgeBase={() => setKbOpen(true)}
             onAddProjectByName={(payload) => dispatch({ type: 'ADD_PROJECT_BY_NAME', ...payload })}
             onUpdateProjectMeta={(projectId, patch) =>
               dispatch({ type: 'UPDATE_PROJECT_META', projectId, patch })
@@ -278,6 +304,8 @@ export default function App() {
             activeJd={activeJd}
             targetTrack={state.targetTrack}
             settings={state.settings}
+            skillContext={skillContext}
+            onOpenKnowledgeBase={() => setKbOpen(true)}
             coachMode={state.coachMode}
             onSetCoachMode={(mode) => dispatch({ type: 'SET_COACH_MODE', mode })}
             coachThreads={state.coachThreads}
@@ -294,6 +322,23 @@ export default function App() {
           />
         )}
       </main>
+
+      <KnowledgeBaseModal
+        open={kbOpen}
+        onClose={() => setKbOpen(false)}
+        settings={state.settings}
+        customSkills={state.customSkills}
+        pinnedSkillIds={state.pinnedSkillIds}
+        disabledSkillIds={state.disabledSkillIds}
+        onUpsertCustomSkill={(skill) => dispatch({ type: 'UPSERT_CUSTOM_SKILL', skill })}
+        onRemoveCustomSkill={(skillId) => dispatch({ type: 'REMOVE_CUSTOM_SKILL', skillId })}
+        onRemoveCustomTopic={(skillId, topicId) =>
+          dispatch({ type: 'REMOVE_CUSTOM_SKILL_TOPIC', skillId, topicId })
+        }
+        onTogglePinSkill={(skillId) => dispatch({ type: 'TOGGLE_PIN_SKILL', skillId })}
+        onToggleDisableSkill={(skillId) => dispatch({ type: 'TOGGLE_DISABLE_SKILL', skillId })}
+        onNotify={notify}
+      />
 
       <SettingsModal
         open={settingsOpen}

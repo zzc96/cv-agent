@@ -4,6 +4,7 @@ import { DEFAULT_LLM_SETTINGS } from '../domain/tracks';
 import type {
   CoachMessage,
   CoachMode,
+  FrameworkSkill,
   InterviewQA,
   JobDescription,
   LlmSettings,
@@ -67,6 +68,11 @@ export type WorkspaceAction =
   | { type: 'SET_COACH_MODE'; mode: CoachMode }
   | { type: 'APPEND_COACH_MESSAGE'; threadKey: string; message: CoachMessage }
   | { type: 'CLEAR_COACH_THREAD'; threadKey: string }
+  | { type: 'UPSERT_CUSTOM_SKILL'; skill: FrameworkSkill }
+  | { type: 'REMOVE_CUSTOM_SKILL'; skillId: string }
+  | { type: 'REMOVE_CUSTOM_SKILL_TOPIC'; skillId: string; topicId: string }
+  | { type: 'TOGGLE_PIN_SKILL'; skillId: string }
+  | { type: 'TOGGLE_DISABLE_SKILL'; skillId: string }
   | { type: 'LOAD_DEMO' }
   | { type: 'IMPORT_WORKSPACE'; state: WorkspaceState }
   | { type: 'RESET_WORKSPACE' };
@@ -85,6 +91,9 @@ export function createInitialState(): WorkspaceState {
     tailoredDiff: null,
     coachMode: 'explain',
     coachThreads: {},
+    customSkills: [],
+    pinnedSkillIds: [],
+    disabledSkillIds: [],
   };
 }
 
@@ -343,6 +352,9 @@ export function createDemoState(): WorkspaceState {
     tailoredDiff,
     coachMode: 'explain',
     coachThreads: {},
+    customSkills: [],
+    pinnedSkillIds: [],
+    disabledSkillIds: [],
   };
 }
 
@@ -585,11 +597,88 @@ export function workspaceReducer(
       };
     }
 
+    case 'UPSERT_CUSTOM_SKILL': {
+      const incoming = action.skill;
+      const existingIdx = state.customSkills.findIndex((s) => s.id === incoming.id);
+      if (existingIdx === -1) {
+        return {
+          ...state,
+          customSkills: [...state.customSkills, incoming],
+        };
+      }
+      const existing = state.customSkills[existingIdx];
+      const existingTopicMap = new Map(existing.topics.map((t) => [t.id, t]));
+      for (const topic of incoming.topics) {
+        existingTopicMap.set(topic.id, topic);
+      }
+      const merged: FrameworkSkill = {
+        ...existing,
+        ...incoming,
+        aliases: Array.from(new Set([...existing.aliases, ...incoming.aliases])),
+        topics: Array.from(existingTopicMap.values()),
+      };
+      const next = [...state.customSkills];
+      next[existingIdx] = merged;
+      return {
+        ...state,
+        customSkills: next,
+      };
+    }
+
+    case 'REMOVE_CUSTOM_SKILL':
+      return {
+        ...state,
+        customSkills: state.customSkills.filter((s) => s.id !== action.skillId),
+        pinnedSkillIds: state.pinnedSkillIds.filter((id) => id !== action.skillId),
+        disabledSkillIds: state.disabledSkillIds.filter((id) => id !== action.skillId),
+      };
+
+    case 'REMOVE_CUSTOM_SKILL_TOPIC':
+      return {
+        ...state,
+        customSkills: state.customSkills
+          .map((skill) =>
+            skill.id === action.skillId
+              ? { ...skill, topics: skill.topics.filter((t) => t.id !== action.topicId) }
+              : skill,
+          )
+          .filter((skill) => skill.topics.length > 0),
+      };
+
+    case 'TOGGLE_PIN_SKILL': {
+      const isPinned = state.pinnedSkillIds.includes(action.skillId);
+      return {
+        ...state,
+        pinnedSkillIds: isPinned
+          ? state.pinnedSkillIds.filter((id) => id !== action.skillId)
+          : [...state.pinnedSkillIds, action.skillId],
+        disabledSkillIds: isPinned
+          ? state.disabledSkillIds
+          : state.disabledSkillIds.filter((id) => id !== action.skillId),
+      };
+    }
+
+    case 'TOGGLE_DISABLE_SKILL': {
+      const isDisabled = state.disabledSkillIds.includes(action.skillId);
+      return {
+        ...state,
+        disabledSkillIds: isDisabled
+          ? state.disabledSkillIds.filter((id) => id !== action.skillId)
+          : [...state.disabledSkillIds, action.skillId],
+        pinnedSkillIds: isDisabled
+          ? state.pinnedSkillIds
+          : state.pinnedSkillIds.filter((id) => id !== action.skillId),
+      };
+    }
+
     case 'LOAD_DEMO': {
       const demo = createDemoState();
       return {
         ...demo,
         settings: { ...state.settings },
+        customSkills: state.customSkills,
+        pinnedSkillIds: state.pinnedSkillIds,
+        disabledSkillIds: state.disabledSkillIds,
       };
     }
 
@@ -599,6 +688,11 @@ export function workspaceReducer(
         ...base,
         ...action.state,
         layoutProfile: normalizeLayoutProfile(action.state.layoutProfile),
+        customSkills: Array.isArray(action.state.customSkills) ? action.state.customSkills : [],
+        pinnedSkillIds: Array.isArray(action.state.pinnedSkillIds) ? action.state.pinnedSkillIds : [],
+        disabledSkillIds: Array.isArray(action.state.disabledSkillIds)
+          ? action.state.disabledSkillIds
+          : [],
         settings: {
           ...base.settings,
           ...action.state.settings,
@@ -642,6 +736,9 @@ export function loadWorkspaceState(): WorkspaceState {
       projects: Array.isArray(parsed.projects) ? parsed.projects : [],
       coachThreads:
         parsed.coachThreads && typeof parsed.coachThreads === 'object' ? parsed.coachThreads : {},
+      customSkills: Array.isArray(parsed.customSkills) ? parsed.customSkills : [],
+      pinnedSkillIds: Array.isArray(parsed.pinnedSkillIds) ? parsed.pinnedSkillIds : [],
+      disabledSkillIds: Array.isArray(parsed.disabledSkillIds) ? parsed.disabledSkillIds : [],
     };
   } catch {
     return fallback;

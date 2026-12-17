@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   ChevronDown,
   ChevronUp,
   ClipboardCopy,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { CoachMarkdown } from './CoachMarkdown';
 import { detectMentionedFrameworks } from '../domain/depthRubric';
+import { retrieveFrameworkSkillContext } from '../domain/frameworkSkills';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   CoachMessage,
@@ -31,6 +33,7 @@ import type {
 import {
   askInterviewCoachWithLlm,
   generateInterviewQAsWithLlm,
+  type FrameworkSkillContextInput,
 } from '../services/agentWorkflows';
 
 interface InterviewCoachStepProps {
@@ -41,6 +44,8 @@ interface InterviewCoachStepProps {
   activeJd: JobDescription | null;
   targetTrack: TargetTrackId;
   settings: LlmSettings;
+  skillContext: FrameworkSkillContextInput;
+  onOpenKnowledgeBase: () => void;
   coachMode: CoachMode;
   onSetCoachMode: (mode: CoachMode) => void;
   coachThreads: Record<string, CoachMessage[]>;
@@ -89,6 +94,8 @@ export function InterviewCoachStep({
   activeJd,
   targetTrack,
   settings,
+  skillContext,
+  onOpenKnowledgeBase,
   coachMode,
   onSetCoachMode,
   coachThreads,
@@ -116,6 +123,18 @@ export function InterviewCoachStep({
   const threadKey = activeProject ? activeProject.id : OVERALL_THREAD_KEY;
   const messages = coachThreads[threadKey] ?? [];
   const trackSpec = TRACK_REGISTRY[targetTrack];
+
+  const matchedSkillContext = useMemo(
+    () =>
+      retrieveFrameworkSkillContext({
+        skills: skillContext.skills,
+        pinnedSkillIds: skillContext.pinnedSkillIds,
+        disabledSkillIds: skillContext.disabledSkillIds,
+        jd: activeJd,
+        project: activeProject,
+      }),
+    [skillContext, activeJd, activeProject],
+  );
 
   const jdSkillTargets = useMemo(() => {
     if (!activeJd) return [];
@@ -182,6 +201,7 @@ export function InterviewCoachStep({
         track: targetTrack,
         jd: activeJd,
         count: 5,
+        skillContext,
       });
       onSetProjectQAs(activeProject.id, qas);
       if (qas[0]) {
@@ -235,6 +255,7 @@ export function InterviewCoachStep({
         mode: effectiveMode,
         history: historySnapshot,
         userMessage: trimmed,
+        skillContext,
         signal: controller.signal,
         onDelta: (_delta, accumulated) => {
           setStreamingContent(accumulated);
@@ -683,6 +704,25 @@ export function InterviewCoachStep({
                 JD：{activeJd.title}
               </span>
             )}
+            <button
+              type="button"
+              onClick={onOpenKnowledgeBase}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors ${
+                matchedSkillContext.matches.length > 0
+                  ? 'border border-[#0f766e]/25 bg-[#0f766e]/10 text-[#0f766e] hover:bg-[#0f766e]/15'
+                  : 'border border-dashed border-[#d6d3cd] bg-white text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+              }`}
+              title="点击管理官方框架知识库与官网 Docs 抓取"
+            >
+              <BookOpen className="h-3 w-3 shrink-0" />
+              <span>
+                {matchedSkillContext.matches.length > 0
+                  ? `知识库：${matchedSkillContext.matches
+                      .map((m) => `${m.skill.name}(${m.topics.length}篇)`)
+                      .join(' · ')}`
+                  : '+ 挂载知识库 Skill'}
+              </span>
+            </button>
           </div>
         </div>
 

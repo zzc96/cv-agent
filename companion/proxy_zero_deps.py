@@ -52,6 +52,53 @@ class _TextExtractor(HTMLParser):
         self.chunks.append(text)
 
 
+class _DocTextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self._skip = 0
+        self._in_title = False
+        self.title = ""
+        self.chunks = []
+
+    def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        if t in ("script", "style", "noscript", "nav", "header", "footer", "aside", "svg"):
+            self._skip += 1
+        elif t == "title":
+            self._in_title = True
+        elif self._skip == 0 and t in ("h1", "h2", "h3", "h4", "p", "li", "pre", "tr"):
+            prefix = "\n## " if t in ("h1", "h2") else "\n### " if t in ("h3", "h4") else "\n"
+            self.chunks.append(prefix)
+
+    def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in ("script", "style", "noscript", "nav", "header", "footer", "aside", "svg") and self._skip > 0:
+            self._skip -= 1
+        elif t == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._skip > 0:
+            return
+        if self._in_title and not self.title:
+            cleaned = data.strip()
+            if cleaned:
+                self.title = cleaned
+            return
+        text = data.strip()
+        if text:
+            self.chunks.append(text + " ")
+
+
+def _normalize_doc_url(url):
+    cleaned = _validate_http_url(url)
+    match = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", cleaned)
+    if match:
+        owner, repo, ref, path = match.groups()
+        return "https://raw.githubusercontent.com/%s/%s/%s/%s" % (owner, repo, ref, path)
+    return cleaned
+
+
 def _validate_http_url(url):
     cleaned = (url or "").strip()
     parsed = urllib.parse.urlparse(cleaned)
@@ -139,6 +186,9 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/llm/models":
             self._handle_llm_models(data)
+            return
+        if path == "/api/docs/fetch":
+            self._handle_fetch_docs(data)
             return
         if path == "/api/jd/fetch-url":
             self._handle_fetch_jd(data)
@@ -359,6 +409,101 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
                 "location": "",
                 "raw_text": text[:12000],
                 "blocked_reason": None,
+            },
+        )
+
+
+    def _handle_fetch_docs(self, data):
+        raw_url = str(data.get("url", "") or "").strip()
+        try:
+            original_url = _validate_http_url(raw_url)
+            resolved_url = _normalize_doc_url(original_url)
+        except ValueError as exc:
+            self._send_json(400, {"detail": str(exc)})
+            return
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "text/html,text/plain,text/markdown,*/*;q=0.8",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        }
+        req = urllib.request.Request(resolved_url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                content_type = resp.headers.get("Content-Type") or "text/plain"
+                final_url = resp.geturl() or resolved_url
+                raw_body = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            self._send_json(
+                200,
+                {
+                    "ok": False,
+                    "url": original_url,
+                    "resolved_url": resolved_url,
+                    "title": "",
+                    "content": "",
+                    "content_type": "text/plain",
+                    "truncated": False,
+                    "error": "目标文档返回 HTTP %s" % exc.code,
+                },
+            )
+            return
+        except Exception as exc:
+            self._send_json(
+                200,
+                {
+                    "ok": False,
+                    "url": original_url,
+                    "resolved_url": resolved_url,
+                    "title": "",
+                    "content": "",
+                    "content_type": "text/plain",
+                    "truncated": False,
+                    "error": "抓取官方文档失败：%s" % exc,
+                },
+            )
+            return
+
+        is_html = "text/html" in content_type.lower() or raw_body.lstrip()[:64].lower().startswith(("<!doctype html", "<html"))
+        if is_html:
+            extractor = _DocTextExtractor()
+            extractor.feed(raw_body)
+            title = extractor.title or urllib.parse.urlparse(original_url).netloc
+            text = re.sub(r"[ \t]+", " ", "".join(extractor.chunks))
+            text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        else:
+            md_heading = re.search(r"^#\s+(.+)$", raw_body, re.M)
+            title = md_heading.group(1).strip() if md_heading else (urllib.parse.urlparse(original_url).path.rsplit("/", 1)[-1] or "官方文档")
+            text = raw_body.strip()
+
+        if not text:
+            self._send_json(
+                200,
+                {
+                    "ok": False,
+                    "url": original_url,
+                    "resolved_url": final_url,
+                    "title": title,
+                    "content": "",
+                    "content_type": content_type,
+                    "truncated": False,
+                    "error": "未能从该页面提取到有效正文内容，请改用 GitHub 源码/Markdown 链接或手动粘贴正文。",
+                },
+            )
+            return
+
+        max_chars = 18000
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "url": original_url,
+                "resolved_url": final_url,
+                "title": title,
+                "content": text[:max_chars],
+                "content_type": content_type,
+                "truncated": len(text) > max_chars,
+                "error": None,
             },
         )
 

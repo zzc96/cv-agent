@@ -217,6 +217,30 @@ export interface ResumeLayoutProfile {
   detectedNotes: string[];
 }
 
+export interface FrameworkKnowledgeTopic {
+  id: string;
+  title: string;
+  keywords: string[];
+  sourceUrl: string;
+  internalsSummary: string;
+  codeOrConfigAnchors: string[];
+  resumeAngles: string[];
+  interviewProbes: string[];
+}
+
+export interface FrameworkSkill {
+  id: string;
+  name: string;
+  source: 'builtin' | 'custom';
+  versionNote: string;
+  docsHomeUrl: string;
+  repoUrl: string;
+  aliases: string[];
+  description: string;
+  lastSyncedAt: string;
+  topics: FrameworkKnowledgeTopic[];
+}
+
 export interface WorkspaceState {
   version: number;
   activeStep: WorkspaceStep;
@@ -230,4 +254,7 @@ export interface WorkspaceState {
   tailoredDiff: TailoredSummaryDiff | null;
   coachMode: CoachMode;
   coachThreads: Record<string, CoachMessage[]>;
+  customSkills: FrameworkSkill[];
+  pinnedSkillIds: string[];
+  disabledSkillIds: string[];
 }

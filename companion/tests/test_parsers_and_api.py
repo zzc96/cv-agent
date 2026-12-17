@@ -588,4 +588,141 @@ def test_zero_deps_proxy_end_to_end() -> None:
         upstream.server_close()
 
 
+def test_docs_fetch_url_normalization_and_html_extraction() -> None:
+    rewritten = companion_app.normalize_doc_url(
+        "https://github.com/infiniflow/ragflow/blob/main/internal/service/nlp/reranker.go"
+    )
+    assert (
+        rewritten
+        == "https://raw.githubusercontent.com/infiniflow/ragflow/main/internal/service/nlp/reranker.go"
+    )
+
+    sample_doc_html = """
+    <!doctype html>
+    <html>
+      <head>
+        <title>Hybrid Search | RAGFlow Docs</title>
+        <script>console.log("ignore");</script>
+      </head>
+      <body>
+        <nav><a href="/">Home</a></nav>
+        <main>
+          <h1>Hybrid Search and Rerank</h1>
+          <p>RAGFlow combines weighted keyword similarity and vector cosine similarity using 0.7 * tsim + 0.3 * vsim.</p>
+          <pre>sim = 0.7 * tsim + 0.3 * vsim + pagerank</pre>
+        </main>
+        <footer>Copyright</footer>
+      </body>
+    </html>
+    """
+    title, extracted = companion_app.extract_doc_text(
+        sample_doc_html, "text/html; charset=utf-8", "https://ragflow.io/docs/hybrid_search"
+    )
+    assert title == "Hybrid Search | RAGFlow Docs"
+    assert "Hybrid Search and Rerank" in extracted
+    assert "0.7 * tsim + 0.3 * vsim" in extracted
+    assert 'console.log("ignore")' not in extracted
+    assert "Copyright" not in extracted
+
+
+def test_docs_fetch_endpoint_handles_html_and_github_blob(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_urls.append(str(request.url))
+        if "raw.githubusercontent.com" in str(request.url):
+            return httpx.Response(
+                200,
+                text="package nlp\n// NormalizeRerankScores preserves [0,1] logits\n",
+                headers={"Content-Type": "text/plain; charset=utf-8"},
+                request=request,
+            )
+        return httpx.Response(
+            200,
+            text=(
+                "<html><head><title>DeepDoc Pipeline</title></head>"
+                "<body><article><h1>DeepDoc</h1><p>ONNX Runtime YOLOv10 layout and table structure recognition pipeline for PDF parsing.</p></article></body></html>"
+            ),
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            request=request,
+        )
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", _make_mock_async_client(handler))
+    client = TestClient(companion_app.app)
+
+    gh_resp = client.post(
+        "/api/docs/fetch",
+        json={"url": "https://github.com/infiniflow/ragflow/blob/main/internal/service/nlp/reranker.go"},
+    )
+    assert gh_resp.status_code == 200
+    gh_data = gh_resp.json()
+    assert gh_data["ok"] is True
+    assert gh_data["resolved_url"] == "https://raw.githubusercontent.com/infiniflow/ragflow/main/internal/service/nlp/reranker.go"
+    assert "NormalizeRerankScores" in gh_data["content"]
+
+    doc_resp = client.post(
+        "/api/docs/fetch",
+        json={"url": "https://ragflow.io/docs/deepdoc"},
+    )
+    assert doc_resp.status_code == 200
+    doc_data = doc_resp.json()
+    assert doc_data["ok"] is True
+    assert doc_data["title"] == "DeepDoc Pipeline"
+    assert "YOLOv10" in doc_data["content"]
+    assert captured_urls[0].startswith("https://raw.githubusercontent.com/")
+
+
+def test_zero_deps_proxy_docs_fetch_end_to_end() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import proxy_zero_deps
+
+    assert (
+        proxy_zero_deps._normalize_doc_url(
+            "https://github.com/infiniflow/ragflow/blob/main/internal/agent/canvas/scheduler.go"
+        )
+        == "https://raw.githubusercontent.com/infiniflow/ragflow/main/internal/agent/canvas/scheduler.go"
+    )
+
+    class FakeDocsServer(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: object) -> None:
+            return
+
+        def do_GET(self) -> None:
+            html = (
+                "<!doctype html><html><head><title>Eino Workflow</title></head>"
+                "<body><nav>Sidebar</nav><main><h1>Canvas Scheduler</h1>"
+                "<p>Compiles canvas DSL directly into CloudWeGo Eino compose.Workflow.</p>"
+                "</main></body></html>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+
+    docs_srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeDocsServer)
+    proxy_srv = ThreadingHTTPServer(("127.0.0.1", 0), proxy_zero_deps.CompanionProxyHandler)
+    threading.Thread(target=docs_srv.serve_forever, daemon=True).start()
+    threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+
+    try:
+        doc_url = f"http://127.0.0.1:{docs_srv.server_address[1]}/docs/eino"
+        proxy_base = f"http://127.0.0.1:{proxy_srv.server_address[1]}"
+        resp = httpx.post(f"{proxy_base}/api/docs/fetch", json={"url": doc_url})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["ok"] is True
+        assert data["title"] == "Eino Workflow"
+        assert "compose.Workflow" in data["content"]
+        assert "Sidebar" not in data["content"]
+    finally:
+        proxy_srv.shutdown()
+        docs_srv.shutdown()
+        proxy_srv.server_close()
+        docs_srv.server_close()
+
+
+
 

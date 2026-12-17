@@ -1,13 +1,14 @@
 # cv-agent 本地伴侣服务（可选）
 
-当你在 GitHub Pages 等静态页面使用 `cv-agent` 时，本服务运行在你的本机，用于提供两项可选能力：
+当你在 GitHub Pages 等静态页面使用 `cv-agent` 时，本服务运行在你的本机，用于提供三项可选能力：
 
 1. **本地 LLM 流式代理（`/api/llm/proxy` 与 `/api/llm/models`）**：转发 OpenAI 兼容的 `/chat/completions`（含 `stream: true` SSE 逐字流式透传）与 `/models` 请求，解决浏览器直接请求部分 API（或本机 Magpie / Ollama）时的 CORS 与 Private Network Access 拦截问题。
 2. **职位 JD 采集（`/api/jd/fetch-url` 与 `/api/jd/browser/*`）**：支持直接拉取公开职位页，或在遇到登录/验证拦截时打开本机可见的 Chromium 窗口，由你自行登录 Boss直聘、智联招聘、前程无忧、拉勾或猎聘后一键读取当前页面 JD。
+3. **框架官方文档与源码拉取（`/api/docs/fetch`）**：自动将 GitHub `blob` 链接改写为 `raw.githubusercontent.com` 原文拉取，并清洗 `ragflow.io/docs/*` 等 HTML 官网文档的导航与脚本噪声，供「技术知识库 / Skills」一键提炼底层原理卡片。
 
 ## 快速启动：零依赖轻量代理（推荐，兼容 Python 3.7+）
 
-如果只需要 **本机 Magpie / Ollama 跨域代理、SSE 流式转发与公开 URL 拉取**，无需安装任何第三方依赖，直接运行标准库代理即可：
+如果只需要 **本机 Magpie / Ollama 跨域代理、SSE 流式转发、公开 URL 拉取与官网 Docs 抓取**，无需安装任何第三方依赖，直接运行标准库代理即可：
 
 ```bash
 cd companion

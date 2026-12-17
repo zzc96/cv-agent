@@ -1,10 +1,16 @@
 import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domain/depthRubric';
+import {
+  BUILTIN_FRAMEWORK_SKILLS,
+  retrieveFrameworkSkillContext,
+} from '../domain/frameworkSkills';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   AuditRecommendation,
   CoachMessage,
   CoachMode,
   EducationEntry,
+  FrameworkKnowledgeTopic,
+  FrameworkSkill,
   InterviewCategory,
   InterviewQA,
   JobDescription,
@@ -24,6 +30,33 @@ import {
   chatCompletionStream,
   type ChatMessage,
 } from './llmClient';
+
+export interface FrameworkSkillContextInput {
+  skills: FrameworkSkill[];
+  pinnedSkillIds: string[];
+  disabledSkillIds: string[];
+}
+
+function buildFrameworkSkillPromptBlock(
+  skillContext: FrameworkSkillContextInput | undefined,
+  jd: JobDescription | null,
+  project?: Pick<ProjectItem, 'name' | 'userHint' | 'originalText' | 'optimizedDraft'> | null,
+  queryText = '',
+): string {
+  const ctx = skillContext ?? {
+    skills: BUILTIN_FRAMEWORK_SKILLS,
+    pinnedSkillIds: [],
+    disabledSkillIds: [],
+  };
+  return retrieveFrameworkSkillContext({
+    skills: ctx.skills,
+    pinnedSkillIds: ctx.pinnedSkillIds,
+    disabledSkillIds: ctx.disabledSkillIds,
+    jd,
+    project,
+    queryText,
+  }).promptBlock;
+}
 
 const VALID_TRACKS = new Set<TargetTrackId>(['ml_dm', 'nlp', 'agent', 'llm_app']);
 const VALID_RECOMMENDATIONS = new Set<AuditRecommendation>(['keep', 'rewrite', 'drop_candidate']);
@@ -458,11 +491,17 @@ export async function expandProjectWithLlm(
     resume: ResumeDoc | null;
     jd: JobDescription | null;
     conciseness?: ProjectConcisenessMode;
+    skillContext?: FrameworkSkillContextInput;
   },
 ): Promise<ProjectStructuredDraft> {
   const mode: ProjectConcisenessMode = params.conciseness ?? 'standard';
   const isNameOnly = params.project.source === 'added_by_name' && !params.project.originalText.trim();
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
+  const skillPromptBlock = buildFrameworkSkillPromptBlock(
+    params.skillContext,
+    params.jd,
+    params.project,
+  );
 
   const messages: ChatMessage[] = [
     {
@@ -472,12 +511,13 @@ export async function expandProjectWithLlm(
         buildTrackGuardrails(params.track),
         '',
         depthGuidance.promptBlock,
+        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
         '',
         DEPTH_CONTRAST_EXAMPLE,
         '',
         isNameOnly
-          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明）。请结合候选人技术栈与目标 JD 要求，挑选最贴合本项目的 2-3 个核心技术柱（例如 RAG 切片与检索调权、具体 Agent 框架的状态编排与工具治理、或 PEFT/LoRA 微调与推理部署）写透底层实现与权衡，拒绝把 5-6 个概念浅浅过一遍。凡未提供的量化数字，在正文用简短 [待核实] 占位，并将核对口径写入 metricsToVerify。'
-          : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；把原文偏泛化的表述升级为能经得起 3 轮深挖的具体框架机制与工程取舍，缺失的量化指标用简短 [待核实] 标注。',
+          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明）。请结合候选人技术栈、目标 JD 与已挂载的官方框架技术知识库，挑选最贴合本项目的 2-3 个核心技术柱写透底层实现与权衡，拒绝把 5-6 个概念浅浅过一遍。凡未提供的量化数字，在正文用简短 [待核实] 占位，并将核对口径写入 metricsToVerify。'
+          : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；结合已挂载的官方框架知识库把原文偏泛化的表述升级为能经得起 3 轮深挖的具体框架机制与工程取舍，缺失的量化指标用简短 [待核实] 标注。',
         ...buildConcisenessRules(mode),
       ].join('\n'),
     },
@@ -529,9 +569,16 @@ export async function deepenProjectDraftWithLlm(
     resume: ResumeDoc | null;
     jd: JobDescription | null;
     draft: ProjectStructuredDraft;
+    skillContext?: FrameworkSkillContextInput;
   },
 ): Promise<ProjectStructuredDraft> {
-  const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
+  const projectWithDraft = { ...params.project, optimizedDraft: params.draft };
+  const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, projectWithDraft);
+  const skillPromptBlock = buildFrameworkSkillPromptBlock(
+    params.skillContext,
+    params.jd,
+    projectWithDraft,
+  );
 
   const messages: ChatMessage[] = [
     {
@@ -541,11 +588,12 @@ export async function deepenProjectDraftWithLlm(
         buildTrackGuardrails(params.track),
         '',
         depthGuidance.promptBlock,
+        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
         '',
         DEPTH_CONTRAST_EXAMPLE,
         '',
         '深度重构硬性要求：',
-        '1. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 显式提到的框架与能力。',
+        '1. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 与已挂载官方框架知识库中的真实机制。',
         '2. 聚焦 2-3 个最核心的技术点往深写透，删去泛泛而谈的边角功能描述，不靠堆概念充数。',
         '3. 将 techStack 中所有宽泛类别名（向量数据库、大模型、RAG、Agent、缓存等）替换为具体工程组件名（5-8 项）。',
         '4. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「基线对比下的结果变化 + [待核实]」句式。',
@@ -723,11 +771,17 @@ export async function generateInterviewQAsWithLlm(
     track: TargetTrackId;
     jd: JobDescription | null;
     count?: number;
+    skillContext?: FrameworkSkillContextInput;
   },
 ): Promise<InterviewQA[]> {
   const count = Math.max(4, Math.min(6, params.count ?? 5));
   const spec = TRACK_REGISTRY[params.track];
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
+  const skillPromptBlock = buildFrameworkSkillPromptBlock(
+    params.skillContext,
+    params.jd,
+    params.project,
+  );
 
   const projectDetail = params.project.optimizedDraft
     ? JSON.stringify(params.project.optimizedDraft, null, 2)
@@ -737,10 +791,11 @@ export async function generateInterviewQAsWithLlm(
     {
       role: 'system',
       content: [
-        '你是一线互联网/AI 公司资深技术面试官，擅长顺着候选人简历里的具体框架与底层机制进行连续 3 轮深挖。',
+        '你是一线互联网/AI 公司资深技术面试官，擅长顺着候选人简历里的具体框架与底层源码机制进行连续 3 轮深挖。',
         buildTrackGuardrails(params.track),
         '',
         depthGuidance.promptBlock,
+        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
         '',
         `该方向常见高频深挖主题：\n- ${spec.interviewThemes.join('\n- ')}`,
         `请针对该项目生成 ${count} 道高含金量面试问答，覆盖以下四类维度（每类至少 1 题）：`,
@@ -749,7 +804,7 @@ export async function generateInterviewQAsWithLlm(
         '- evaluation_badcase（评测口径、指标归因与典型 Badcase 排查）',
         '- algorithm_internals（核心算法/模型/检索/编排原理与源码级细节）',
         '出题与作答硬要求：',
-        '1. 问题必须紧扣该项目实际用到的具体框架、数据结构、召回/重排/微调策略或边界条件，拒绝泛泛的八股文式提问。',
+        '1. 问题必须紧扣该项目实际用到的具体框架、源码公式/权重、数据结构、召回/重排/微调策略或边界条件，拒绝泛泛的八股文式提问。',
         '2. spokenAnswer 必须是自然、第一人称、面试现场 1.5-2 分钟就能讲清楚的中文口语示范，既讲清底层原理与真实取舍，又避免照念书面黑话。',
         '3. followUpQuestions 必须写成顺着上一问继续往底层追问的具体尖锐问题，方便候选人逐条点击演练。',
         '只返回合法 JSON 对象：',
@@ -826,12 +881,19 @@ export async function askInterviewCoachWithLlm(
     mode: CoachMode;
     history: CoachMessage[];
     userMessage: string;
+    skillContext?: FrameworkSkillContextInput;
     onDelta?: (delta: string, accumulated: string) => void;
     onStreamFallback?: (reason: 'outdated_proxy' | 'upstream_non_streaming') => void;
     signal?: AbortSignal;
   },
 ): Promise<string> {
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
+  const skillPromptBlock = buildFrameworkSkillPromptBlock(
+    params.skillContext,
+    params.jd,
+    params.project,
+    params.userMessage,
+  );
   const projectBlock = params.project
     ? [
         `当前聚焦项目：${params.project.name}（${params.project.role || '核心研发'}）`,
@@ -844,16 +906,16 @@ export async function askInterviewCoachWithLlm(
   const rolePrompt =
     params.mode === 'explain'
       ? [
-          '你是一位务实、能把框架底层原理讲透的资深 AI/算法工程面试导师（答疑与口语化打磨模式）。',
-          '请直接回答候选人关于项目细节、框架内部机制、算法/检索权重调优、指标口径或架构取舍的疑问，或帮其把书面内容改写成自然、2 分钟内能讲清且不堆砌黑话的中文口语表述。',
-          '请使用清晰简洁的 Markdown 分层输出（标题、要点列表、加粗关键词、必要时用伪代码/数据流或表格对比），并在合适时给出“面试官最可能顺着追问什么”的提醒。',
+          '你是一位务实、能把框架官方文档与源码级底层原理讲透的资深 AI/算法工程面试导师（答疑与口语化打磨模式）。',
+          '请直接回答候选人关于项目细节、框架内部机制、公式/权重调优、源码执行链路、指标口径或架构取舍的疑问，或帮其把书面内容改写成自然、2 分钟内能讲清且不堆砌黑话的中文口语表述。',
+          '请使用清晰简洁的 Markdown 分层输出（标题、要点列表、加粗关键词、必要时用伪代码/公式/数据流或表格对比），并在合适时给出“面试官最可能顺着追问什么”的提醒。',
         ].join('\n')
       : [
           '你是一位真实、严格的一线大厂资深技术面试官（模拟追问模式）。',
           '规则：',
           '1. 若候选人刚回答了上一题，先用 3-4 行 Markdown 要点给出直白且可执行的点评（指出亮点、含糊处、容易被扣分的底层漏洞，并给一句更好的表达示范）。',
-          '2. 然后只提出【1 个】紧贴当前项目框架底层机制与工程边界的尖锐追问，切忌一次抛出一堆问题。',
-          '3. 追问聚焦真实数据结构、参数权衡、失败案例、指标口径与方案对比，不要客套敷衍。',
+          '2. 然后只提出【1 个】紧贴当前项目框架底层机制与源码边界的尖锐追问，切忌一次抛出一堆问题。',
+          '3. 追问聚焦真实数据结构、公式权重、失败案例、指标口径与方案对比，不要客套敷衍。',
         ].join('\n');
 
   const systemContent = [
@@ -862,6 +924,7 @@ export async function askInterviewCoachWithLlm(
     buildTrackGuardrails(params.track),
     '',
     depthGuidance.promptBlock,
+    ...(skillPromptBlock ? ['', skillPromptBlock] : []),
     '',
     formatResumeContext(params.resume),
     '',
@@ -895,4 +958,76 @@ export async function askInterviewCoachWithLlm(
     temperature,
     signal: params.signal,
   });
+}
+
+function isRawDistilledTopic(val: unknown): val is Record<string, unknown> {
+  return (
+    isRecord(val) &&
+    typeof val.title === 'string' &&
+    typeof val.internalsSummary === 'string'
+  );
+}
+
+export async function distillFrameworkDocToTopicWithLlm(
+  settings: LlmSettings,
+  params: {
+    frameworkName: string;
+    sourceUrl: string;
+    rawContent: string;
+    focusHint?: string;
+  },
+): Promise<FrameworkKnowledgeTopic> {
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一名精通源码分析与系统架构的技术调研专家。你的任务是将一段框架官方文档或仓库源码，提炼为一份达到资深工程师源码调研报告深度的结构化「技术原理 Skill 卡片」，供后续简历项目深化与面试深挖直接引用。',
+        '硬性质量标准：',
+        '1. 严格忠实于给定文档/源码内容，严禁脑补未出现的参数名、公式或模块路径。',
+        '2. 必须尽可能提取源码/文档中的精确细节：具体公式与权重系数（如 boost 权重、阈值、衰减/归一化规则）、Step-by-Step 执行步骤、核心类/函数/配置文件名、边界条件与降级兜底逻辑。',
+        '3. 禁止写成“提供高效检索、支持多种解析方式”这类产品宣传简介。',
+        '4. resumeAngles 给出 1-2 条不浮夸、可直接参考的工程简历落点写法；interviewProbes 给出 2 道一线面试官会顺着这段原理连环深挖的尖锐问题。',
+        '请只返回合法 JSON 对象：',
+        '{',
+        '  "title": "精准的中文专题标题（含核心机制名，12-30 字）",',
+        '  "keywords": ["用于检索触发的中英文关键词 6-12 个"],',
+        '  "internalsSummary": "高密度源码/官方文档底层机制说明（220-450 字，按 1) 2) 3) 分点写清公式、默认参数、数据结构、步骤与边界权衡）",',
+        '  "codeOrConfigAnchors": ["3-6 条精确的文件路径 / 函数名 / 配置参数 / 公式锚点"],',
+        '  "resumeAngles": ["1-2 条可直接参考的简历工程化表述角度"],',
+        '  "interviewProbes": ["2 道直击底层原理的高频面试深挖题"]',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `目标框架：${params.frameworkName}`,
+        params.sourceUrl ? `文档/源码链接：${params.sourceUrl}` : '',
+        params.focusHint ? `用户关注重点：${params.focusHint}` : '',
+        '',
+        `原始官方文档 / 源码内容：\n${params.rawContent.slice(0, 16000)}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(
+    settings,
+    messages,
+    isRawDistilledTopic,
+    '官方文档/源码 Skill 提炼',
+    { temperature: 0.2 },
+  );
+
+  return {
+    id: makeId('topic', 1),
+    title: asString(parsed.title, `${params.frameworkName} 核心机制`),
+    keywords: asStringArray(parsed.keywords).slice(0, 14),
+    sourceUrl: params.sourceUrl.trim(),
+    internalsSummary: asString(parsed.internalsSummary),
+    codeOrConfigAnchors: asStringArray(parsed.codeOrConfigAnchors).slice(0, 8),
+    resumeAngles: asStringArray(parsed.resumeAngles).slice(0, 3),
+    interviewProbes: asStringArray(parsed.interviewProbes).slice(0, 4),
+  };
 }

@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Briefcase,
   CheckCircle2,
   ExternalLink,
@@ -25,6 +26,9 @@ interface TopBarProps {
   checkingCompanion: boolean;
   onRefreshCompanion: () => void;
   onLoadDemo: () => void;
+  onOpenKnowledgeBase: () => void;
+  pinnedSkillCount: number;
+  totalSkillTopicsCount: number;
   onOpenSettings: () => void;
   llmConfigured: boolean;
   magpieWebUrl: string;
@@ -55,6 +59,9 @@ export function TopBar({
   checkingCompanion,
   onRefreshCompanion,
   onLoadDemo,
+  onOpenKnowledgeBase,
+  pinnedSkillCount,
+  totalSkillTopicsCount,
   onOpenSettings,
   llmConfigured,
   magpieWebUrl,
@@ -146,11 +153,28 @@ export function TopBar({
 
             <button
               type="button"
+              onClick={onOpenKnowledgeBase}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                pinnedSkillCount > 0
+                  ? 'border-[#0f766e] bg-[#0f766e]/10 text-[#0f766e]'
+                  : 'border-[#e5e5e0] bg-white text-[#171717] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+              }`}
+              title={`管理官方框架技术知识库 Skills（当前共 ${totalSkillTopicsCount} 篇源码/文档原理，已固定挂载 ${pinnedSkillCount} 个）`}
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[#0f766e]" />
+              <span>技术知识库</span>
+              <span className="rounded bg-[#faf9f6] px-1 py-0.5 font-mono text-[10px] text-[#57534e]">
+                {pinnedSkillCount > 0 ? `已固定 ${pinnedSkillCount}` : `${totalSkillTopicsCount}篇`}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={onLoadDemo}
               className="inline-flex items-center gap-1.5 rounded-md border border-[#e5e5e0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#171717] transition-colors hover:bg-[#faf9f6]"
             >
               <FlaskConical className="h-3.5 w-3.5 text-[#0f766e]" />
-              <span>加载示例</span>
+              <span className="hidden sm:inline">加载示例</span>
             </button>
 
             <button

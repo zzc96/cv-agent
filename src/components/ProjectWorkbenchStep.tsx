@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,6 +12,8 @@ import {
   Layers,
   Loader2,
   MessageSquareText,
+  Pin,
+  PinOff,
   Plus,
   RotateCcw,
   Scissors,
@@ -21,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { detectMentionedFrameworks } from '../domain/depthRubric';
+import { retrieveFrameworkSkillContext } from '../domain/frameworkSkills';
 import { computeRealismScore } from '../domain/realismCheck';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
@@ -40,6 +44,7 @@ import {
   countDraftCharacters,
   deepenProjectDraftWithLlm,
   expandProjectWithLlm,
+  type FrameworkSkillContextInput,
   type ProjectConcisenessMode,
 } from '../services/agentWorkflows';
 
@@ -51,6 +56,9 @@ interface ProjectWorkbenchStepProps {
   activeJd: JobDescription | null;
   targetTrack: TargetTrackId;
   settings: LlmSettings;
+  skillContext: FrameworkSkillContextInput;
+  onTogglePinSkill: (skillId: string) => void;
+  onOpenKnowledgeBase: () => void;
   onAddProjectByName: (payload: {
     id?: string;
     name: string;
@@ -115,6 +123,9 @@ export function ProjectWorkbenchStep({
   activeJd,
   targetTrack,
   settings,
+  skillContext,
+  onTogglePinSkill,
+  onOpenKnowledgeBase,
   onAddProjectByName,
   onUpdateProjectMeta,
   onRemoveProject,
@@ -145,6 +156,23 @@ export function ProjectWorkbenchStep({
     activeListProjects[0] ??
     projects[0] ??
     null;
+
+  const matchedSkillContext = useMemo(
+    () =>
+      retrieveFrameworkSkillContext({
+        skills: skillContext.skills,
+        pinnedSkillIds: skillContext.pinnedSkillIds,
+        disabledSkillIds: skillContext.disabledSkillIds,
+        jd: activeJd,
+        project: selectedProject,
+        queryText: `${quickName} ${quickHint}`,
+      }),
+    [skillContext, activeJd, selectedProject, quickName, quickHint],
+  );
+
+  const isRagflowPinned = skillContext.pinnedSkillIds.includes('ragflow');
+  const ragflowTopicCount =
+    skillContext.skills.find((s) => s.id === 'ragflow')?.topics.length ?? 8;
 
   const jdAnchorChips = useMemo(() => {
     if (!activeJd) return [];
@@ -221,6 +249,7 @@ export function ProjectWorkbenchStep({
         resume,
         jd: activeJd,
         conciseness,
+        skillContext,
       });
       onUpdateDraft(newId, draft);
       onNotify(
@@ -273,6 +302,7 @@ export function ProjectWorkbenchStep({
         resume,
         jd: activeJd,
         conciseness,
+        skillContext,
       });
       onUpdateDraft(project.id, draft);
       onNotify(
@@ -296,6 +326,7 @@ export function ProjectWorkbenchStep({
         resume,
         jd: activeJd,
         draft: project.optimizedDraft,
+        skillContext,
       });
       onUpdateDraft(project.id, deepened);
       onNotify(
@@ -498,6 +529,72 @@ export function ProjectWorkbenchStep({
                 })}
               </div>
             )}
+
+            {/* Official Framework Knowledge Base / Skills Status Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#0f766e]" />
+                {matchedSkillContext.matches.length > 0 ? (
+                  <>
+                    <span className="font-semibold text-[#0f766e]">
+                      已挂载源码级知识库 Skill：
+                      {matchedSkillContext.matches
+                        .map(
+                          (m) =>
+                            `${m.skill.name}（${m.reason === 'pinned' ? '固定挂载' : '自动匹配'} · 命中 ${m.topics.length} 篇）`,
+                        )
+                        .join(' / ')}
+                    </span>
+                    {matchedSkillContext.matches
+                      .flatMap((m) => m.topics)
+                      .slice(0, 3)
+                      .map((topic) => (
+                        <span
+                          key={topic.id}
+                          className="max-w-[210px] truncate rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] text-[#115e59]"
+                          title={topic.title}
+                        >
+                          {topic.title}
+                        </span>
+                      ))}
+                  </>
+                ) : (
+                  <span className="text-[#57534e]">
+                    内置官方源码级知识库：
+                    <strong className="font-medium text-[#171717]">
+                      RAGFlow（{ragflowTopicCount} 篇源码原理）
+                    </strong>
+                    ，检测到 JD/项目提及 RAGFlow 时自动注入，也可手动固定挂载。
+                  </span>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onTogglePinSkill('ragflow')}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                    isRagflowPinned
+                      ? 'border-[#0f766e] bg-[#0f766e] text-white hover:bg-[#115e59]'
+                      : 'border-[#e5e5e0] bg-white text-[#171717] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+                  }`}
+                >
+                  {isRagflowPinned ? (
+                    <PinOff className="h-3 w-3" />
+                  ) : (
+                    <Pin className="h-3 w-3" />
+                  )}
+                  <span>{isRagflowPinned ? '取消固定 RAGFlow' : '固定挂载 RAGFlow'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenKnowledgeBase}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534e] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e]"
+                >
+                  <span>管理 / 抓取官网 Docs</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2 border-t border-[#f0efea] pt-3 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-4">

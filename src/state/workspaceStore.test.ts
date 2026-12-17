@@ -108,4 +108,53 @@ describe('workspaceStore', () => {
     expect(state.version).toBe(1);
     expect(() => saveWorkspaceState(state)).not.toThrow();
   });
+
+  it('manages custom framework skills, pinning, disabling, and topic deletion cleanly', () => {
+    let state = createInitialState();
+    state = workspaceReducer(state, { type: 'TOGGLE_PIN_SKILL', skillId: 'ragflow' });
+    expect(state.pinnedSkillIds).toEqual(['ragflow']);
+
+    state = workspaceReducer(state, { type: 'TOGGLE_DISABLE_SKILL', skillId: 'ragflow' });
+    expect(state.disabledSkillIds).toEqual(['ragflow']);
+    expect(state.pinnedSkillIds).toEqual([]);
+
+    state = workspaceReducer(state, {
+      type: 'UPSERT_CUSTOM_SKILL',
+      skill: {
+        id: 'eino',
+        name: 'CloudWeGo Eino',
+        source: 'custom',
+        versionNote: 'v0.3',
+        docsHomeUrl: 'https://www.cloudwego.io/docs/eino/',
+        repoUrl: 'https://github.com/cloudwego/eino',
+        aliases: ['eino'],
+        description: 'Eino compose workflow internals',
+        lastSyncedAt: '2026-12-16',
+        topics: [
+          {
+            id: 'eino_graph',
+            title: 'Graph 与 Workflow 编排',
+            keywords: ['compose', 'workflow'],
+            sourceUrl: 'https://github.com/cloudwego/eino',
+            internalsSummary: '强类型 DAG 编排与 Interrupt/Resume 检查点机制。',
+            codeOrConfigAnchors: ['compose.Workflow'],
+            resumeAngles: ['基于 Eino compose.Workflow 编排多步任务'],
+            interviewProbes: ['Eino Graph 和 Workflow 的核心区别是什么？'],
+          },
+        ],
+      },
+    });
+    expect(state.customSkills).toHaveLength(1);
+    expect(state.customSkills[0].topics).toHaveLength(1);
+
+    state = workspaceReducer(state, {
+      type: 'REMOVE_CUSTOM_SKILL_TOPIC',
+      skillId: 'eino',
+      topicId: 'eino_graph',
+    });
+    expect(state.customSkills[0]?.topics ?? []).toHaveLength(0);
+
+    state = workspaceReducer(state, { type: 'REMOVE_CUSTOM_SKILL', skillId: 'eino' });
+    expect(state.customSkills).toHaveLength(0);
+  });
 });

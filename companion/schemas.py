@@ -50,3 +50,14 @@ class JdExtractResponse(BaseModel):
     location: str
     raw_text: str
     blocked_reason: Optional[str] = None
+
+
+class DocsFetchResponse(BaseModel):
+    ok: bool
+    url: str
+    resolved_url: str
+    title: str
+    content: str
+    content_type: str = "text/plain"
+    truncated: bool = False
+    error: Optional[str] = None

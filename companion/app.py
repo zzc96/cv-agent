@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import inspect
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlparse
 
+from bs4 import BeautifulSoup
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,6 +18,7 @@ from parsers import detect_platform, parse_jd_html
 from schemas import (
     BrowserOpenRequest,
     BrowserStateResponse,
+    DocsFetchResponse,
     FetchUrlRequest,
     HealthResponse,
     JdExtractResponse,
@@ -261,6 +264,114 @@ async def extract_browser_jd() -> JdExtractResponse:
 @app.post("/api/jd/browser/close", response_model=BrowserStateResponse)
 async def close_browser() -> BrowserStateResponse:
     return await browser_manager.close()
+
+
+_GITHUB_BLOB_RE = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", re.I)
+_MAX_DOC_CHARS = 18000
+
+
+def normalize_doc_url(url: str) -> str:
+    cleaned = validate_http_url(url)
+    match = _GITHUB_BLOB_RE.match(cleaned)
+    if match:
+        owner, repo, ref, file_path = match.groups()
+        return f"https://raw.githubusercontent.com/{owner}/{repo}/{ref}/{file_path}"
+    return cleaned
+
+
+def extract_doc_text(raw_body: str, content_type: str, fallback_url: str) -> tuple[str, str]:
+    lower_ct = (content_type or "").lower()
+    is_html = "text/html" in lower_ct or raw_body.lstrip()[:64].lower().startswith(("<!doctype html", "<html"))
+    if not is_html:
+        heading = re.search(r"^#\s+(.+)$", raw_body, re.M)
+        title = heading.group(1).strip() if heading else urlparse(fallback_url).path.rsplit("/", 1)[-1] or "官方文档"
+        return title, raw_body.strip()
+
+    soup = BeautifulSoup(raw_body, "html.parser")
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    for tag in soup.find_all(["script", "style", "noscript", "nav", "header", "footer", "aside", "svg"]):
+        tag.decompose()
+
+    root = soup.find("article") or soup.find("main") or soup.body or soup
+    lines: list[str] = []
+    for elem in root.find_all(["h1", "h2", "h3", "h4", "p", "li", "pre", "tr"]):
+        if elem.find_parent(["pre"]) and elem.name != "pre":
+            continue
+        text = elem.get_text(" ", strip=True)
+        if not text:
+            continue
+        if elem.name in ("h1", "h2"):
+            lines.append(f"\n## {text}")
+        elif elem.name in ("h3", "h4"):
+            lines.append(f"\n### {text}")
+        elif elem.name == "pre":
+            lines.append(f"\n```\n{elem.get_text().strip()}\n```")
+        else:
+            lines.append(text)
+
+    extracted = "\n".join(lines).strip()
+    if len(extracted) < 80:
+        extracted = root.get_text("\n", strip=True)
+    extracted = re.sub(r"\n{3,}", "\n\n", extracted).strip()
+    return title or urlparse(fallback_url).netloc, extracted
+
+
+@app.post("/api/docs/fetch", response_model=DocsFetchResponse)
+async def fetch_official_docs(request: FetchUrlRequest) -> DocsFetchResponse:
+    original_url = validate_http_url(request.url)
+    resolved_url = normalize_doc_url(original_url)
+
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=20.0,
+            headers=DEFAULT_FETCH_HEADERS,
+        ) as client:
+            response = await client.get(resolved_url)
+    except httpx.RequestError as exc:
+        return DocsFetchResponse(
+            ok=False,
+            url=original_url,
+            resolved_url=resolved_url,
+            title="",
+            content="",
+            error=f"抓取官方文档失败：{exc}",
+        )
+
+    if response.status_code >= 400:
+        return DocsFetchResponse(
+            ok=False,
+            url=original_url,
+            resolved_url=str(response.url) if response.url else resolved_url,
+            title="",
+            content="",
+            error=f"目标文档返回 HTTP {response.status_code}",
+        )
+
+    content_type = response.headers.get("content-type", "text/plain")
+    title, extracted = extract_doc_text(response.text, content_type, original_url)
+    if not extracted:
+        return DocsFetchResponse(
+            ok=False,
+            url=original_url,
+            resolved_url=str(response.url) if response.url else resolved_url,
+            title=title,
+            content="",
+            content_type=content_type,
+            error="未能从该页面提取到有效正文内容（可能为纯前端渲染页），请直接粘贴文档正文或改用 GitHub 源码/Markdown 链接。",
+        )
+
+    truncated = len(extracted) > _MAX_DOC_CHARS
+    return DocsFetchResponse(
+        ok=True,
+        url=original_url,
+        resolved_url=str(response.url) if response.url else resolved_url,
+        title=title,
+        content=extracted[:_MAX_DOC_CHARS],
+        content_type=content_type,
+        truncated=truncated,
+        error=None,
+    )
 
 
 if __name__ == "__main__":

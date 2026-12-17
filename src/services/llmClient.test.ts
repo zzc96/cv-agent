@@ -10,16 +10,23 @@ import {
   parseJsonBoundary,
 } from './llmClient';
 import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domain/depthRubric';
+import {
+  BUILTIN_FRAMEWORK_SKILLS,
+  mergeFrameworkSkills,
+  retrieveFrameworkSkillContext,
+} from '../domain/frameworkSkills';
 import { lintProjectDraft, computeRealismScore } from '../domain/realismCheck';
 import {
   askInterviewCoachWithLlm,
   condenseProjectDraftWithLlm,
   countDraftCharacters,
   deepenProjectDraftWithLlm,
+  distillFrameworkDocToTopicWithLlm,
   expandProjectWithLlm,
   generateInterviewQAsWithLlm,
   tailorSummaryAndSkillsWithLlm,
 } from './agentWorkflows';
+import { fetchOfficialDocContent, normalizeOfficialDocUrl } from './frameworkDocsFetcher';
 import {
   buildJdBookmarkletCode,
   detectPlatformFromUrl,
@@ -734,4 +741,290 @@ describe('deep project expansion, depth rubric, deepen and condense workflows', 
     expect(tailorSystemPrompt).toContain('具体组件与机制名');
   });
 });
+
+describe('framework official-docs knowledge base skills (RAGFlow anchored)', () => {
+  const ragflowJd = {
+    id: 'jd_ragflow',
+    title: 'AI 应用开发工程师（RAGFlow / Agent）',
+    company: '示例科技',
+    salary: '',
+    location: '',
+    platform: 'other' as const,
+    source: 'manual' as const,
+    sourceUrl: '',
+    rawText:
+      '熟悉 RAGFlow 源码架构、DeepDoc 版面解析、混合检索与重排归一化、Eino 工作流编排。',
+    mustHaveSkills: ['Python', 'Go', 'RAGFlow'],
+    niceToHaveSkills: ['Eino'],
+    domainKeywords: ['知识库', '重排'],
+    responsibilities: ['负责企业文档知识库检索与 Agentic RAG 优化'],
+    suggestedTrack: 'agent' as const,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const unrelatedMlJd = {
+    ...ragflowJd,
+    id: 'jd_ml',
+    title: '推荐风控算法工程师',
+    rawText: '负责 LightGBM、XGBoost 特征工程与反欺诈建模，不涉及 RAG。',
+    mustHaveSkills: ['LightGBM', 'Spark', 'SQL'],
+    niceToHaveSkills: ['Flink'],
+    domainKeywords: ['风控建模'],
+    responsibilities: ['负责信贷风控模型迭代'],
+    suggestedTrack: 'ml_dm' as const,
+  };
+
+  it('auto-matches RAGFlow topics by keyword specificity, avoids polluting unrelated projects, and honors pin/disable flags', () => {
+    const mlResult = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: [],
+      disabledSkillIds: [],
+      jd: unrelatedMlJd,
+      queryText: '信用卡反欺诈 LightGBM 样本不均衡',
+    });
+    expect(mlResult.matches).toHaveLength(0);
+    expect(mlResult.promptBlock).toBe('');
+
+    const rerankResult = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: [],
+      disabledSkillIds: [],
+      jd: ragflowJd,
+      queryText: 'hybrid search rerank NormalizeRerankScores term_weight important_kwd',
+    });
+    expect(rerankResult.matches).toHaveLength(1);
+    expect(rerankResult.matches[0].reason).toBe('auto_matched');
+    expect(rerankResult.matches[0].topics[0].id).toBe('ragflow_hybrid_retrieval_engine');
+    expect(rerankResult.promptBlock).toContain('important_kwd^30');
+    expect(rerankResult.promptBlock).toContain('NormalizeRerankScores');
+
+    const einoResult = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: ['ragflow'],
+      disabledSkillIds: [],
+      jd: unrelatedMlJd,
+      queryText: 'UserFillUp compose.Workflow decision_judge Agentic RAG 熔断',
+    });
+    expect(einoResult.matches).toHaveLength(1);
+    expect(einoResult.matches[0].reason).toBe('pinned');
+    expect(einoResult.matches[0].topics[0].id).toBe('ragflow_agentic_workflow_canvas');
+    expect(einoResult.promptBlock).toContain('compose.Workflow');
+    expect(einoResult.promptBlock).toContain('decision_judge');
+
+    const disabledResult = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: ['ragflow'],
+      disabledSkillIds: ['ragflow'],
+      jd: ragflowJd,
+    });
+    expect(disabledResult.matches).toHaveLength(0);
+
+    const merged = mergeFrameworkSkills([
+      {
+        id: 'ragflow',
+        name: 'RAGFlow',
+        aliases: ['ragflow-custom'],
+        docsHomeUrl: 'https://ragflow.io/docs',
+        repoUrl: 'https://github.com/infiniflow/ragflow',
+        versionNote: 'custom',
+        description: 'custom extension',
+        source: 'custom',
+        lastSyncedAt: '2026-12-16',
+        topics: [
+          {
+            id: 'custom_topic_1',
+            title: '自定义扩展主题',
+            keywords: ['custom_hook'],
+            sourceUrl: 'https://ragflow.io/docs/custom',
+            internalsSummary: '扩展自定义逻辑。',
+            codeOrConfigAnchors: ['custom_hook.go'],
+            resumeAngles: ['扩展自定义钩子'],
+            interviewProbes: ['如何保证扩展兼容性？'],
+          },
+        ],
+      },
+    ]);
+    const ragflowMerged = merged.find((s) => s.id === 'ragflow');
+    expect(ragflowMerged?.topics.length).toBe(BUILTIN_FRAMEWORK_SKILLS[0].topics.length + 1);
+    expect(ragflowMerged?.aliases).toContain('ragflow-custom');
+  });
+
+  it('normalizes GitHub blob URLs for direct zero-proxy fetch and falls back to companion /api/docs/fetch for HTML docs', async () => {
+    expect(
+      normalizeOfficialDocUrl(
+        'https://github.com/infiniflow/ragflow/blob/main/internal/service/nlp/reranker.go',
+      ),
+    ).toBe('https://raw.githubusercontent.com/infiniflow/ragflow/main/internal/service/nlp/reranker.go');
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response('package nlp\n// NormalizeRerankScores clamps < 1e-3 to 0\n', {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            url: 'https://ragflow.io/docs/hybrid_search',
+            resolved_url: 'https://ragflow.io/docs/hybrid_search',
+            title: 'Hybrid Search | RAGFlow',
+            content: 'Hybrid retrieval combines weighted keyword similarity and dense vectors.',
+            content_type: 'text/html',
+            truncated: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const ghDoc = await fetchOfficialDocContent(
+      'https://github.com/infiniflow/ragflow/blob/main/internal/service/nlp/reranker.go',
+      makeSettings(),
+    );
+    expect(ghDoc.via).toBe('direct');
+    expect(ghDoc.resolvedUrl).toBe(
+      'https://raw.githubusercontent.com/infiniflow/ragflow/main/internal/service/nlp/reranker.go',
+    );
+    expect(ghDoc.content).toContain('NormalizeRerankScores');
+
+    const htmlDoc = await fetchOfficialDocContent(
+      'https://ragflow.io/docs/hybrid_search',
+      makeSettings({ companionUrl: 'http://127.0.0.1:8787' }),
+    );
+    expect(htmlDoc.via).toBe('companion');
+    expect(htmlDoc.title).toBe('Hybrid Search | RAGFlow');
+    expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:8787/api/docs/fetch');
+  });
+
+  it('distills official doc / source content into a structured topic and injects RAGFlow source internals into project expansion & coach prompts', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    title: 'RAGFlow 词权计算与双层重排归一化',
+                    keywords: ['term_weight', 'reranker.go', 'NormalizeRerankScores', 'important_kwd'],
+                    internalsSummary:
+                      '1) term_weight.go 按 IDF×NER×POS 三因子定权，OOV 词采用 300/2^k 阶梯回退；2) reranker.go 默认按 0.7*tsim + 0.3*vsim 融合，RerankByModel 通过 NormalizeRerankScores 对 [0,1] 原样保留、无界 logit 做 min-max 映射。',
+                    codeOrConfigAnchors: [
+                      'internal/service/nlp/term_weight.go',
+                      'internal/service/nlp/reranker.go (NormalizeRerankScores)',
+                    ],
+                    resumeAngles: ['基于 RAGFlow 混合检索与双层重排优化召回精度'],
+                    interviewProbes: ['为什么 RerankByModel 不再把 title/important 重复拼接喂给 Cross-Encoder？'],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    background: '基于 RAGFlow 建设企业多模态文档知识库与检索链路。',
+                    architecture:
+                      '采用 DeepDoc ONNX（YOLOv10 + TSR）解析复杂表格并配合 Title Chunker 层级路径注入，检索层基于 RAGFlow 多字段 Lucene 加权与 NormalizeRerankScores 双层重排替代纯向量方案以兼顾召回与延迟。',
+                    challenges: [
+                      '跨页扫描件表格与合并单元格切分错位：接入 DeepDoc TSR 识别行列跨度并结合父子块索引，Recall@5 较纯向量基线提升 [待核实]。',
+                    ],
+                    outcomes: ['上线后知识库召回命中率较基线提升 [待核实]，P95 检索延迟控制在 [待核实]。'],
+                    techStack: ['Go', 'Python', 'RAGFlow', 'DeepDoc', 'ONNX Runtime', 'Infinity'],
+                    metricsToVerify: ['Recall@5 与 P95 检索延迟实测值'],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '### RAGFlow 双层重排与归一化机制' } }],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const topic = await distillFrameworkDocToTopicWithLlm(makeSettings(), {
+      frameworkName: 'RAGFlow',
+      sourceUrl: 'https://github.com/infiniflow/ragflow/blob/main/internal/service/nlp/reranker.go',
+      rawContent: 'func NormalizeRerankScores(scores []float64) { ... }',
+    });
+    expect(topic.title).toContain('RAGFlow');
+    expect(topic.codeOrConfigAnchors).toContain('internal/service/nlp/reranker.go (NormalizeRerankScores)');
+
+    const skillContext = {
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: ['ragflow'],
+      disabledSkillIds: [],
+    };
+    const ragflowProject = {
+      id: 'p_ragflow',
+      name: 'RAGFlow 企业知识库混合检索与重排优化',
+      companyOrContext: '',
+      period: '',
+      role: '',
+      source: 'added_by_name' as const,
+      userHint: 'DeepDoc, reranker.go, important_kwd, NormalizeRerankScores',
+      originalText: '',
+      decision: 'keep' as const,
+      audit: null,
+      optimizedDraft: null,
+      realismFindings: [],
+      interviewQAs: [],
+    };
+
+    const expanded = await expandProjectWithLlm(makeSettings(), {
+      project: ragflowProject,
+      track: 'agent',
+      resume: null,
+      jd: ragflowJd,
+      skillContext,
+    });
+    expect(computeRealismScore(lintProjectDraft(expanded))).toBe(100);
+    const expandSysPrompt = (
+      JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as {
+        messages: Array<{ content: string }>;
+      }
+    ).messages[0].content;
+    expect(expandSysPrompt).toContain('已挂载的官方框架技术知识库');
+    expect(expandSysPrompt).toContain('important_kwd^30');
+    expect(expandSysPrompt).toContain('NormalizeRerankScores');
+
+    await askInterviewCoachWithLlm(makeSettings(), {
+      project: { ...ragflowProject, optimizedDraft: expanded },
+      track: 'agent',
+      resume: null,
+      jd: ragflowJd,
+      mode: 'explain',
+      history: [],
+      userMessage: '讲透 RAGFlow 里 decision_judge 和 compose.Workflow 是怎么配合的',
+      skillContext,
+    });
+    const coachSysPrompt = (
+      JSON.parse(String(fetchMock.mock.calls[2][1]?.body)) as {
+        messages: Array<{ content: string }>;
+      }
+    ).messages[0].content;
+    expect(coachSysPrompt).toContain('已挂载的官方框架技术知识库');
+    expect(coachSysPrompt).toContain('compose.Workflow');
+  });
+});
+
 
