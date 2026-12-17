@@ -874,6 +874,73 @@ def test_zero_deps_proxy_discover_and_batch_end_to_end() -> None:
         portal_srv.server_close()
 
 
+def test_docs_discover_github_pages_multi_section_rl_site(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = {
+        "https://orgname.github.io/agentic-rl-lab/": (
+            '<!doctype html><html><head><title>Agentic RL Lab</title></head><body>'
+            '<nav><a href="/agentic-rl-lab/guide/pytrio">开始阅读</a>'
+            '<a href="/agentic-rl-lab/experiments/grpo">GRPO 实战</a></nav>'
+            '</body></html>'
+        ),
+        # Deliberately no trailing-slash route for /guide/pytrio/ to ensure Hop 1 probes exact URL first
+        "https://orgname.github.io/agentic-rl-lab/guide/pytrio": (
+            '<!doctype html><html><head><title>PyTrio 架构 | Agentic RL Lab</title></head><body>'
+            '<aside><nav>'
+            '<a href="/agentic-rl-lab/guide/pytrio">PyTrio 框架</a>'
+            '<a href="/agentic-rl-lab/guide/grpo-dapo-gspo">GRPO / DAPO / GSPO 算法演进</a>'
+            '<a href="/agentic-rl-lab/experiments/grpo">GRPO 算法原理与实现</a>'
+            '<a href="/agentic-rl-lab/experiments/dapo">DAPO 动态采样与 Clip-Higher</a>'
+            '<a href="/agentic-rl-lab/experiments/gspo">GSPO 序列级重要性采样</a>'
+            '<a href="/agentic-rl-lab/experiments/loss-functions">RL 损失函数全解析</a>'
+            '<a href="/agentic-rl-lab/experiments/search-r1">Search-R1 多轮检索推理</a>'
+            '<a href="/agentic-rl-lab/experiments/retool">ReTool 工具调用强化学习</a>'
+            '<a href="/agentic-rl-lab/en/guide/grpo-dapo-gspo">GRPO DAPO GSPO EN</a>'
+            '</nav></aside>'
+            '<main><h1>PyTrio</h1><p>轻量化 Agentic RL 训练框架。</p></main>'
+            '</body></html>'
+        ),
+        "https://orgname.github.io/agentic-rl-lab/experiments/grpo": (
+            '<!doctype html><html><head><title>GRPO | Agentic RL Lab</title></head><body>'
+            '<main><h1>GRPO</h1><p>组相对策略优化与无 Critic 优势估计。</p></main>'
+            '</body></html>'
+        ),
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        body = pages.get(url)
+        if body is None:
+            return httpx.Response(404, text="Not Found", request=request)
+        return httpx.Response(200, text=body, headers={"Content-Type": "text/html; charset=utf-8"}, request=request)
+
+    monkeypatch.setattr(companion_app.httpx, "AsyncClient", _make_mock_async_client(handler))
+    client = TestClient(companion_app.app)
+
+    resp = client.post("/api/docs/discover", json={"url": "https://orgname.github.io/agentic-rl-lab/"})
+    assert resp.status_code == 200
+    d = resp.json()
+    assert d["ok"] is True
+    assert d["github_repo_url"] == "https://github.com/orgname/agentic-rl-lab"
+    by_path = {p["path"]: p for p in d["pages"]}
+    assert "/agentic-rl-lab/guide/grpo-dapo-gspo" in by_path
+    assert "/agentic-rl-lab/experiments/grpo" in by_path
+    assert "/agentic-rl-lab/experiments/dapo" in by_path
+    assert "/agentic-rl-lab/experiments/gspo" in by_path
+    assert "/agentic-rl-lab/experiments/loss-functions" in by_path
+    assert "/agentic-rl-lab/experiments/search-r1" in by_path
+    assert "/agentic-rl-lab/experiments/retool" in by_path
+    # Base prefix "/agentic-rl-lab/" must not cause RL pages to be misclassified as multi_agent
+    assert by_path["/agentic-rl-lab/experiments/grpo"]["category"] == "rl_training"
+    assert by_path["/agentic-rl-lab/experiments/dapo"]["category"] == "rl_training"
+    assert by_path["/agentic-rl-lab/guide/grpo-dapo-gspo"]["category"] == "rl_training"
+    # Primary Chinese page must outrank /en/ duplicate
+    assert (
+        by_path["/agentic-rl-lab/guide/grpo-dapo-gspo"]["score"]
+        > by_path["/agentic-rl-lab/en/guide/grpo-dapo-gspo"]["score"]
+    )
+
+
+
 
 
 

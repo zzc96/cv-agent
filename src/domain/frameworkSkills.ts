@@ -36,6 +36,15 @@ export const RAG_DISTILL_DIMENSIONS = [
   'Agentic RAG 与工作流',
 ] as const;
 
+export const RL_DISTILL_DIMENSIONS = [
+  '算法原理与损失函数（GRPO/DAPO/GSPO/PPO）',
+  '奖励建模、优势估计与动态采样',
+  '在线蒸馏与离线对齐（OPD/OPSD/DPO）',
+  '多轮工具交互与推理环境（Search-R1/ReTool/ToolRL）',
+  '训练稳定性、长度惩罚与裁剪策略',
+  '分布式训练框架与工程实现',
+] as const;
+
 export const SUGGESTED_DOC_PRESETS: FrameworkDocUrlPreset[] = [
   {
     frameworkId: 'weknora',
@@ -43,6 +52,14 @@ export const SUGGESTED_DOC_PRESETS: FrameworkDocUrlPreset[] = [
     label: 'WeKnora 整仓扫描 · Tencent/WeKnora（docreader/RRF/Rerank/MMR/FAQ/Compaction）',
     url: 'https://github.com/Tencent/WeKnora',
     hint: 'GitHub 直连免代理：扫描 Tencent/WeKnora 文档与核心源码并按调研报告格式多专题拆解',
+    kind: 'repo',
+  },
+  {
+    frameworkId: 'agentic_rl_lab',
+    frameworkName: 'Agentic RL Lab',
+    label: 'Agentic RL Lab 整仓扫描 · GRPO/DAPO/GSPO/OPD/Search-R1/ReTool',
+    url: 'https://github.com/datawhalechina/agentic-rl-lab',
+    hint: 'GitHub 直连免代理：自动扫描全部 RL 算法与损失函数章节并按公式/设计逻辑拆解',
     kind: 'repo',
   },
   {

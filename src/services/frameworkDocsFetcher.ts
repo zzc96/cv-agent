@@ -73,6 +73,7 @@ export type RepoFileCategory =
   | 'multi_agent'
   | 'sandbox_security'
   | 'rag_retrieval'
+  | 'rl_training'
   | 'overview';
 
 export const REPO_CATEGORY_LABELS: Record<RepoFileCategory, string> = {
@@ -83,6 +84,7 @@ export const REPO_CATEGORY_LABELS: Record<RepoFileCategory, string> = {
   multi_agent: '多Agent协作',
   sandbox_security: '沙箱/安全',
   rag_retrieval: '检索/切片/重排',
+  rl_training: 'RL/后训练/算法',
   overview: '总览文档',
 };
 
@@ -133,12 +135,41 @@ export function parseGithubRepoUrl(rawUrl: string): GithubRepoRef | null {
   return null;
 }
 
+export function parseGithubPagesUrl(rawUrl: string): GithubRepoRef | null {
+  const cleaned = rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/i.test(parsed.protocol)) return null;
+  const hostMatch = /^([a-z0-9-]+)\.github\.io$/i.exec(parsed.hostname);
+  if (!hostMatch) return null;
+  const owner = hostMatch[1];
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  if (segments.length === 0) {
+    return { owner, repo: `${owner}.github.io` };
+  }
+  const repo = segments[0];
+  if (/\.[a-z0-9]{2,5}$/i.test(repo)) {
+    return { owner, repo: `${owner}.github.io` };
+  }
+  return { owner, repo };
+}
+
 const IGNORED_PATH_REGEX =
-  /(?:^|\/)(?:node_modules|dist|build|vendor|third_party|__pycache__|\.git|\.github|tests?|__tests__|fixtures|testdata|migrations|examples\/assets|assets|images|img|locales|i18n|benchmarks|experiments)(?:\/|$)|(?:^|\/)(?:changelog|license|contributing|code_of_conduct|security_policy|releasing|install)[^/]*\.md$|\.(?:png|jpg|jpeg|gif|svg|webp|ico|pdf|zip|tar|gz|lock|sum|json|yaml|yml|toml|css|scss|html|map|woff2?|ttf|onnx|ort)$/i;
+  /(?:^|\/)(?:node_modules|dist|build|vendor|third_party|__pycache__|\.git|\.github|\.vitepress|\.docusaurus|\.next|\.nuxt|tests?|__tests__|fixtures|testdata|migrations|examples\/assets|assets|images|img|locales|i18n|benchmarks|public)(?:\/|$)|(?:^|\/)(?:changelog|license|contributing[^/]*|code_of_conduct|security_policy|releasing|install|start|dev|seo-review|source)\.md$|\.run\.md$|\.(?:png|jpg|jpeg|gif|svg|webp|ico|pdf|zip|tar|gz|lock|sum|json|yaml|yml|toml|css|scss|html|map|woff2?|ttf|onnx|ort)$/i;
 
 const LOCALE_README_REGEX = /(?:^|\/)README_[a-z]{2}(?:_[A-Z]{2})?\.md$/i;
+const TRANSLATION_DUPLICATE_REGEX = /(?:^|\/)(?:translations\/[a-z]{2}\/|content\/en\/)/i;
 
 const CATEGORY_PATTERNS: Array<{ category: RepoFileCategory; regex: RegExp }> = [
+  {
+    category: 'rl_training',
+    regex:
+      /\b(?:grpo|dapo|gspo|ppo|rlhf|cispo|opd|opsd|dpo|sft|lora|qlora|verl|trl|retool|toolrl|alfworld|swegym|pytrio|tinker)\b|search[-_]?r1|loss[-_]?functions?|reward|rollout|post[-_]?train|distill|reinforce|tournament[-_]?grpo|vision[-_]?grpo|agentopsd/i,
+  },
   {
     category: 'multi_agent',
     regex: /subagent|multi[-_]?agent|handoff|swarm|orchestrat|delegat|team|supervisor|planner|coordinator|msghub/i,
@@ -161,7 +192,8 @@ const CATEGORY_PATTERNS: Array<{ category: RepoFileCategory; regex: RegExp }> = 
   },
   {
     category: 'rag_retrieval',
-    regex: /rag|retriev|rerank|chunk|hybrid|deepdoc|knowledge|citation|index|vector|bm25|embedding/i,
+    regex:
+      /rag|retriev|rerank|chunk|hybrid|deepdoc|knowledge|citation|indexer|indexing|(?:search|vector|inverted)[-_]?index|vector|bm25|embedding/i,
   },
   {
     category: 'architecture',
@@ -175,14 +207,23 @@ export function scoreAndSelectRepoFiles(
   repo: string,
   branch: string,
   subpath = '',
-  maxFiles = 12,
+  maxFiles = 24,
 ): DiscoveredRepoFile[] {
   const prefix = subpath ? `${subpath.replace(/^\/+|\/+$/g, '')}/` : '';
+  const hasPrimaryNonTranslationDocs = paths.some(
+    (p) =>
+      /\.(?:md|mdx)$/i.test(p) &&
+      !IGNORED_PATH_REGEX.test(p) &&
+      !LOCALE_README_REGEX.test(p) &&
+      !TRANSLATION_DUPLICATE_REGEX.test(p) &&
+      /(?:^|\/)(?:docs?|experiments)\//i.test(p),
+  );
   const scored: DiscoveredRepoFile[] = [];
 
   for (const path of paths) {
     if (prefix && !path.startsWith(prefix)) continue;
     if (IGNORED_PATH_REGEX.test(path) || LOCALE_README_REGEX.test(path)) continue;
+    if (hasPrimaryNonTranslationDocs && TRANSLATION_DUPLICATE_REGEX.test(path)) continue;
 
     const lower = path.toLowerCase();
     const isMarkdown = lower.endsWith('.md') || lower.endsWith('.mdx');
@@ -200,8 +241,9 @@ export function scoreAndSelectRepoFiles(
 
     const isRootReadme = /^readme\.md$/i.test(path);
     const isDocsFile = /(?:^|\/)docs?\//i.test(path) && isMarkdown;
+    const isExperimentChapter = /^experiments\/[^/]+\/readme\.md$/i.test(path);
     if (!category) {
-      if (isRootReadme || isDocsFile) {
+      if (isRootReadme || isDocsFile || isExperimentChapter) {
         category = 'overview';
       } else {
         continue;
@@ -210,12 +252,23 @@ export function scoreAndSelectRepoFiles(
 
     let score = 0;
     if (isDocsFile) score += 36;
+    if (isExperimentChapter) score += 42;
     if (isMarkdown && /architecture|design/i.test(path)) score += 32;
-    if (isMarkdown && /(?:^|\/)docs\/guide\//i.test(path)) score += 26;
+    if (isMarkdown && /(?:^|\/)docs\/(?:content\/)?guide\//i.test(path)) score += 28;
+    if (isMarkdown && category === 'rl_training') score += 24;
+    if (
+      isExperimentChapter &&
+      /\/(?:grpo|dapo|gspo|loss-functions|general-opd|opsd|search-r1|retool|toolrl)\//i.test(path)
+    ) {
+      score += 8;
+    }
     if (isRootReadme) score += 18;
     if (isSource) score += 14;
     if (/(?:middleware|core|executor|scheduler|reranker|retrieval|eviction|tool_search|agent\.py|graph)/i.test(path)) {
       score += 18;
+    }
+    if (/(?:^|\/)(?:getting[-_]?started|quickstart|index)\.md$/i.test(path)) {
+      score -= 18;
     }
     const depth = path.split('/').length;
     score -= Math.max(0, depth - 4) * 2;
@@ -232,10 +285,14 @@ export function scoreAndSelectRepoFiles(
   }
 
   scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+  const topScore = scored[0]?.score ?? 0;
+  const diversityMinScore = Math.max(24, topScore - 40);
 
-  // Round-robin pick across distinct categories first so multi-topic distillation covers
-  // architecture, context, tools/MCP, memory, multi-agent, sandbox, and RAG cleanly.
+  // Round-robin pick across distinct high-signal categories first for balanced multi-dimension coverage,
+  // then fill remaining slots up to maxFiles by highest score so deep single-domain repos
+  // (e.g. RL algorithm labs with 15+ chapters) are never artificially truncated at 3 files.
   const bucketOrder: RepoFileCategory[] = [
+    'rl_training',
     'architecture',
     'context',
     'tools_mcp',
@@ -257,19 +314,28 @@ export function scoreAndSelectRepoFiles(
     for (const cat of bucketOrder) {
       const candidate = buckets.get(cat)?.[round];
       if (!candidate || seen.has(candidate.path)) continue;
+      if (candidate.score < diversityMinScore) continue;
       seen.add(candidate.path);
       selected.push(candidate);
       if (selected.length >= maxFiles) break;
     }
+  }
+  for (const candidate of scored) {
+    if (selected.length >= maxFiles) break;
+    if (seen.has(candidate.path)) continue;
+    seen.add(candidate.path);
+    selected.push(candidate);
   }
 
   return selected;
 }
 
 export async function discoverGithubRepoDocs(rawUrl: string): Promise<DiscoveredGithubRepo> {
-  const ref = parseGithubRepoUrl(rawUrl);
+  const ref = parseGithubRepoUrl(rawUrl) ?? parseGithubPagesUrl(rawUrl);
   if (!ref) {
-    throw new Error('请输入有效的 GitHub 仓库链接，例如 https://github.com/bytedance/deer-flow');
+    throw new Error(
+      '请输入有效的 GitHub 仓库或 GitHub Pages 链接，例如 https://github.com/bytedance/deer-flow',
+    );
   }
 
   const headers = { Accept: 'application/vnd.github+json' };
@@ -308,7 +374,7 @@ export async function discoverGithubRepoDocs(rawUrl: string): Promise<Discovered
     .filter((entry) => entry.type === 'blob' && typeof entry.path === 'string')
     .map((entry) => entry.path as string);
 
-  const files = scoreAndSelectRepoFiles(blobPaths, ref.owner, ref.repo, branch, ref.subpath, 12);
+  const files = scoreAndSelectRepoFiles(blobPaths, ref.owner, ref.repo, branch, ref.subpath, 24);
   if (files.length === 0) {
     throw new Error('未在该仓库中发现可读的 Markdown 文档或核心源码文件。');
   }

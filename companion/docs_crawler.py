@@ -10,6 +10,7 @@ import urllib.parse
 
 GITHUB_BLOB_RE = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", re.I)
 GITHUB_REPO_RE = re.compile(r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/|$)", re.I)
+GITHUB_PAGES_RE = re.compile(r"^https?://([A-Za-z0-9-]+)\.github\.io/([A-Za-z0-9_.-]+)(?:/|$)", re.I)
 GITHUB_RESERVED_OWNERS = {
     "features",
     "marketplace",
@@ -46,7 +47,7 @@ SKIP_PATH_RE = re.compile(
 )
 
 DOCS_HUB_PATH_RE = re.compile(
-    r"(?:^|/)(?:docs?|guide|guides|manual|documentation|reference|wiki|handbook)(?:/|$)",
+    r"(?:^|/)(?:docs?|guide|guides|manual|documentation|reference|wiki|handbook|experiments)(?:/|$)",
     re.I,
 )
 
@@ -60,6 +61,13 @@ LOW_PRIORITY_PATH_RE = re.compile(
 API_PATH_RE = re.compile(r"(?:^|/)(?:04-api|api-?reference|api-?overview|api/)", re.I)
 
 CATEGORY_RULES = [
+    (
+        "rl_training",
+        re.compile(
+            r"\b(?:grpo|dapo|gspo|ppo|rlhf|cispo|opd|opsd|dpo|sft|lora|qlora|verl|trl|retool|toolrl|alfworld|swegym|pytrio|tinker|agentopsd)\b|agentic[-_ ]?rl|search[-_]?r1|loss[-_]?functions?|reward|rollout|post[-_]?train|distill|reinforce|强化学习|蒸馏|奖励|损失函数|微调",
+            re.I,
+        ),
+    ),
     (
         "rag_retrieval",
         re.compile(
@@ -109,6 +117,7 @@ CATEGORY_RULES = [
 ]
 
 CATEGORY_BUCKET_ORDER = [
+    "rl_training",
     "architecture",
     "rag_retrieval",
     "multi_agent",
@@ -321,8 +330,11 @@ def extract_llms_txt_urls(body, content_type, base_url):
     return urls
 
 
-def _classify_doc_page(path, title):
-    combined = "%s %s" % (path, title)
+def _classify_doc_page(path, title, base_prefix=""):
+    rel_path = path
+    if base_prefix and rel_path.startswith(base_prefix):
+        rel_path = "/" + rel_path[len(base_prefix) :].lstrip("/")
+    combined = "%s %s" % (rel_path, title)
     for cat, pattern in CATEGORY_RULES:
         if pattern.search(combined):
             return cat
@@ -337,35 +349,62 @@ def _humanize_path_title(path):
     return cleaned.replace("-", " ").replace("_", " ").strip() or segment
 
 
-def _score_doc_page(path, title, category, docs_prefix=""):
+def _score_doc_page(path, title, category, docs_prefix="", base_prefix="", has_non_en=False):
     score = 20
+    rel_path = path
+    if base_prefix and rel_path.startswith(base_prefix):
+        rel_path = "/" + rel_path[len(base_prefix) :].lstrip("/")
+
     if docs_prefix and path.startswith(docs_prefix) and path != docs_prefix.rstrip("/"):
         score += 24
-    elif DOCS_HUB_PATH_RE.search(path):
+    elif DOCS_HUB_PATH_RE.search(rel_path):
         score += 18
 
     if category != "overview":
         score += 20
-    if re.search(r"(?:architecture|features?|core|concept|guide|pipeline|agent|memory|rag|mcp|sandbox|retriev|chunk|parse)", path, re.I):
+    if re.search(
+        r"(?:architecture|features?|core|concept|guide|pipeline|agent|memory|rag|mcp|sandbox|retriev|chunk|parse|experiments|grpo|dapo|gspo|opd|loss)",
+        rel_path,
+        re.I,
+    ):
         score += 16
     if title and len(title) >= 2:
         score += 6
-    if LOW_PRIORITY_PATH_RE.search(path):
+    if LOW_PRIORITY_PATH_RE.search(rel_path):
         score -= 24
-    if API_PATH_RE.search(path):
+    if API_PATH_RE.search(rel_path):
         score -= 10
-    if path in ("/", "", "/docs", "/doc", "/guide"):
+    if has_non_en and re.match(r"^/en(?:/|$)", rel_path, re.I):
+        score -= 30
+    if rel_path in ("/", "", "/docs", "/doc", "/guide", "/experiments"):
         score -= 18
     return score
 
 
-def rank_discovered_pages(pages, docs_prefix="", max_pages=80):
+def rank_discovered_pages(pages, docs_prefix="", max_pages=80, base_prefix=""):
+    has_non_en = any(
+        not re.match(
+            r"^/en(?:/|$)",
+            ("/" + item["path"][len(base_prefix) :].lstrip("/"))
+            if base_prefix and item["path"].startswith(base_prefix)
+            else item["path"],
+            re.I,
+        )
+        for item in pages
+    )
     enriched = []
     for item in pages:
         path = item["path"]
         title = (item.get("title") or "").strip() or _humanize_path_title(path)
-        category = _classify_doc_page(path, title)
-        score = _score_doc_page(path, title, category, docs_prefix)
+        category = _classify_doc_page(path, title, base_prefix=base_prefix)
+        score = _score_doc_page(
+            path,
+            title,
+            category,
+            docs_prefix=docs_prefix,
+            base_prefix=base_prefix,
+            has_non_en=has_non_en,
+        )
         enriched.append(
             {
                 "url": item["url"],
@@ -377,9 +416,11 @@ def rank_discovered_pages(pages, docs_prefix="", max_pages=80):
         )
 
     enriched.sort(key=lambda p: (-p["score"], p["path"]))
+    top_score = enriched[0]["score"] if enriched else 0
+    diversity_min_score = max(20, top_score - 25)
 
     # Round-robin across core technical dimensions first (excluding generic overview until later)
-    # so auto-selected top 8 pages always cover architecture, RAG/chunking/parsing, agent, MCP, memory, sandbox.
+    # so auto-selected top 8 pages cover distinct technical areas cleanly, then fill by score.
     tech_buckets = [c for c in CATEGORY_BUCKET_ORDER if c != "overview"]
     buckets = {cat: [] for cat in CATEGORY_BUCKET_ORDER}
     for page in enriched:
@@ -393,7 +434,7 @@ def rank_discovered_pages(pages, docs_prefix="", max_pages=80):
             bucket = buckets.get(cat, [])
             if round_idx < len(bucket):
                 cand = bucket[round_idx]
-                if cand["url"] not in seen and cand["score"] > 0:
+                if cand["url"] not in seen and cand["score"] >= diversity_min_score:
                     seen.add(cand["url"])
                     ordered.append(cand)
                     if len(ordered) >= max_pages:
@@ -445,7 +486,11 @@ def _pick_sidebar_probe_urls(links, visited, docs_prefix):
         score = 10
         if docs_prefix and path.startswith(docs_prefix):
             score += 25
-        if re.search(r"architecture|overview|feature|guide|concept|rag|agent", path, re.I):
+        if re.search(
+            r"architecture|overview|feature|guide|concept|rag|agent|experiments|grpo|dapo|loss",
+            path,
+            re.I,
+        ):
             score += 20
         if API_PATH_RE.search(path):
             score -= 8
@@ -466,6 +511,15 @@ def _pick_sidebar_probe_urls(links, visited, docs_prefix):
 
 
 def _infer_docs_prefix(start_url, docs_entry_url, links):
+    start_path = urllib.parse.urlparse(start_url).path.rstrip("/")
+    # If the user entered a repo/subpath root like /agentic-rl-lab/, preserve all sibling
+    # sections underneath it (/agentic-rl-lab/guide/* AND /agentic-rl-lab/experiments/*).
+    if start_path and not DOCS_HUB_PATH_RE.search(start_path):
+        start_prefix = start_path + "/"
+        under_start = sum(1 for item in links if item["path"].startswith(start_prefix))
+        if under_start >= 3:
+            return start_prefix
+
     target = docs_entry_url or start_url
     path = urllib.parse.urlparse(target).path.rstrip("/")
     if DOCS_HUB_PATH_RE.search(path):
@@ -478,6 +532,16 @@ def _infer_docs_prefix(start_url, docs_entry_url, links):
     if docs_count >= 3:
         return "/docs/"
     return ""
+
+
+def _infer_github_pages_repo(url):
+    match = GITHUB_PAGES_RE.match((url or "").strip())
+    if not match:
+        return None
+    owner, repo = match.group(1), match.group(2)
+    if re.search(r"\.[a-z0-9]{2,5}$", repo, re.I):
+        return None
+    return "https://github.com/%s/%s" % (owner, repo)
 
 
 GENERIC_CTA_RE = re.compile(
@@ -511,10 +575,11 @@ def discover_docs_site(start_url, fetch_fn, max_pages=48):
     start_canonical = _canonicalize_page_url(normalized) or normalized
     parsed_start = urllib.parse.urlparse(start_canonical)
     base_origin = "%s://%s" % (parsed_start.scheme, parsed_start.netloc)
+    base_prefix = (parsed_start.path.rstrip("/") + "/") if parsed_start.path not in ("", "/") else ""
 
     visited = set()
     all_links = {}  # canonical_url -> {"url", "path", "title"}
-    github_repo_url = None
+    github_repo_url = _infer_github_pages_repo(normalized)
     site_title = ""
     docs_entry_url = None
     probed_inner_doc = False
@@ -536,7 +601,10 @@ def discover_docs_site(start_url, fetch_fn, max_pages=48):
         if canon in visited:
             return None
         visited.add(canon)
-        status, final_url, content_type, body = fetch_fn(url)
+        try:
+            status, final_url, content_type, body = fetch_fn(url)
+        except Exception:
+            return None
         if status >= 400 or not body:
             return None
         if not _is_html_body(content_type, body):
@@ -544,20 +612,23 @@ def discover_docs_site(start_url, fetch_fn, max_pages=48):
         extracted = extract_page_links(body, final_url or url)
         if extracted["title"] and not site_title:
             site_title = extracted["title"]
-        if extracted["github_repo_url"] and not github_repo_url:
+        if extracted["github_repo_url"]:
             github_repo_url = extracted["github_repo_url"]
         _merge_links(extracted["links"], prefer_titles=prefer_titles)
         return extracted
 
-    # Hop 0: initial URL
-    hop0 = _probe(start_canonical)
+    # Hop 0: initial URL (preserve trailing slash when user provided a directory URL)
+    hop0 = _probe(normalized if normalized.endswith("/") else start_canonical)
+    if hop0 is None and normalized.endswith("/"):
+        visited.discard(start_canonical)
+        hop0 = _probe(start_canonical)
     if hop0 is None:
         return {
             "ok": False,
             "url": normalized,
             "site_title": "",
             "docs_entry_url": None,
-            "github_repo_url": None,
+            "github_repo_url": github_repo_url,
             "total_discovered": 0,
             "pages": [],
             "error": "无法访问目标官网文档页面（可能网络不可达或返回了错误状态码）。",
@@ -571,12 +642,15 @@ def discover_docs_site(start_url, fetch_fn, max_pages=48):
             and len([s for s in item["path"].split("/") if s]) >= 2
         )
 
-    # Hop 1: if landing page (/) or few doc links, follow docs entry link (e.g. /docs/)
+    # Hop 1: if landing page (/) or few doc links, follow docs entry link (exact URL first, trailing slash fallback)
     if parsed_start.path in ("/", "") or _count_doc_like() < 12:
         hub = _pick_docs_hub_url(list(all_links.values()), start_canonical)
         if hub:
             docs_entry_url = hub
-            _probe(hub + "/" if not hub.endswith("/") else hub, prefer_titles=True)
+            res_hub = _probe(hub, prefer_titles=True)
+            if res_hub is None and not hub.endswith("/"):
+                visited.discard(_canonicalize_page_url(hub) or hub)
+                _probe(hub + "/", prefer_titles=True)
 
     docs_prefix = _infer_docs_prefix(start_canonical, docs_entry_url, list(all_links.values()))
 
@@ -584,8 +658,7 @@ def discover_docs_site(start_url, fetch_fn, max_pages=48):
     if docs_prefix and parsed_start.path.startswith(docs_prefix) and start_depth >= 2:
         probed_inner_doc = True
 
-    # Hop 2: always probe at least 1 inner doc page when starting from a landing page or docs home
-    # so VitePress / Docusaurus / Mintlify full sidebars (with clean module titles) are harvested.
+    # Hop 2: probe inner doc pages across distinct sections so VitePress / Docusaurus sidebars are harvested.
     if not probed_inner_doc or _count_doc_like() < 16:
         probe_urls = _pick_sidebar_probe_urls(list(all_links.values()), visited, docs_prefix)
         for probe_url in probe_urls:
@@ -629,7 +702,12 @@ def discover_docs_site(start_url, fetch_fn, max_pages=48):
             }
         ]
 
-    ranked = rank_discovered_pages(candidate_pages, docs_prefix=docs_prefix, max_pages=max_pages)
+    ranked = rank_discovered_pages(
+        candidate_pages,
+        docs_prefix=docs_prefix,
+        max_pages=max_pages,
+        base_prefix=base_prefix,
+    )
 
     return {
         "ok": True,
@@ -649,10 +727,11 @@ async def discover_docs_site_async(start_url, async_fetch_fn, max_pages=48):
     start_canonical = _canonicalize_page_url(normalized) or normalized
     parsed_start = urllib.parse.urlparse(start_canonical)
     base_origin = "%s://%s" % (parsed_start.scheme, parsed_start.netloc)
+    base_prefix = (parsed_start.path.rstrip("/") + "/") if parsed_start.path not in ("", "/") else ""
 
     visited = set()
     all_links = {}
-    github_repo_url = None
+    github_repo_url = _infer_github_pages_repo(normalized)
     site_title = ""
     docs_entry_url = None
     probed_inner_doc = False
@@ -674,7 +753,10 @@ async def discover_docs_site_async(start_url, async_fetch_fn, max_pages=48):
         if canon in visited:
             return None
         visited.add(canon)
-        status, final_url, content_type, body = await async_fetch_fn(url)
+        try:
+            status, final_url, content_type, body = await async_fetch_fn(url)
+        except Exception:
+            return None
         if status >= 400 or not body:
             return None
         if not _is_html_body(content_type, body):
@@ -682,19 +764,22 @@ async def discover_docs_site_async(start_url, async_fetch_fn, max_pages=48):
         extracted = extract_page_links(body, final_url or url)
         if extracted["title"] and not site_title:
             site_title = extracted["title"]
-        if extracted["github_repo_url"] and not github_repo_url:
+        if extracted["github_repo_url"]:
             github_repo_url = extracted["github_repo_url"]
         _merge_links(extracted["links"], prefer_titles=prefer_titles)
         return extracted
 
-    hop0 = await _probe(start_canonical)
+    hop0 = await _probe(normalized if normalized.endswith("/") else start_canonical)
+    if hop0 is None and normalized.endswith("/"):
+        visited.discard(start_canonical)
+        hop0 = await _probe(start_canonical)
     if hop0 is None:
         return {
             "ok": False,
             "url": normalized,
             "site_title": "",
             "docs_entry_url": None,
-            "github_repo_url": None,
+            "github_repo_url": github_repo_url,
             "total_discovered": 0,
             "pages": [],
             "error": "无法访问目标官网文档页面（可能网络不可达或返回了错误状态码）。",
@@ -712,7 +797,10 @@ async def discover_docs_site_async(start_url, async_fetch_fn, max_pages=48):
         hub = _pick_docs_hub_url(list(all_links.values()), start_canonical)
         if hub:
             docs_entry_url = hub
-            await _probe(hub + "/" if not hub.endswith("/") else hub, prefer_titles=True)
+            res_hub = await _probe(hub, prefer_titles=True)
+            if res_hub is None and not hub.endswith("/"):
+                visited.discard(_canonicalize_page_url(hub) or hub)
+                await _probe(hub + "/", prefer_titles=True)
 
     docs_prefix = _infer_docs_prefix(start_canonical, docs_entry_url, list(all_links.values()))
 
@@ -762,7 +850,12 @@ async def discover_docs_site_async(start_url, async_fetch_fn, max_pages=48):
             }
         ]
 
-    ranked = rank_discovered_pages(candidate_pages, docs_prefix=docs_prefix, max_pages=max_pages)
+    ranked = rank_discovered_pages(
+        candidate_pages,
+        docs_prefix=docs_prefix,
+        max_pages=max_pages,
+        base_prefix=base_prefix,
+    )
 
     return {
         "ok": True,

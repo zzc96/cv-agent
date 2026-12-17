@@ -36,6 +36,7 @@ import {
   fetchGithubRepoBundle,
   fetchOfficialDocContent,
   normalizeOfficialDocUrl,
+  parseGithubPagesUrl,
   parseGithubRepoUrl,
   scoreAndSelectRepoFiles,
 } from './frameworkDocsFetcher';
@@ -1391,7 +1392,95 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       /旧版代理脚本/,
     );
   });
+
+  it('resolves GitHub Pages URLs zero-proxy and selects multi-chapter RL repos without 3-file truncation', async () => {
+    expect(parseGithubPagesUrl('https://datawhalechina.github.io/agentic-rl-lab/')).toEqual({
+      owner: 'datawhalechina',
+      repo: 'agentic-rl-lab',
+    });
+    expect(
+      parseGithubPagesUrl('https://datawhalechina.github.io/agentic-rl-lab/guide/grpo-dapo-gspo'),
+    ).toEqual({
+      owner: 'datawhalechina',
+      repo: 'agentic-rl-lab',
+    });
+    expect(parseGithubPagesUrl('https://alice.github.io/')).toEqual({
+      owner: 'alice',
+      repo: 'alice.github.io',
+    });
+    expect(parseGithubPagesUrl('https://weknora.weixin.qq.com/')).toBeNull();
+
+    const selected = scoreAndSelectRepoFiles(
+      [
+        'README.md',
+        'docs/content/guide/grpo-dapo-gspo.md',
+        'docs/content/guide/pytrio.md',
+        'docs/translations/en/guide/grpo-dapo-gspo.md',
+        'docs/content/en/guide/pytrio.md',
+        'experiments/grpo/readme.md',
+        'experiments/grpo/start.md',
+        'experiments/grpo/grpo.run.md',
+        'experiments/dapo/readme.md',
+        'experiments/gspo/readme.md',
+        'experiments/loss-functions/readme.md',
+        'experiments/general-opd/readme.md',
+        'experiments/search-r1/readme.md',
+        'experiments/retool/readme.md',
+      ],
+      'datawhalechina',
+      'agentic-rl-lab',
+      'main',
+    );
+    const paths = selected.map((f) => f.path);
+    expect(paths).toContain('docs/content/guide/grpo-dapo-gspo.md');
+    expect(paths).toContain('experiments/grpo/readme.md');
+    expect(paths).toContain('experiments/dapo/readme.md');
+    expect(paths).toContain('experiments/gspo/readme.md');
+    expect(paths).toContain('experiments/loss-functions/readme.md');
+    expect(paths).toContain('experiments/general-opd/readme.md');
+    expect(paths).toContain('experiments/search-r1/readme.md');
+    expect(paths).toContain('experiments/retool/readme.md');
+    // Must not truncate single-domain RL labs at 3 files
+    expect(selected.filter((f) => f.category === 'rl_training').length).toBeGreaterThanOrEqual(8);
+    // Must exclude English duplicates and runnable/start scratch docs
+    expect(paths).not.toContain('docs/translations/en/guide/grpo-dapo-gspo.md');
+    expect(paths).not.toContain('docs/content/en/guide/pytrio.md');
+    expect(paths).not.toContain('experiments/grpo/start.md');
+    expect(paths).not.toContain('experiments/grpo/grpo.run.md');
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ default_branch: 'main', description: 'Agentic RL Lab' }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            tree: [
+              { path: 'docs/content/guide/grpo-dapo-gspo.md', type: 'blob' },
+              { path: 'experiments/grpo/readme.md', type: 'blob' },
+              { path: 'experiments/dapo/readme.md', type: 'blob' },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const repo = await discoverGithubRepoDocs('https://datawhalechina.github.io/agentic-rl-lab/');
+    expect(repo.owner).toBe('datawhalechina');
+    expect(repo.repo).toBe('agentic-rl-lab');
+    expect(repo.branch).toBe('main');
+    expect(repo.files.every((f) => f.category === 'rl_training')).toBe(true);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://api.github.com/repos/datawhalechina/agentic-rl-lab',
+    );
+  });
 });
+
 
 
 
