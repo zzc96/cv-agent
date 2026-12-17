@@ -28,6 +28,7 @@ import {
   chatCompletion,
   chatCompletionJson,
   chatCompletionStream,
+  salvageTruncatedJsonObjects,
   type ChatMessage,
 } from './llmClient';
 
@@ -960,12 +961,74 @@ export async function askInterviewCoachWithLlm(
   });
 }
 
+function extractTopicTitle(record: Record<string, unknown>): string {
+  return (
+    asString(record.title) ||
+    asString(record.name) ||
+    asString(record.heading) ||
+    asString(record.topic)
+  );
+}
+
+function extractTopicSummary(record: Record<string, unknown>): string {
+  return (
+    asString(record.internalsSummary) ||
+    asString(record.internals_summary) ||
+    asString(record.summary) ||
+    asString(record.content) ||
+    asString(record.markdown)
+  );
+}
+
 function isRawDistilledTopic(val: unknown): val is Record<string, unknown> {
   return (
     isRecord(val) &&
-    typeof val.title === 'string' &&
-    typeof val.internalsSummary === 'string'
+    extractTopicTitle(val).length > 0 &&
+    extractTopicSummary(val).length > 0
   );
+}
+
+function extractRawTopicRecords(val: unknown): Record<string, unknown>[] {
+  if (Array.isArray(val)) {
+    return val.filter((item): item is Record<string, unknown> => isRawDistilledTopic(item));
+  }
+  if (!isRecord(val)) return [];
+  for (const key of ['topics', 'chapters', 'items', 'cards', 'modules', 'skills']) {
+    const candidate = val[key];
+    if (Array.isArray(candidate)) {
+      const valid = candidate.filter((item): item is Record<string, unknown> =>
+        isRawDistilledTopic(item),
+      );
+      if (valid.length > 0) return valid;
+    }
+  }
+  if (isRawDistilledTopic(val)) {
+    return [val];
+  }
+  return [];
+}
+
+function normalizeDistilledTopic(
+  item: Record<string, unknown>,
+  frameworkName: string,
+  defaultSourceUrl: string,
+  idx: number,
+): FrameworkKnowledgeTopic {
+  const anchors = asStringArray(
+    item.codeOrConfigAnchors ?? item.code_or_config_anchors ?? item.keyMechanisms ?? item.anchors,
+  );
+  const resumeAngles = asStringArray(item.resumeAngles ?? item.resume_angles);
+  const interviewProbes = asStringArray(item.interviewProbes ?? item.interview_probes);
+  return {
+    id: makeId('topic', idx + 1),
+    title: extractTopicTitle(item) || `${frameworkName} 核心机制 #${idx + 1}`,
+    keywords: asStringArray(item.keywords ?? item.tags).slice(0, 14),
+    sourceUrl: asString(item.sourceUrl ?? item.source_url) || defaultSourceUrl.trim(),
+    internalsSummary: extractTopicSummary(item),
+    codeOrConfigAnchors: anchors.slice(0, 8),
+    resumeAngles: resumeAngles.slice(0, 3),
+    interviewProbes: interviewProbes.slice(0, 4),
+  };
 }
 
 export async function distillFrameworkDocToTopicWithLlm(
@@ -985,7 +1048,7 @@ export async function distillFrameworkDocToTopicWithLlm(
         '硬性质量与风格约束：',
         '1. **去代码化抽象原则（最核心）**：源码仅作为核实事实的依据，绝不要在正文中粘贴 Python/Go/JSON 代码片段、正则表达式、源码文件路径（如 xxx.go / xxx.py）或内部私有函数名。请把代码实现“翻译”成清晰的设计逻辑、数学/算法公式、决策流程与工程权衡。',
         '2. 严格忠实于给定材料中的参数数值、权重、阈值与边界，严禁臆造原文未出现的数字或机制。',
-        '3. internalsSummary 必须使用清晰的结构化 Markdown 调研报告排版（450-900 字，JSON 字符串内用 \\n 换行），包含以下小节（原文无对应内容可合并）：',
+        '3. internalsSummary 必须使用清晰的结构化 Markdown 调研报告排版（450-850 字，JSON 字符串内用 \\n 换行；所有 LaTeX 公式中的反斜杠务必双写，如 \\\\frac、\\\\sum、\\\\theta），包含以下小节（原文无对应内容可合并）：',
         '   - `#### 核心痛点与设计目标`：1-2 句话讲清要解决什么工程矛盾（如量纲冲突、跨页丢表头、多跳误杀、Token 膨胀等）。',
         '   - `#### 核心算法公式与参数模型`：凡有打分、融合、归一化、衰减、淘汰、预算或阈值规则，必须使用标准 LaTeX 数学公式（块级公式用独立行 `$$ ... $$`，行内用 `$ ... $`）写出，并用 Markdown 表格说明关键参数/权重及设计意图。',
         '   - `#### 设计逻辑与执行步骤`：用自然语言按 **Step 1 / Step 2 / Step 3** 讲清决策流转与关键分支。',
@@ -1021,30 +1084,21 @@ export async function distillFrameworkDocToTopicWithLlm(
   const parsed = await chatCompletionJson(
     settings,
     messages,
-    isRawDistilledTopic,
+    (val): val is unknown => extractRawTopicRecords(val).length > 0,
     '官方文档/源码 Skill 提炼',
-    { temperature: 0.2 },
+    {
+      temperature: 0.2,
+      salvageFallback: (raw) => {
+        const salvaged = salvageTruncatedJsonObjects(raw).filter((item) =>
+          isRawDistilledTopic(item),
+        );
+        return salvaged.length > 0 ? salvaged[0] : null;
+      },
+    },
   );
 
-  return {
-    id: makeId('topic', 1),
-    title: asString(parsed.title, `${params.frameworkName} 核心机制`),
-    keywords: asStringArray(parsed.keywords).slice(0, 14),
-    sourceUrl: params.sourceUrl.trim(),
-    internalsSummary: asString(parsed.internalsSummary),
-    codeOrConfigAnchors: asStringArray(parsed.codeOrConfigAnchors).slice(0, 8),
-    resumeAngles: asStringArray(parsed.resumeAngles).slice(0, 3),
-    interviewProbes: asStringArray(parsed.interviewProbes).slice(0, 4),
-  };
-}
-
-function isRawMultiTopicResponse(val: unknown): val is { topics: Record<string, unknown>[] } {
-  return (
-    isRecord(val) &&
-    Array.isArray(val.topics) &&
-    val.topics.length > 0 &&
-    val.topics.some((item) => isRawDistilledTopic(item))
-  );
+  const first = extractRawTopicRecords(parsed)[0];
+  return normalizeDistilledTopic(first, params.frameworkName, params.sourceUrl, 0);
 }
 
 export async function distillFrameworkDocToTopicsWithLlm(
@@ -1080,10 +1134,10 @@ export async function distillFrameworkDocToTopicsWithLlm(
           ' 章）「设计逻辑与算法原理调研章节」，供读者吃透底层思想并用于简历架构设计与面试深挖。',
         '硬性质量与风格约束：',
         '1. **去代码化抽象原则（最核心）**：源码仅作为核实事实准确性的依据，严禁在正文中粘贴 Python/Go/JSON 代码块、正则表达式、源码文件路径（如 xxx.go / xxx.py）或内部私有函数名。务必把代码实现抽象“翻译”为清晰的设计动机、数学/算法公式、逻辑流程与工程取舍。',
-        '2. 按独立子系统拆分章节（如文档解析、结构切片、混合检索与 RRF、重排与 MMR、上下文压缩、工具治理、长期记忆、多 Agent 协作、沙箱安全等），只为材料中有实质支撑的维度建章，绝不脑补原文未出现的参数数值。',
-        '3. 每章 internalsSummary 必须采用结构化 Markdown 调研报告排版（400-850 字，JSON 字符串内用 \\n 换行），包含以下小节（无对应内容可合并）：',
+        '2. 按独立子系统拆分章节（如文档解析、结构切片、混合检索与 RRF、重排与 MMR、上下文压缩、工具治理、长期记忆、多 Agent 协作、沙箱安全、RL 损失函数与优势估计、动态采样与在线蒸馏等），只为材料中有实质支撑的维度建章，绝不脑补原文未出现的参数数值。',
+        '3. 每章 internalsSummary 必须采用结构化 Markdown 调研报告排版（350-650 字，精炼完整避免超长截断；JSON 字符串内用 \\n 换行，所有 LaTeX 公式的反斜杠务必双写，如 \\\\frac、\\\\sum、\\\\theta），包含以下小节（无对应内容可合并）：',
         '   - `#### 核心痛点与设计目标`（1-2 句直击工程矛盾）',
-        '   - `#### 核心算法公式与参数模型`（打分/融合/归一化/衰减/淘汰/预算公式必须用独立行 `$$ ... $$` LaTeX 数学公式写出，并用 Markdown 表格说明权重与阈值）',
+        '   - `#### 核心算法公式与参数模型`（打分/融合/归一化/衰减/淘汰/预算/损失公式必须用独立行 `$$ ... $$` LaTeX 数学公式写出，并用 Markdown 表格说明权重与阈值）',
         '   - `#### 设计逻辑与执行步骤`（用自然语言按 **Step 1 / Step 2 / Step 3** 讲清决策流转）',
         '   - `#### 直观推演示例`（用对比表或具体数值算例直观演示算法效果）',
         '   - `#### 工程权衡与降级边界`（异常兜底、降级策略与性能/成本取舍）',
@@ -1120,27 +1174,39 @@ export async function distillFrameworkDocToTopicsWithLlm(
     },
   ];
 
+  function isMultiTopicContainer(val: unknown): boolean {
+    if (Array.isArray(val)) {
+      return val.some((item) => isRawDistilledTopic(item));
+    }
+    if (!isRecord(val)) return false;
+    for (const key of ['topics', 'chapters', 'items', 'cards', 'modules', 'skills']) {
+      const candidate = val[key];
+      if (Array.isArray(candidate) && candidate.some((item) => isRawDistilledTopic(item))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   const parsed = await chatCompletionJson(
     settings,
     messages,
-    (val): val is { topics: Record<string, unknown>[] } | Record<string, unknown> =>
-      isRawMultiTopicResponse(val) || isRawDistilledTopic(val),
+    (val): val is unknown => isMultiTopicContainer(val),
     '多专题官方文档/源码 Skill 拆解',
-    { temperature: 0.2 },
+    {
+      temperature: 0.2,
+      salvageFallback: (raw) => {
+        const salvaged = salvageTruncatedJsonObjects(raw).filter((item) =>
+          isRawDistilledTopic(item),
+        );
+        return salvaged.length > 0 ? { topics: salvaged } : null;
+      },
+    },
   );
 
-  const rawList: Record<string, unknown>[] = isRawMultiTopicResponse(parsed)
-    ? parsed.topics.filter((item) => isRawDistilledTopic(item))
-    : [parsed];
+  const rawList = extractRawTopicRecords(parsed);
 
-  return rawList.slice(0, maxTopics).map((item, idx) => ({
-    id: makeId('topic', idx + 1),
-    title: asString(item.title, `${params.frameworkName} 核心机制 #${idx + 1}`),
-    keywords: asStringArray(item.keywords).slice(0, 14),
-    sourceUrl: asString(item.sourceUrl) || params.sourceUrl.trim(),
-    internalsSummary: asString(item.internalsSummary),
-    codeOrConfigAnchors: asStringArray(item.codeOrConfigAnchors).slice(0, 8),
-    resumeAngles: asStringArray(item.resumeAngles).slice(0, 3),
-    interviewProbes: asStringArray(item.interviewProbes).slice(0, 4),
-  }));
+  return rawList
+    .slice(0, maxTopics)
+    .map((item, idx) => normalizeDistilledTopic(item, params.frameworkName, params.sourceUrl, idx));
 }

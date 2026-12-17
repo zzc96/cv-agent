@@ -182,7 +182,7 @@ export default function App() {
 
       {/* Floating Toast Notification */}
       {toast && (
-        <div className="no-print fixed right-4 bottom-4 z-40 max-w-md">
+        <div className="no-print fixed right-4 bottom-4 z-[70] max-w-md">
           <div
             role="status"
             className={`flex items-start gap-2.5 rounded-lg border px-4 py-3 text-xs shadow-lg ${

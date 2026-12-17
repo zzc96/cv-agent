@@ -8,6 +8,8 @@ import {
   extractJsonFromText,
   fetchAvailableModels,
   parseJsonBoundary,
+  repairJsonStringEscapes,
+  salvageTruncatedJsonObjects,
 } from './llmClient';
 import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domain/depthRubric';
 import {
@@ -1479,7 +1481,132 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       'https://api.github.com/repos/datawhalechina/agentic-rl-lab',
     );
   });
+
+  it('repairs unescaped LaTeX backslashes in JSON and salvages complete RL chapters from truncated output', async () => {
+    // Raw LLM output with single-escaped LaTeX commands (\frac, \sum, \theta, \text, \beta, \mathbb, \pi, \|, \left, \right, \nabla)
+    const rawLatexJson = String.raw`{
+  "topics": [
+    {
+      "title": "GRPO 组相对策略优化与无 Critic 优势估计",
+      "keywords": ["GRPO", "RL", "优势估计"],
+      "internalsSummary": "#### 核心公式\n$$\n\mathcal{J}_{\text{GRPO}}(\theta) = \frac{1}{G}\sum_{i=1}^G \min\left(r_i(\theta)\hat{A}_i, \text{clip}(r_i(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_i\right) - \beta \mathbb{D}_{\text{KL}}(\pi_\theta \| \pi_{\text{ref}})\n$$\n#### 梯度方向\n$\nabla_\theta J$ 与 $\rho_i$ 保持稳定。\nnot affected newline",
+      "codeOrConfigAnchors": ["无 Critic 组内归一化", "Clip 阈值 0.2"],
+      "resumeAngles": ["基于 GRPO 省去 Critic 显存开销"],
+      "interviewProbes": ["GRPO 为什么去掉了 Critic？"]
+    }
+  ]
+}`;
+
+    const repaired = repairJsonStringEscapes(rawLatexJson);
+    const parsedDirect = JSON.parse(repaired) as { topics: Array<{ internalsSummary: string }> };
+    const summary = parsedDirect.topics[0].internalsSummary;
+    // Must preserve intact LaTeX backslashes without corrupting into \f, \t, \b, \r control characters
+    expect(summary).toContain(String.raw`\frac{1}{G}\sum_{i=1}^G`);
+    expect(summary).toContain(String.raw`\theta`);
+    expect(summary).toContain(String.raw`\text{clip}`);
+    expect(summary).toContain(String.raw`\beta \mathbb{D}`);
+    expect(summary).toContain(String.raw`\pi_\theta \| \pi_{\text{ref}}`);
+    expect(summary).toContain(String.raw`\right)`);
+    expect(summary).toContain(String.raw`\nabla_\theta`);
+    expect(summary).toContain(String.raw`\rho_i`);
+    // Must keep genuine Markdown newlines intact
+    expect(summary).toContain('#### 核心公式\n$$');
+    expect(summary).toContain('\nnot affected newline');
+    // Must not introduce ASCII control chars \f (0x0c), \b (0x08), or \r (0x0d)
+    expect(/[\x08\x0c\x0d]/.test(summary)).toBe(false);
+
+    // Truncated multi-chapter output cut off mid-chapter 3 after hitting max_tokens
+    const truncatedRaw = String.raw`{
+  "topics": [
+    {
+      "title": "GRPO 优势归一化",
+      "keywords": ["GRPO"],
+      "internalsSummary": "$$\hat{A}_i = \frac{r_i - \mu}{\sigma}$$"
+    },
+    {
+      "title": "DAPO Clip-Higher 与动态采样",
+      "keywords": ["DAPO"],
+      "internalsSummary": "上界放宽到 $\epsilon_{\text{high}} = 0.28$ 防止熵坍缩。"
+    },
+    {
+      "title": "GSPO 序列级重要性采样",
+      "internalsSummary": "这里因为 max_tokens 突然截断了`;
+
+    const salvaged = salvageTruncatedJsonObjects(truncatedRaw);
+    expect(salvaged).toHaveLength(2);
+    expect(salvaged[0].title).toBe('GRPO 优势归一化');
+    expect(salvaged[1].title).toBe('DAPO Clip-Higher 与动态采样');
+
+    // End-to-end distillFrameworkDocToTopicsWithLlm:
+    // Call 1: rawLatexJson succeeds on FIRST try without a repair retry;
+    // Call 2: truncatedRaw salvages 2 complete topics without throwing;
+    // Call 3: alternative container shape { chapters: [{ name, summary }] } works cleanly.
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: rawLatexJson } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: truncatedRaw } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    chapters: [
+                      {
+                        name: 'OPSD 自蒸馏机制',
+                        summary: '固定 step-0 Teacher 在 Student 自采样轨迹上计算 KL 信号。',
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const topics1 = await distillFrameworkDocToTopicsWithLlm(makeSettings(), {
+      frameworkName: 'Agentic RL Lab',
+      sourceUrl: 'https://datawhalechina.github.io/agentic-rl-lab/',
+      rawContent: 'GRPO formula content...',
+      targetDimensions: ['算法原理与损失函数'],
+    });
+    expect(topics1).toHaveLength(1);
+    expect(topics1[0].internalsSummary).toContain(String.raw`\frac{1}{G}\sum_{i=1}^G`);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const topics2 = await distillFrameworkDocToTopicsWithLlm(makeSettings(), {
+      frameworkName: 'Agentic RL Lab',
+      sourceUrl: 'https://datawhalechina.github.io/agentic-rl-lab/',
+      rawContent: 'GRPO + DAPO + GSPO content...',
+      targetDimensions: ['算法原理与损失函数', '动态采样'],
+    });
+    expect(topics2).toHaveLength(2);
+    expect(topics2[1].title).toContain('DAPO');
+
+    const topics3 = await distillFrameworkDocToTopicsWithLlm(makeSettings(), {
+      frameworkName: 'Agentic RL Lab',
+      sourceUrl: 'https://datawhalechina.github.io/agentic-rl-lab/',
+      rawContent: 'OPSD content...',
+      targetDimensions: ['在线蒸馏'],
+    });
+    expect(topics3).toHaveLength(1);
+    expect(topics3[0].title).toBe('OPSD 自蒸馏机制');
+    expect(topics3[0].internalsSummary).toContain('step-0 Teacher');
+  });
 });
+
 
 
 

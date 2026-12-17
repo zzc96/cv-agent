@@ -11,6 +11,165 @@ export interface ChatCompletionOptions {
   signal?: AbortSignal;
 }
 
+export function repairJsonStringEscapes(text: string): string {
+  let out = '';
+  let inString = false;
+  let inDisplayMath = false;
+  let inInlineMath = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+
+    if (!inString) {
+      if (ch === '"') {
+        inString = true;
+        inDisplayMath = false;
+        inInlineMath = false;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = false;
+      inDisplayMath = false;
+      inInlineMath = false;
+      out += ch;
+      continue;
+    }
+
+    if (ch === '\n') {
+      out += '\\n';
+      continue;
+    }
+    if (ch === '\r') {
+      out += '\\r';
+      continue;
+    }
+    if (ch === '\t') {
+      out += '\\t';
+      continue;
+    }
+
+    if (ch === '$') {
+      if (text[i + 1] === '$') {
+        inDisplayMath = !inDisplayMath;
+        out += '$$';
+        i += 1;
+        continue;
+      }
+      if (!inDisplayMath) {
+        inInlineMath = !inInlineMath;
+      }
+      out += '$';
+      continue;
+    }
+
+    if (ch === '\\') {
+      const next = text[i + 1];
+      if (next === undefined) {
+        out += '\\\\';
+        continue;
+      }
+      // Already-escaped backslash, quote, or slash — consume pair as-is so valid \\frac / \\sum stay intact.
+      if (next === '\\' || next === '"' || next === '/') {
+        out += '\\' + next;
+        i += 1;
+        continue;
+      }
+      if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) {
+        out += text.slice(i, i + 6);
+        i += 5;
+        continue;
+      }
+
+      const rest = text.slice(i + 1);
+      const inMath = inDisplayMath || inInlineMath;
+
+      if (next === 'f' || next === 'b') {
+        // ASCII formfeed/backspace never legitimately precedes letters in JSON prose; it is LaTeX (\frac, \beta, \begin, \bar, \big, \boxed, \binom, \forall).
+        if (/^[fb][a-zA-Z]/.test(rest)) {
+          out += '\\\\' + next;
+          i += 1;
+          continue;
+        }
+        out += '\\' + next;
+        i += 1;
+        continue;
+      }
+
+      if (next === 't') {
+        if (
+          /^t(?:heta|ext(?=[{\s])|au(?![a-zA-Z])|imes(?![a-zA-Z])|ilde|anh|riangle|iny(?![a-zA-Z])|hick)/.test(
+            rest,
+          ) ||
+          (inMath && /^t(?:ext|o(?![a-zA-Z])|op(?![a-zA-Z]))/.test(rest))
+        ) {
+          out += '\\\\t';
+          i += 1;
+          continue;
+        }
+        out += '\\t';
+        i += 1;
+        continue;
+      }
+
+      if (next === 'r') {
+        if (
+          /^r(?:ight|ho(?![a-zA-Z])|angle|floor|ceil)/.test(rest) ||
+          (inMath && /^r(?:ule|ef|eal|m(?![a-zA-Z]))/.test(rest))
+        ) {
+          out += '\\\\r';
+          i += 1;
+          continue;
+        }
+        out += '\\r';
+        i += 1;
+        continue;
+      }
+
+      if (next === 'n') {
+        if (
+          /^n(?:abla|eq(?![a-zA-Z])|orm(?![a-zA-Z])|less|gtr|subseteq)/.test(rest) ||
+          (inMath && /^n(?:u(?![a-zA-Z])|ot(?![a-zA-Z])|i(?![a-zA-Z])|ewline|mid)/.test(rest))
+        ) {
+          out += '\\\\n';
+          i += 1;
+          continue;
+        }
+        out += '\\n';
+        i += 1;
+        continue;
+      }
+
+      // Any other \X inside JSON string (e.g. \sum, \pi, \left, \cdot, \clip, \mathbb, \mathcal, \epsilon, \|, \{) is illegal JSON -> double-escape.
+      out += '\\\\' + next;
+      i += 1;
+      continue;
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
+function tryParseJsonWithRepair(candidate: string): { parsed: unknown; jsonText: string } | null {
+  const repaired = repairJsonStringEscapes(candidate);
+  try {
+    return { parsed: JSON.parse(repaired), jsonText: repaired };
+  } catch {
+    if (repaired !== candidate) {
+      try {
+        return { parsed: JSON.parse(candidate), jsonText: candidate };
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
 function findBalancedJson(text: string): string | null {
   for (let start = 0; start < text.length; start += 1) {
     const ch = text[start];
@@ -44,12 +203,11 @@ function findBalancedJson(text: string): string | null {
           stack.pop();
           if (stack.length === 0) {
             const candidate = text.slice(start, i + 1);
-            try {
-              JSON.parse(candidate);
-              return candidate;
-            } catch {
-              break;
+            const parsed = tryParseJsonWithRepair(candidate);
+            if (parsed) {
+              return parsed.jsonText;
             }
+            break;
           }
         } else {
           break;
@@ -60,33 +218,88 @@ function findBalancedJson(text: string): string | null {
   return null;
 }
 
+export function salvageTruncatedJsonObjects(raw: string): Record<string, unknown>[] {
+  let text = raw.trim();
+  if (!text) return [];
+  text = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  const repaired = repairJsonStringEscapes(text);
+
+  // Start scanning from the array opening `[` of `"topics": [` / `"chapters": [` / top-level `[`
+  const arrayFieldMatch = /"(?:topics|chapters|items|cards|modules)"\s*:\s*\[/i.exec(repaired);
+  const scanStart = arrayFieldMatch
+    ? arrayFieldMatch.index + arrayFieldMatch[0].length
+    : repaired.indexOf('[') >= 0
+      ? repaired.indexOf('[') + 1
+      : 0;
+
+  const objects: Record<string, unknown>[] = [];
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (let i = scanStart; i < repaired.length; i += 1) {
+    const cur = repaired[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (cur === '\\') {
+        escaped = true;
+      } else if (cur === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (cur === '"') {
+      inString = true;
+    } else if (cur === '{') {
+      if (depth === 0) objStart = i;
+      depth += 1;
+    } else if (cur === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && objStart >= 0) {
+          const slice = repaired.slice(objStart, i + 1);
+          try {
+            const parsed: unknown = JSON.parse(slice);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              objects.push(parsed as Record<string, unknown>);
+            }
+          } catch {
+            // Skip malformed fragment
+          }
+          objStart = -1;
+        }
+      }
+    } else if (cur === ']' && depth === 0) {
+      break;
+    }
+  }
+
+  return objects;
+}
+
 export function extractJsonFromText(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
 
-  try {
-    JSON.parse(trimmed);
-    return trimmed;
-  } catch {
-    // Continue to fence and balanced extraction.
-  }
+  const direct = tryParseJsonWithRepair(trimmed);
+  if (direct) return direct.jsonText;
 
   const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
   let match: RegExpExecArray | null;
   while ((match = fenceRegex.exec(trimmed)) !== null) {
     const inner = match[1].trim();
     if (!inner) continue;
-    try {
-      JSON.parse(inner);
-      return inner;
-    } catch {
-      const balanced = findBalancedJson(inner);
-      if (balanced) return balanced;
-    }
+    const fenced = tryParseJsonWithRepair(inner);
+    if (fenced) return fenced.jsonText;
+    const balanced = findBalancedJson(inner);
+    if (balanced) return balanced;
   }
 
   const balanced = findBalancedJson(trimmed);
-  return balanced ?? trimmed;
+  return balanced ?? repairJsonStringEscapes(trimmed);
 }
 
 export function parseJsonBoundary<T>(
@@ -482,16 +695,26 @@ export async function chatCompletionJson<T>(
   messages: ChatMessage[],
   validator: (val: unknown) => val is T,
   label: string,
-  options: { temperature?: number; signal?: AbortSignal } = {},
+  options: {
+    temperature?: number;
+    signal?: AbortSignal;
+    salvageFallback?: (raw: string) => T | null;
+  } = {},
 ): Promise<T> {
   const firstRaw = await chatCompletion(settings, messages, {
-    ...options,
+    temperature: options.temperature,
+    signal: options.signal,
     jsonMode: true,
   });
 
   try {
     return parseJsonBoundary(firstRaw, validator, label);
   } catch (firstErr) {
+    const firstSalvaged = options.salvageFallback?.(firstRaw);
+    if (firstSalvaged !== null && firstSalvaged !== undefined) {
+      return firstSalvaged;
+    }
+
     const errMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
     const repairMessages: ChatMessage[] = [
       ...messages,
@@ -500,16 +723,24 @@ export async function chatCompletionJson<T>(
         role: 'user',
         content:
           `你上一次的输出未通过严格 JSON 校验（原因：${errMsg}）。` +
-          '请不要输出任何解释文字或 Markdown 代码块，仅返回一个严格合法、字段完整的 JSON 对象。',
+          '请不要输出任何解释文字或 Markdown 代码块，仅返回一个严格合法、字段完整的 JSON 对象；JSON 字符串中若包含 LaTeX 公式，请务必将所有反斜杠双写（例如 \\\\frac、\\\\sum、\\\\theta），并控制篇幅确保 JSON 完整闭合。',
       },
     ];
 
     const repairedRaw = await chatCompletion(settings, repairMessages, {
-      ...options,
+      signal: options.signal,
       jsonMode: true,
       temperature: 0.1,
     });
-    return parseJsonBoundary(repairedRaw, validator, `${label}（自动修复后）`);
+    try {
+      return parseJsonBoundary(repairedRaw, validator, `${label}（自动修复后）`);
+    } catch (repairErr) {
+      const repairedSalvaged = options.salvageFallback?.(repairedRaw);
+      if (repairedSalvaged !== null && repairedSalvaged !== undefined) {
+        return repairedSalvaged;
+      }
+      throw repairErr;
+    }
   }
 }
 

@@ -319,9 +319,9 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             payload = {}
         if payload.get("stream") is True:
-            self._forward_stream(base + "/chat/completions", api_key, payload=payload, timeout=120)
+            self._forward_stream(base + "/chat/completions", api_key, payload=payload, timeout=240)
             return
-        self._forward_json("POST", base + "/chat/completions", api_key, payload=payload, timeout=120)
+        self._forward_json("POST", base + "/chat/completions", api_key, payload=payload, timeout=240)
 
     def _handle_llm_models(self, data):
         try:

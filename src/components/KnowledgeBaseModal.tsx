@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -135,11 +136,49 @@ export function KnowledgeBaseModal({
   const [siteSearchQuery, setSiteSearchQuery] = useState('');
   const [fetchingDoc, setFetchingDoc] = useState(false);
   const [distilling, setDistilling] = useState(false);
+  const [importFeedback, setImportFeedback] = useState<{
+    tone: 'error' | 'success' | 'info';
+    message: string;
+  } | null>(null);
+  const [browseBanner, setBrowseBanner] = useState<string | null>(null);
 
   if (!open) return null;
 
   const activeSkill =
     mergedSkills.find((s) => s.id === selectedSkillId) ?? mergedSkills[0] ?? null;
+
+  const trimmedFrameworkName = frameworkName.trim();
+  const matchedTargetSkill = trimmedFrameworkName
+    ? (mergedSkills.find((s) => {
+        const key = canonicalKey(trimmedFrameworkName);
+        return (
+          canonicalKey(s.name) === key ||
+          canonicalKey(s.id) === key ||
+          s.aliases.some((alias) => canonicalKey(alias) === key)
+        );
+      }) ?? null)
+    : null;
+
+  function notifyImport(message: string, tone: 'info' | 'success' | 'error' = 'info') {
+    setImportFeedback({ tone, message });
+    onNotify(message, tone);
+  }
+
+  function handleStartNewImport() {
+    setFrameworkName('');
+    setAliasesInput('');
+    setDocUrl('');
+    setFocusHint('');
+    setRawContent('');
+    setDiscoveredRepo(null);
+    setSelectedRepoPaths([]);
+    setDiscoveredSite(null);
+    setSelectedSiteUrls([]);
+    setSaveMode('append');
+    setDistillMode('multi');
+    setImportFeedback(null);
+    setTab('import');
+  }
 
   function toggleTopicCollapsed(topicId: string) {
     setCollapsedTopics((prev) => ({ ...prev, [topicId]: !prev[topicId] }));
@@ -187,7 +226,7 @@ export function KnowledgeBaseModal({
       setSelectedDimensions([...AGENT_DISTILL_DIMENSIONS]);
     }
     setTab('import');
-    onNotify(
+    notifyImport(
       `已预填「${skill.name}」并切换为「覆盖重建」模式：点击扫描文档/仓库后重新 AI 提炼，即可替换该框架下的旧自定义卡片。`,
       'info',
     );
@@ -257,40 +296,43 @@ export function KnowledgeBaseModal({
     repoInfo: DiscoveredGithubRepo,
     paths: string[],
   ) {
+    setImportFeedback(null);
     setFetchingDoc(true);
     try {
       const bundle = await fetchGithubRepoBundle(repoInfo, paths, 32000);
       setRawContent(bundle.content);
       setDistillMode(bundle.fetchedFiles.length > 1 ? 'multi' : 'single');
-      onNotify(
+      notifyImport(
         `已直连拉取 ${bundle.fetchedFiles.length} 份仓库文档/源码（共 ${bundle.content.length} 字符），可直接点击下方「AI 多专题拆解」一次生成多篇底层原理卡片。`,
         'success',
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '拉取所选仓库文件失败。', 'error');
+      notifyImport(err instanceof Error ? err.message : '拉取所选仓库文件失败。', 'error');
     } finally {
       setFetchingDoc(false);
     }
   }
 
   async function handleFetchSelectedSitePages(urls: string[]) {
+    setImportFeedback(null);
     setFetchingDoc(true);
     try {
       const bundle = await fetchDocsSiteBundle(urls, settings, 34000);
       setRawContent(bundle.content);
       setDistillMode(bundle.fetchedPages.length > 1 ? 'multi' : 'single');
-      onNotify(
+      notifyImport(
         `已批量抓取 ${bundle.fetchedPages.length} 个官网文档页面（共 ${bundle.content.length} 字符），可直接点击下方按钮一次拆解为多篇源码/架构专题卡片。`,
         'success',
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '批量抓取官网页面失败。', 'error');
+      notifyImport(err instanceof Error ? err.message : '批量抓取官网页面失败。', 'error');
     } finally {
       setFetchingDoc(false);
     }
   }
 
   async function handleScanGithubRepo(targetUrl: string) {
+    setImportFeedback(null);
     setDiscoveredSite(null);
     setSelectedSiteUrls([]);
     setFetchingDoc(true);
@@ -307,18 +349,19 @@ export function KnowledgeBaseModal({
       if (!frameworkName.trim()) {
         setFrameworkName(discovered.repo);
       }
-      onNotify(
+      notifyImport(
         `已扫描 ${discovered.owner}/${discovered.repo}@${discovered.branch}，发现 ${discovered.files.length} 份核心文件并自动合并拉取前 ${bundle.fetchedFiles.length} 份（${bundle.content.length} 字符）。你可勾选调整文件后一键拆解多篇专题。`,
         'success',
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '扫描 GitHub 仓库失败。', 'error');
+      notifyImport(err instanceof Error ? err.message : '扫描 GitHub 仓库失败。', 'error');
     } finally {
       setFetchingDoc(false);
     }
   }
 
   async function handleScanDocsSite(targetUrl: string, fallbackReason?: string) {
+    setImportFeedback(null);
     setDiscoveredRepo(null);
     setSelectedRepoPaths([]);
     setSiteCategoryFilter('all');
@@ -338,19 +381,19 @@ export function KnowledgeBaseModal({
         const cleanedTitle = site.siteTitle.split(/\s*[|\-–—]\s*/)[0]?.trim();
         if (cleanedTitle) setFrameworkName(cleanedTitle);
       }
-      onNotify(
+      notifyImport(
         `已穿透官网目录发现 ${site.totalDiscovered} 个文档页面，并自动合并拉取前 ${bundle.fetchedPages.length} 个核心模块页（${bundle.content.length} 字符）${site.githubRepoUrl ? '；同时检测到开源 GitHub 仓库，可一键切至源码扫描' : ''}。`,
         'success',
       );
     } catch (err) {
       const siteMsg = err instanceof Error ? err.message : '扫描官网文档目录失败。';
       if (fallbackReason) {
-        onNotify(
+        notifyImport(
           `GitHub Pages 直连仓库失败（${fallbackReason}），降级本地代理扫描站点也失败（${siteMsg}）。`,
           'error',
         );
       } else {
-        onNotify(siteMsg, 'error');
+        notifyImport(siteMsg, 'error');
       }
     } finally {
       setFetchingDoc(false);
@@ -359,9 +402,10 @@ export function KnowledgeBaseModal({
 
   async function handleFetchSinglePageOnly() {
     if (!docUrl.trim()) {
-      onNotify('请先输入链接。', 'error');
+      notifyImport('请先输入链接。', 'error');
       return;
     }
+    setImportFeedback(null);
     setDiscoveredRepo(null);
     setSelectedRepoPaths([]);
     setDiscoveredSite(null);
@@ -370,12 +414,12 @@ export function KnowledgeBaseModal({
     try {
       const fetched = await fetchOfficialDocContent(docUrl, settings);
       setRawContent(fetched.content);
-      onNotify(
+      notifyImport(
         `已${fetched.via === 'direct' ? '直连免代理' : '经本地代理'}获取单页「${fetched.title}」（${fetched.content.length} 字符${fetched.truncated ? '，已截断前 18000 字符' : ''}）。`,
         'success',
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '抓取单页文档失败。', 'error');
+      notifyImport(err instanceof Error ? err.message : '抓取单页文档失败。', 'error');
     } finally {
       setFetchingDoc(false);
     }
@@ -383,7 +427,10 @@ export function KnowledgeBaseModal({
 
   async function handleFetchDoc() {
     if (!docUrl.trim()) {
-      onNotify('请先输入 GitHub 仓库链接、GitHub Pages 文档链接、源码链接或官网文档链接。', 'error');
+      notifyImport(
+        '请先输入 GitHub 仓库链接、GitHub Pages 文档链接、源码链接或官网文档链接。',
+        'error',
+      );
       return;
     }
 
@@ -396,6 +443,7 @@ export function KnowledgeBaseModal({
     // 2. GitHub Pages (*.github.io/<repo>) -> try zero-proxy GitHub repo scan first,
     //    gracefully fall back to local proxy docs crawler if repo is private / renamed / rate-limited
     if (githubPagesRef) {
+      setImportFeedback(null);
       setDiscoveredSite(null);
       setSelectedSiteUrls([]);
       setFetchingDoc(true);
@@ -413,7 +461,7 @@ export function KnowledgeBaseModal({
         if (!frameworkName.trim()) {
           setFrameworkName(discovered.repo);
         }
-        onNotify(
+        notifyImport(
           `已识别 GitHub Pages 站点，免代理直连扫描 ${discovered.owner}/${discovered.repo}@${discovered.branch}，发现 ${discovered.files.length} 份核心章节并自动合并拉取前 ${bundle.fetchedFiles.length} 份（${bundle.content.length} 字符）。可勾选调整章节后一键拆解。`,
           'success',
         );
@@ -440,14 +488,15 @@ export function KnowledgeBaseModal({
   async function handleDistillAndSave() {
     const trimmedName = frameworkName.trim();
     if (!trimmedName) {
-      onNotify('请填写框架名称（如 DeerFlow、RAGFlow、Eino、LangGraph）。', 'error');
+      notifyImport('请先填写归属框架名称（如 Agentic RL Lab、DeerFlow、Eino、LangGraph）。', 'error');
       return;
     }
     if (rawContent.trim().length < 80) {
-      onNotify('请先扫描官网目录/仓库源码，或直接粘贴至少 80 字的技术文档/源码正文。', 'error');
+      notifyImport('请先扫描官网目录/仓库源码，或直接粘贴至少 80 字的技术文档/源码正文。', 'error');
       return;
     }
 
+    setImportFeedback(null);
     setDistilling(true);
     try {
       const topics =
@@ -468,6 +517,10 @@ export function KnowledgeBaseModal({
                 focusHint: focusHint.trim(),
               }),
             ];
+
+      if (topics.length === 0) {
+        throw new Error('模型未返回有效专题章节，请重试或勾选「单篇精准提炼」。');
+      }
 
       const nameKey = canonicalKey(trimmedName);
       const matchedExisting = mergedSkills.find(
@@ -517,15 +570,27 @@ export function KnowledgeBaseModal({
       setTab('browse');
       setRawContent('');
       setFocusHint('');
-      const verb = saveMode === 'replace' ? '覆盖重建' : '写入';
-      onNotify(
+      setImportFeedback(null);
+      const verb = matchedExisting
+        ? saveMode === 'replace'
+          ? '覆盖重建'
+          : '追加写入'
+        : '新建并保存';
+      const successMsg =
         topics.length > 1
-          ? `已按多子系统维度提炼并${verb}「${skillPayload.name}」共 ${topics.length} 章原理调研卡片。`
-          : `已提炼并${verb}「${skillPayload.name}」知识库：${topics[0]?.title ?? ''}。`,
-        'success',
-      );
+          ? `已${verb}「${skillPayload.name}」（共 ${topics.length} 章原理调研卡片），已自动定位到左侧 Skills 列表。`
+          : `已${verb}「${skillPayload.name}」知识库：${topics[0]?.title ?? ''}。`;
+      setBrowseBanner(successMsg);
+      onNotify(successMsg, 'success');
+      requestAnimationFrame(() => {
+        document.getElementById(`kb-skill-${targetId}`)?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+        });
+      });
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI 提炼技术原理 Skill 失败。', 'error');
+      const errMsg = err instanceof Error ? err.message : 'AI 提炼技术原理 Skill 失败。';
+      notifyImport(errMsg, 'error');
     } finally {
       setDistilling(false);
     }
@@ -572,11 +637,11 @@ export function KnowledgeBaseModal({
               </span>
               <button
                 type="button"
-                onClick={() => setTab('import')}
+                onClick={handleStartNewImport}
                 className="inline-flex items-center gap-1 rounded-md border border-[#0f766e]/35 bg-[#0f766e]/8 px-2 py-1 text-[11px] font-medium text-[#0f766e] hover:bg-[#0f766e]/15"
               >
                 <Plus className="h-3 w-3" />
-                <span>抓取 Docs/源码</span>
+                <span>新建 / 抓取</span>
               </button>
             </div>
 
@@ -592,6 +657,7 @@ export function KnowledgeBaseModal({
 
                 return (
                   <div
+                    id={`kb-skill-${skill.id}`}
                     key={skill.id}
                     className={`rounded-lg border p-3 transition-colors ${
                       isSelected
@@ -740,6 +806,25 @@ export function KnowledgeBaseModal({
             <div className="flex-1 overflow-y-auto p-5">
               {tab === 'browse' && activeSkill ? (
                 <div className="space-y-4">
+                  {browseBanner && (
+                    <div
+                      role="status"
+                      className="flex items-start justify-between gap-2 rounded-lg border border-[#a7f3d0] bg-[#ecfdf5] px-3.5 py-2.5 text-xs text-[#047857]"
+                    >
+                      <div className="flex items-start gap-2">
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span className="leading-relaxed">{browseBanner}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBrowseBanner(null)}
+                        className="rounded p-0.5 opacity-70 hover:opacity-100"
+                        aria-label="关闭提示"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                   <div className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-3.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-[#171717]">{activeSkill.name}</span>
@@ -1456,60 +1541,115 @@ export function KnowledgeBaseModal({
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2">
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <span className="font-medium text-[#171717]">写入策略：</span>
-                      <div className="inline-flex rounded-md border border-[#e5e5e0] bg-white p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setSaveMode('append')}
-                          className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                            saveMode === 'append'
-                              ? 'bg-[#0f766e] text-white'
-                              : 'text-[#57534e] hover:text-[#171717]'
-                          }`}
-                        >
-                          追加新专题
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSaveMode('replace')}
-                          className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                            saveMode === 'replace'
-                              ? 'bg-[#b45309] text-white'
-                              : 'text-[#57534e] hover:text-[#171717]'
-                          }`}
-                        >
-                          覆盖重建（清空旧自定义）
-                        </button>
+                  {importFeedback && (
+                    <div
+                      role={importFeedback.tone === 'error' ? 'alert' : 'status'}
+                      className={`flex items-start justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
+                        importFeedback.tone === 'error'
+                          ? 'border-[#fecdd3] bg-[#fff1f2] text-[#be123c]'
+                          : importFeedback.tone === 'success'
+                            ? 'border-[#a7f3d0] bg-[#ecfdf5] text-[#047857]'
+                            : 'border-[#e5e5e0] bg-[#faf9f6] text-[#171717]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {importFeedback.tone === 'error' ? (
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#0f766e]" />
+                        )}
+                        <span className="leading-relaxed break-words">{importFeedback.message}</span>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => setImportFeedback(null)}
+                        className="rounded p-0.5 opacity-70 hover:opacity-100"
+                        aria-label="关闭提示"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="space-y-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      {!trimmedFrameworkName ? (
+                        <span className="text-[#b45309]">
+                          目标归属：请先填写上方「归属框架名称」（将新建独立 Skill 到左侧列表）
+                        </span>
+                      ) : matchedTargetSkill ? (
+                        <span className="text-[#92400e]">
+                          目标归属：将{saveMode === 'replace' ? '覆盖重建' : '追加到'}已有 Skill「
+                          <strong>{matchedTargetSkill.name}</strong>
+                          」（如需新建独立 Skill，请修改上方框架名称）
+                        </span>
+                      ) : (
+                        <span className="text-[#047857]">
+                          目标归属：将新建独立 Skill「<strong>{trimmedFrameworkName}</strong>
+                          」并显示在左侧列表
+                        </span>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={distilling || rawContent.trim().length < 80}
-                      onClick={() => void handleDistillAndSave()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
-                    >
-                      {distilling ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        {distilling
-                          ? distillMode === 'multi'
-                            ? '正在按设计逻辑与公式拆解 Skill...'
-                            : '正在提炼设计逻辑与公式 Skill...'
-                          : saveMode === 'replace'
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e5e5e0] pt-2">
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <span className="font-medium text-[#171717]">写入策略：</span>
+                        <div className="inline-flex rounded-md border border-[#e5e5e0] bg-white p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setSaveMode('append')}
+                            className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                              saveMode === 'append'
+                                ? 'bg-[#0f766e] text-white'
+                                : 'text-[#57534e] hover:text-[#171717]'
+                            }`}
+                          >
+                            {matchedTargetSkill ? '追加新专题' : '新建 Skill'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSaveMode('replace')}
+                            className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                              saveMode === 'replace'
+                                ? 'bg-[#b45309] text-white'
+                                : 'text-[#57534e] hover:text-[#171717]'
+                            }`}
+                          >
+                            覆盖重建（清空旧自定义）
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={distilling || rawContent.trim().length < 80}
+                        onClick={() => void handleDistillAndSave()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
+                      >
+                        {distilling ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {distilling
                             ? distillMode === 'multi'
-                              ? 'AI 多专题拆解并覆盖重建（3-8 章）'
-                              : 'AI 单篇提炼并覆盖重建'
-                            : distillMode === 'multi'
-                              ? 'AI 多专题拆解并追加（3-8 章）'
-                              : 'AI 单篇提炼并追加'}
-                      </span>
-                    </button>
+                              ? '正在按设计逻辑与公式拆解 Skill...'
+                              : '正在提炼设计逻辑与公式 Skill...'
+                            : !matchedTargetSkill
+                              ? distillMode === 'multi'
+                                ? 'AI 多专题拆解并新建 Skill（3-8 章）'
+                                : 'AI 单篇提炼并新建 Skill'
+                              : saveMode === 'replace'
+                                ? distillMode === 'multi'
+                                  ? 'AI 多专题拆解并覆盖重建（3-8 章）'
+                                  : 'AI 单篇提炼并覆盖重建'
+                                : distillMode === 'multi'
+                                  ? 'AI 多专题拆解并追加（3-8 章）'
+                                  : 'AI 单篇提炼并追加'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
