@@ -156,5 +156,39 @@ describe('workspaceStore', () => {
 
     state = workspaceReducer(state, { type: 'REMOVE_CUSTOM_SKILL', skillId: 'eino' });
     expect(state.customSkills).toHaveLength(0);
+
+    // Legacy custom skill saved as deer_flow can have its topic deleted via canonical deerflow ID
+    state = workspaceReducer(state, {
+      type: 'UPSERT_CUSTOM_SKILL',
+      skill: {
+        id: 'deer_flow',
+        name: 'deer-flow',
+        source: 'custom',
+        versionNote: 'legacy',
+        docsHomeUrl: 'https://github.com/bytedance/deer-flow',
+        repoUrl: 'https://github.com/bytedance/deer-flow',
+        aliases: ['deer-flow'],
+        description: 'legacy single topic',
+        lastSyncedAt: '2026-12-16',
+        topics: [
+          {
+            id: 'legacy_topic_1',
+            title: '旧版单篇概览',
+            keywords: ['deerflow'],
+            sourceUrl: 'https://github.com/bytedance/deer-flow',
+            internalsSummary: '旧版单篇概览',
+            codeOrConfigAnchors: [],
+            resumeAngles: [],
+            interviewProbes: [],
+          },
+        ],
+      },
+    });
+    state = workspaceReducer(state, {
+      type: 'REMOVE_CUSTOM_SKILL_TOPIC',
+      skillId: 'deerflow',
+      topicId: 'legacy_topic_1',
+    });
+    expect(state.customSkills).toHaveLength(0);
   });
 });

@@ -599,7 +599,12 @@ export function workspaceReducer(
 
     case 'UPSERT_CUSTOM_SKILL': {
       const incoming = action.skill;
-      const existingIdx = state.customSkills.findIndex((s) => s.id === incoming.id);
+      const incomingKey = incoming.id.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '');
+      const existingIdx = state.customSkills.findIndex(
+        (s) =>
+          s.id === incoming.id ||
+          s.id.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '') === incomingKey,
+      );
       if (existingIdx === -1) {
         return {
           ...state,
@@ -625,25 +630,34 @@ export function workspaceReducer(
       };
     }
 
-    case 'REMOVE_CUSTOM_SKILL':
+    case 'REMOVE_CUSTOM_SKILL': {
+      const targetKey = action.skillId.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '');
       return {
         ...state,
-        customSkills: state.customSkills.filter((s) => s.id !== action.skillId),
+        customSkills: state.customSkills.filter(
+          (s) =>
+            s.id !== action.skillId &&
+            s.id.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '') !== targetKey,
+        ),
         pinnedSkillIds: state.pinnedSkillIds.filter((id) => id !== action.skillId),
         disabledSkillIds: state.disabledSkillIds.filter((id) => id !== action.skillId),
       };
+    }
 
-    case 'REMOVE_CUSTOM_SKILL_TOPIC':
+    case 'REMOVE_CUSTOM_SKILL_TOPIC': {
+      const targetKey = action.skillId.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '');
       return {
         ...state,
         customSkills: state.customSkills
           .map((skill) =>
-            skill.id === action.skillId
+            skill.id === action.skillId ||
+            skill.id.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '') === targetKey
               ? { ...skill, topics: skill.topics.filter((t) => t.id !== action.topicId) }
               : skill,
           )
           .filter((skill) => skill.topics.length > 0),
       };
+    }
 
     case 'TOGGLE_PIN_SKILL': {
       const isPinned = state.pinnedSkillIds.includes(action.skillId);

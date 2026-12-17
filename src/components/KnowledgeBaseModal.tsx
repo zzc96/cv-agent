@@ -6,6 +6,8 @@ import {
   DownloadCloud,
   ExternalLink,
   EyeOff,
+  FolderSearch,
+  Layers,
   Loader2,
   Pin,
   PinOff,
@@ -15,13 +17,25 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AGENT_DISTILL_DIMENSIONS,
   BUILTIN_FRAMEWORK_SKILLS,
+  RAG_DISTILL_DIMENSIONS,
   SUGGESTED_DOC_PRESETS,
   mergeFrameworkSkills,
 } from '../domain/frameworkSkills';
 import type { FrameworkSkill, LlmSettings } from '../domain/types';
-import { distillFrameworkDocToTopicWithLlm } from '../services/agentWorkflows';
-import { fetchOfficialDocContent } from '../services/frameworkDocsFetcher';
+import {
+  distillFrameworkDocToTopicWithLlm,
+  distillFrameworkDocToTopicsWithLlm,
+} from '../services/agentWorkflows';
+import {
+  REPO_CATEGORY_LABELS,
+  discoverGithubRepoDocs,
+  fetchGithubRepoBundle,
+  fetchOfficialDocContent,
+  parseGithubRepoUrl,
+  type DiscoveredGithubRepo,
+} from '../services/frameworkDocsFetcher';
 
 interface KnowledgeBaseModalProps {
   open: boolean;
@@ -39,6 +53,7 @@ interface KnowledgeBaseModalProps {
 }
 
 type ModalTab = 'browse' | 'import';
+type DistillMode = 'multi' | 'single';
 
 const BUILTIN_TOPIC_IDS = new Set(
   BUILTIN_FRAMEWORK_SKILLS.flatMap((skill) => skill.topics.map((t) => t.id)),
@@ -52,6 +67,10 @@ function slugifyFrameworkId(name: string): string {
     .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '_')
     .replace(/^_+|_+$/g, '');
   return cleaned || `skill_${Date.now().toString(36)}`;
+}
+
+function canonicalKey(text: string): string {
+  return text.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '');
 }
 
 export function KnowledgeBaseModal({
@@ -73,11 +92,17 @@ export function KnowledgeBaseModal({
   const [tab, setTab] = useState<ModalTab>('browse');
 
   // Import / Distill state
-  const [frameworkName, setFrameworkName] = useState('RAGFlow');
+  const [frameworkName, setFrameworkName] = useState('DeerFlow');
   const [aliasesInput, setAliasesInput] = useState('');
   const [docUrl, setDocUrl] = useState('');
   const [focusHint, setFocusHint] = useState('');
   const [rawContent, setRawContent] = useState('');
+  const [distillMode, setDistillMode] = useState<DistillMode>('multi');
+  const [selectedDimensions, setSelectedDimensions] = useState<string[]>([
+    ...AGENT_DISTILL_DIMENSIONS,
+  ]);
+  const [discoveredRepo, setDiscoveredRepo] = useState<DiscoveredGithubRepo | null>(null);
+  const [selectedRepoPaths, setSelectedRepoPaths] = useState<string[]>([]);
   const [fetchingDoc, setFetchingDoc] = useState(false);
   const [distilling, setDistilling] = useState(false);
 
@@ -86,11 +111,89 @@ export function KnowledgeBaseModal({
   const activeSkill =
     mergedSkills.find((s) => s.id === selectedSkillId) ?? mergedSkills[0] ?? null;
 
+  const isRepoUrlInput = parseGithubRepoUrl(docUrl) !== null;
+
+  function toggleDimension(dim: string) {
+    setSelectedDimensions((prev) =>
+      prev.includes(dim) ? prev.filter((item) => item !== dim) : [...prev, dim],
+    );
+  }
+
+  function toggleRepoFilePath(path: string) {
+    setSelectedRepoPaths((prev) =>
+      prev.includes(path) ? prev.filter((item) => item !== path) : [...prev, path],
+    );
+  }
+
+  async function handleFetchSelectedRepoFiles(
+    repoInfo: DiscoveredGithubRepo,
+    paths: string[],
+  ) {
+    setFetchingDoc(true);
+    try {
+      const bundle = await fetchGithubRepoBundle(repoInfo, paths, 32000);
+      setRawContent(bundle.content);
+      setDistillMode(bundle.fetchedFiles.length > 1 ? 'multi' : 'single');
+      onNotify(
+        `已直连拉取 ${bundle.fetchedFiles.length} 份仓库文档/源码（共 ${bundle.content.length} 字符），可直接点击下方「AI 多专题拆解」一次生成多篇底层原理卡片。`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '拉取所选仓库文件失败。', 'error');
+    } finally {
+      setFetchingDoc(false);
+    }
+  }
+
   async function handleFetchDoc() {
     if (!docUrl.trim()) {
-      onNotify('请先输入官网文档或 GitHub 源码链接。', 'error');
+      onNotify('请先输入 GitHub 仓库链接、源码链接或官网文档链接。', 'error');
       return;
     }
+
+    // Auto-detect GitHub repository root / tree URL -> scan multi-dimension docs & source files
+    if (parseGithubRepoUrl(docUrl)) {
+      setFetchingDoc(true);
+      try {
+        const discovered = await discoverGithubRepoDocs(docUrl);
+        setDiscoveredRepo(discovered);
+        const defaultPaths = discovered.files.slice(0, 7).map((f) => f.path);
+        setSelectedRepoPaths(defaultPaths);
+
+        // Auto-select RAG dimensions if the discovered files are mostly RAG-focused
+        const ragHits = discovered.files
+          .slice(0, 7)
+          .filter((f) => f.category === 'rag_retrieval').length;
+        const agentHits = discovered.files
+          .slice(0, 7)
+          .filter((f) =>
+            ['context', 'tools_mcp', 'memory', 'multi_agent', 'sandbox_security'].includes(
+              f.category,
+            ),
+          ).length;
+        if (ragHits > agentHits) {
+          setSelectedDimensions([...RAG_DISTILL_DIMENSIONS]);
+        } else {
+          setSelectedDimensions([...AGENT_DISTILL_DIMENSIONS]);
+        }
+
+        const bundle = await fetchGithubRepoBundle(discovered, defaultPaths, 32000);
+        setRawContent(bundle.content);
+        setDistillMode('multi');
+        onNotify(
+          `已扫描 ${discovered.owner}/${discovered.repo}@${discovered.branch}，发现 ${discovered.files.length} 份核心文件并自动合并拉取前 ${bundle.fetchedFiles.length} 份（${bundle.content.length} 字符）。你可勾选调整文件后一键拆解多篇专题。`,
+          'success',
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : '扫描 GitHub 仓库失败。', 'error');
+      } finally {
+        setFetchingDoc(false);
+      }
+      return;
+    }
+
+    setDiscoveredRepo(null);
+    setSelectedRepoPaths([]);
     setFetchingDoc(true);
     try {
       const fetched = await fetchOfficialDocContent(docUrl, settings);
@@ -109,27 +212,41 @@ export function KnowledgeBaseModal({
   async function handleDistillAndSave() {
     const trimmedName = frameworkName.trim();
     if (!trimmedName) {
-      onNotify('请填写框架名称（如 RAGFlow、Eino、LangGraph）。', 'error');
+      onNotify('请填写框架名称（如 DeerFlow、RAGFlow、Eino、LangGraph）。', 'error');
       return;
     }
     if (rawContent.trim().length < 80) {
-      onNotify('请先抓取官网文档/源码，或直接粘贴至少 80 字的技术文档/源码正文。', 'error');
+      onNotify('请先抓取官网文档/仓库源码，或直接粘贴至少 80 字的技术文档/源码正文。', 'error');
       return;
     }
 
     setDistilling(true);
     try {
-      const topic = await distillFrameworkDocToTopicWithLlm(settings, {
-        frameworkName: trimmedName,
-        sourceUrl: docUrl.trim(),
-        rawContent,
-        focusHint: focusHint.trim(),
-      });
+      const topics =
+        distillMode === 'multi'
+          ? await distillFrameworkDocToTopicsWithLlm(settings, {
+              frameworkName: trimmedName,
+              sourceUrl: docUrl.trim(),
+              rawContent,
+              targetDimensions: selectedDimensions,
+              focusHint: focusHint.trim(),
+              maxTopics: Math.max(3, Math.min(6, selectedDimensions.length || 6)),
+            })
+          : [
+              await distillFrameworkDocToTopicWithLlm(settings, {
+                frameworkName: trimmedName,
+                sourceUrl: docUrl.trim(),
+                rawContent,
+                focusHint: focusHint.trim(),
+              }),
+            ];
 
+      const nameKey = canonicalKey(trimmedName);
       const matchedExisting = mergedSkills.find(
         (s) =>
-          s.name.toLowerCase() === trimmedName.toLowerCase() ||
-          s.id === slugifyFrameworkId(trimmedName),
+          canonicalKey(s.name) === nameKey ||
+          canonicalKey(s.id) === nameKey ||
+          s.aliases.some((alias) => canonicalKey(alias) === nameKey),
       );
       const targetId = matchedExisting?.id ?? slugifyFrameworkId(trimmedName);
       const parsedAliases = aliasesInput
@@ -137,13 +254,18 @@ export function KnowledgeBaseModal({
         .map((a) => a.trim().toLowerCase())
         .filter(Boolean);
 
+      const inferredRepoUrl =
+        discoveredRepo
+          ? `https://github.com/${discoveredRepo.owner}/${discoveredRepo.repo}`
+          : /^https?:\/\/github\.com\/[^/]+\/[^/]+/i.exec(docUrl.trim())?.[0] ?? '';
+
       const skillPayload: FrameworkSkill = {
         id: targetId,
         name: matchedExisting?.name ?? trimmedName,
         source: matchedExisting?.source ?? 'custom',
         versionNote: matchedExisting?.versionNote ?? '用户从官方文档 / 源码提炼',
         docsHomeUrl: matchedExisting?.docsHomeUrl || docUrl.trim(),
-        repoUrl: matchedExisting?.repoUrl || '',
+        repoUrl: matchedExisting?.repoUrl || inferredRepoUrl,
         aliases: Array.from(
           new Set([
             ...(matchedExisting?.aliases ?? []),
@@ -153,9 +275,10 @@ export function KnowledgeBaseModal({
         ),
         description:
           matchedExisting?.description ||
+          discoveredRepo?.description ||
           `由 ${trimmedName} 官方文档与源码提炼的技术原理知识库 Skill。`,
         lastSyncedAt: new Date().toISOString().slice(0, 10),
-        topics: [topic],
+        topics,
       };
 
       onUpsertCustomSkill(skillPayload);
@@ -163,7 +286,12 @@ export function KnowledgeBaseModal({
       setTab('browse');
       setRawContent('');
       setFocusHint('');
-      onNotify(`已提炼并写入「${skillPayload.name}」知识库：${topic.title}。`, 'success');
+      onNotify(
+        topics.length > 1
+          ? `已按多子系统维度提炼并写入「${skillPayload.name}」共 ${topics.length} 篇源码级原理卡片。`
+          : `已提炼并写入「${skillPayload.name}」知识库：${topics[0]?.title ?? ''}。`,
+        'success',
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'AI 提炼技术原理 Skill 失败。', 'error');
     } finally {
@@ -495,16 +623,16 @@ export function KnowledgeBaseModal({
                   <div className="rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/5 p-3.5 text-[#171717]">
                     <div className="flex items-center gap-1.5 font-semibold text-[#0f766e]">
                       <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>支持 GitHub 源码直连免代理 + 官网 Docs 经本地代理抓取</span>
+                      <span>支持 GitHub 整仓扫描（自动覆盖多维 Docs/源码）+ 单文件直连 + 官网 Docs 抓取</span>
                     </div>
                     <p className="mt-1 leading-relaxed text-[#57534e]">
-                      粘贴任意 GitHub 源码/Markdown 链接（如 <code className="font-mono">github.com/owner/repo/blob/main/...</code>）会自动转为 raw 地址在浏览器直连抓取；官网 HTML 文档（如 <code className="font-mono">ragflow.io/docs/...</code>）经本地代理 <code className="font-mono">/api/docs/fetch</code> 拉取，也可直接复制正文粘贴到下方提炼。
+                      直接粘贴 <strong>GitHub 仓库根链接</strong>（如 <code className="font-mono">https://github.com/bytedance/deer-flow</code>）会自动扫描仓库里的架构、上下文、工具/MCP、记忆、多 Agent、沙箱、检索等核心 Docs 与源码并批量拉取，再按子系统维度一次拆解为 <strong>3-6 篇深度 Skill 卡片</strong>（不再只生成 1 篇概览）。
                     </p>
                   </div>
 
                   {/* Quick Presets */}
                   <div className="space-y-1.5">
-                    <div className="font-medium text-[#57534e]">常用官方文档 / 源码快捷入口：</div>
+                    <div className="font-medium text-[#57534e]">常用框架仓库 / 核心源码快捷入口：</div>
                     <div className="flex flex-wrap gap-1.5">
                       {SUGGESTED_DOC_PRESETS.map((preset) => (
                         <button
@@ -514,11 +642,22 @@ export function KnowledgeBaseModal({
                             setFrameworkName(preset.frameworkName);
                             setDocUrl(preset.url);
                             setFocusHint(preset.hint);
+                            setDistillMode(preset.kind === 'file' ? 'single' : 'multi');
+                            if (preset.frameworkId === 'ragflow') {
+                              setSelectedDimensions([...RAG_DISTILL_DIMENSIONS]);
+                            } else {
+                              setSelectedDimensions([...AGENT_DISTILL_DIMENSIONS]);
+                            }
                           }}
-                          className="rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-2.5 py-1 text-[11px] text-[#171717] hover:border-[#0f766e] hover:text-[#0f766e]"
+                          className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-2.5 py-1 text-[11px] text-[#171717] hover:border-[#0f766e] hover:text-[#0f766e]"
                           title={preset.hint}
                         >
-                          {preset.label}
+                          {preset.kind === 'repo' && (
+                            <span className="rounded bg-[#0f766e]/10 px-1 py-0.5 text-[9px] font-semibold text-[#0f766e]">
+                              整仓
+                            </span>
+                          )}
+                          <span>{preset.label}</span>
                         </button>
                       ))}
                     </div>
@@ -533,7 +672,7 @@ export function KnowledgeBaseModal({
                         type="text"
                         value={frameworkName}
                         onChange={(e) => setFrameworkName(e.target.value)}
-                        placeholder="如：RAGFlow / Eino / LangGraph / AgentScope"
+                        placeholder="如：DeerFlow / RAGFlow / Eino / LangGraph / AgentScope"
                         className="w-full rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                       />
                     </div>
@@ -553,14 +692,14 @@ export function KnowledgeBaseModal({
 
                   <div>
                     <label className="mb-1 block font-medium text-[#171717]">
-                      官网 Docs 或 GitHub 源码 URL
+                      GitHub 仓库链接 / 源码链接 / 官网 Docs URL
                     </label>
                     <div className="flex gap-2">
                       <input
                         type="url"
                         value={docUrl}
                         onChange={(e) => setDocUrl(e.target.value)}
-                        placeholder="https://github.com/infiniflow/ragflow/blob/main/... 或 https://ragflow.io/docs/..."
+                        placeholder="https://github.com/owner/repo（整仓多维扫描）或 .../blob/main/... 或官网 Docs"
                         className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 font-mono text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                       />
                       <button
@@ -571,12 +710,152 @@ export function KnowledgeBaseModal({
                       >
                         {fetchingDoc ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : isRepoUrlInput ? (
+                          <FolderSearch className="h-3.5 w-3.5" />
                         ) : (
                           <DownloadCloud className="h-3.5 w-3.5" />
                         )}
-                        <span>{fetchingDoc ? '抓取中...' : '抓取正文/源码'}</span>
+                        <span>
+                          {fetchingDoc
+                            ? '扫描拉取中...'
+                            : isRepoUrlInput
+                              ? '扫描仓库并批量拉取'
+                              : '抓取正文/源码'}
+                        </span>
                       </button>
                     </div>
+                  </div>
+
+                  {/* Discovered GitHub Repository Files Picker */}
+                  {discoveredRepo && (
+                    <div className="space-y-2 rounded-lg border border-[#0f766e]/30 bg-[#faf9f6] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] font-semibold text-[#171717]">
+                          已发现仓库核心文件：{discoveredRepo.owner}/{discoveredRepo.repo}@
+                          {discoveredRepo.branch}（勾选 {selectedRepoPaths.length}/
+                          {discoveredRepo.files.length} 份）
+                        </div>
+                        <button
+                          type="button"
+                          disabled={fetchingDoc || selectedRepoPaths.length === 0}
+                          onClick={() =>
+                            void handleFetchSelectedRepoFiles(discoveredRepo, selectedRepoPaths)
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-[#0f766e] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] hover:bg-[#0f766e]/10 disabled:opacity-50"
+                        >
+                          <DownloadCloud className="h-3 w-3" />
+                          <span>重新合并拉取已选文件</span>
+                        </button>
+                      </div>
+                      <div className="grid gap-1.5 sm:grid-cols-2">
+                        {discoveredRepo.files.map((file) => {
+                          const checked = selectedRepoPaths.includes(file.path);
+                          return (
+                            <label
+                              key={file.path}
+                              className={`flex cursor-pointer items-center gap-2 rounded border px-2 py-1.5 text-[11px] transition-colors ${
+                                checked
+                                  ? 'border-[#0f766e]/40 bg-white text-[#171717]'
+                                  : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleRepoFilePath(file.path)}
+                                className="accent-[#0f766e]"
+                              />
+                              <span className="shrink-0 rounded bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                                {REPO_CATEGORY_LABELS[file.category]}
+                              </span>
+                              <span className="truncate font-mono text-[10px]" title={file.path}>
+                                {file.path}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Distillation Mode & Subsystem Dimension Selectors */}
+                  <div className="space-y-2.5 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-medium text-[#171717]">
+                        <Layers className="h-3.5 w-3.5 text-[#0f766e]" />
+                        <span>提炼模式</span>
+                      </div>
+                      <div className="inline-flex rounded-md border border-[#e5e5e0] bg-white p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setDistillMode('multi')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            distillMode === 'multi'
+                              ? 'bg-[#0f766e] text-white'
+                              : 'text-[#57534e] hover:text-[#171717]'
+                          }`}
+                        >
+                          多专题拆解（一次生成 3-6 篇）
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDistillMode('single')}
+                          className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                            distillMode === 'single'
+                              ? 'bg-[#171717] text-white'
+                              : 'text-[#57534e] hover:text-[#171717]'
+                          }`}
+                        >
+                          单篇精准提炼（1 篇）
+                        </button>
+                      </div>
+                    </div>
+
+                    {distillMode === 'multi' && (
+                      <div className="space-y-2 border-t border-[#e5e5e0] pt-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-[#57534e]">
+                            目标拆解子系统维度（勾选期望覆盖的功能模块）：
+                          </span>
+                          <div className="flex items-center gap-1.5 text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDimensions([...AGENT_DISTILL_DIMENSIONS])}
+                              className="rounded border border-[#e5e5e0] bg-white px-2 py-0.5 text-[#0f766e] hover:border-[#0f766e]"
+                            >
+                              Agent 框架 6 维
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDimensions([...RAG_DISTILL_DIMENSIONS])}
+                              className="rounded border border-[#e5e5e0] bg-white px-2 py-0.5 text-[#0f766e] hover:border-[#0f766e]"
+                            >
+                              RAG 检索 5 维
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[...AGENT_DISTILL_DIMENSIONS, ...RAG_DISTILL_DIMENSIONS].map((dim) => {
+                            const active = selectedDimensions.includes(dim);
+                            return (
+                              <button
+                                key={dim}
+                                type="button"
+                                onClick={() => toggleDimension(dim)}
+                                className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                                  active
+                                    ? 'border-[#0f766e] bg-[#0f766e]/10 font-medium text-[#0f766e]'
+                                    : 'border-[#e5e5e0] bg-white text-[#57534e] hover:border-[#0f766e]/40'
+                                }`}
+                              >
+                                {active ? '✓ ' : '+ '}
+                                {dim}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -587,7 +866,7 @@ export function KnowledgeBaseModal({
                       type="text"
                       value={focusHint}
                       onChange={(e) => setFocusHint(e.target.value)}
-                      placeholder="例如：重点提取打分公式、默认权重、异常降级和核心函数路径"
+                      placeholder="例如：重点提取上下文压缩策略、工具延迟加载、记忆淘汰公式、多 Agent 协作边界和核心源码路径"
                       className="w-full rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                     />
                   </div>
@@ -595,7 +874,7 @@ export function KnowledgeBaseModal({
                   <div>
                     <div className="mb-1 flex items-center justify-between">
                       <label className="font-medium text-[#171717]">
-                        原始文档 / 源码正文（抓取后自动填充，也可直接手动粘贴）
+                        原始文档 / 源码正文（抓取或整仓合并后自动填充，也可直接手动粘贴）
                       </label>
                       <span className="font-mono text-[11px] text-[#57534e]">
                         {rawContent.length} 字符
@@ -605,7 +884,7 @@ export function KnowledgeBaseModal({
                       rows={8}
                       value={rawContent}
                       onChange={(e) => setRawContent(e.target.value)}
-                      placeholder="在此粘贴官方文档正文、源码片段或 DeepWiki 技术分析内容，AI 将按源码调研深度提炼为结构化 Skill 卡片..."
+                      placeholder="粘贴 GitHub 仓库链接点击「扫描仓库并批量拉取」，或在此直接粘贴多段官方文档正文/源码片段..."
                       className="w-full rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-3 font-mono text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:bg-white focus:outline-none"
                     />
                   </div>
@@ -622,7 +901,15 @@ export function KnowledgeBaseModal({
                       ) : (
                         <Sparkles className="h-3.5 w-3.5" />
                       )}
-                      <span>{distilling ? '正在提炼源码级 Skill...' : 'AI 源码级提炼并存入知识库'}</span>
+                      <span>
+                        {distilling
+                          ? distillMode === 'multi'
+                            ? '正在按多子系统维度拆解 Skill...'
+                            : '正在提炼源码级 Skill...'
+                          : distillMode === 'multi'
+                            ? 'AI 多专题拆解并存入知识库（3-6 篇）'
+                            : 'AI 单篇源码提炼并存入知识库'}
+                      </span>
                     </button>
                   </div>
                 </div>

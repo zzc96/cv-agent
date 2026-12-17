@@ -24,7 +24,10 @@ import {
   X,
 } from 'lucide-react';
 import { detectMentionedFrameworks } from '../domain/depthRubric';
-import { retrieveFrameworkSkillContext } from '../domain/frameworkSkills';
+import {
+  BUILTIN_FRAMEWORK_SKILLS,
+  retrieveFrameworkSkillContext,
+} from '../domain/frameworkSkills';
 import { computeRealismScore } from '../domain/realismCheck';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
@@ -170,9 +173,19 @@ export function ProjectWorkbenchStep({
     [skillContext, activeJd, selectedProject, quickName, quickHint],
   );
 
-  const isRagflowPinned = skillContext.pinnedSkillIds.includes('ragflow');
-  const ragflowTopicCount =
-    skillContext.skills.find((s) => s.id === 'ragflow')?.topics.length ?? 8;
+  const builtinSummaries = useMemo(
+    () =>
+      BUILTIN_FRAMEWORK_SKILLS.map((builtin) => {
+        const merged = skillContext.skills.find((s) => s.id === builtin.id) ?? builtin;
+        return {
+          id: merged.id,
+          name: merged.name,
+          topicCount: merged.topics.length,
+          pinned: skillContext.pinnedSkillIds.includes(merged.id),
+        };
+      }),
+    [skillContext.skills, skillContext.pinnedSkillIds],
+  );
 
   const jdAnchorChips = useMemo(() => {
     if (!activeJd) return [];
@@ -560,38 +573,41 @@ export function ProjectWorkbenchStep({
                   </>
                 ) : (
                   <span className="text-[#57534e]">
-                    内置官方源码级知识库：
+                    内置源码级知识库：
                     <strong className="font-medium text-[#171717]">
-                      RAGFlow（{ragflowTopicCount} 篇源码原理）
+                      {builtinSummaries.map((s) => `${s.name}(${s.topicCount}篇)`).join(' · ')}
                     </strong>
-                    ，检测到 JD/项目提及 RAGFlow 时自动注入，也可手动固定挂载。
+                    ，检测到 JD/项目提及对应框架时自动注入，也可手动固定挂载。
                   </span>
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onTogglePinSkill('ragflow')}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-                    isRagflowPinned
-                      ? 'border-[#0f766e] bg-[#0f766e] text-white hover:bg-[#115e59]'
-                      : 'border-[#e5e5e0] bg-white text-[#171717] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
-                  }`}
-                >
-                  {isRagflowPinned ? (
-                    <PinOff className="h-3 w-3" />
-                  ) : (
-                    <Pin className="h-3 w-3" />
-                  )}
-                  <span>{isRagflowPinned ? '取消固定 RAGFlow' : '固定挂载 RAGFlow'}</span>
-                </button>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {builtinSummaries.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onTogglePinSkill(item.id)}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      item.pinned
+                        ? 'border-[#0f766e] bg-[#0f766e] text-white hover:bg-[#115e59]'
+                        : 'border-[#e5e5e0] bg-white text-[#171717] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+                    }`}
+                  >
+                    {item.pinned ? (
+                      <PinOff className="h-3 w-3" />
+                    ) : (
+                      <Pin className="h-3 w-3" />
+                    )}
+                    <span>{item.pinned ? `取消固定 ${item.name}` : `固定 ${item.name}`}</span>
+                  </button>
+                ))}
                 <button
                   type="button"
                   onClick={onOpenKnowledgeBase}
                   className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#57534e] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e]"
                 >
-                  <span>管理 / 抓取官网 Docs</span>
+                  <span>管理 / 扫描仓库 Docs</span>
                 </button>
               </div>
             </div>

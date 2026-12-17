@@ -58,6 +58,328 @@ function inferTitleFromUrl(url: string): string {
   }
 }
 
+export interface GithubRepoRef {
+  owner: string;
+  repo: string;
+  branch?: string;
+  subpath?: string;
+}
+
+export type RepoFileCategory =
+  | 'architecture'
+  | 'context'
+  | 'tools_mcp'
+  | 'memory'
+  | 'multi_agent'
+  | 'sandbox_security'
+  | 'rag_retrieval'
+  | 'overview';
+
+export const REPO_CATEGORY_LABELS: Record<RepoFileCategory, string> = {
+  architecture: '架构编排',
+  context: '上下文工程',
+  tools_mcp: '工具/MCP/Skills',
+  memory: '长期记忆',
+  multi_agent: '多Agent协作',
+  sandbox_security: '沙箱/安全',
+  rag_retrieval: '检索/切片/重排',
+  overview: '总览文档',
+};
+
+export interface DiscoveredRepoFile {
+  path: string;
+  category: RepoFileCategory;
+  score: number;
+  rawUrl: string;
+  blobUrl: string;
+}
+
+export interface DiscoveredGithubRepo {
+  owner: string;
+  repo: string;
+  branch: string;
+  description: string;
+  files: DiscoveredRepoFile[];
+}
+
+export interface FetchedRepoBundle {
+  repoUrl: string;
+  branch: string;
+  fetchedFiles: Array<{ path: string; category: RepoFileCategory; chars: number }>;
+  content: string;
+  truncated: boolean;
+}
+
+export function parseGithubRepoUrl(rawUrl: string): GithubRepoRef | null {
+  const cleaned = rawUrl.trim().replace(/\.git$/i, '').replace(/\/+$/, '');
+  const treeMatch = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/tree\/([^/]+)(?:\/(.+))?$/i.exec(
+    cleaned,
+  );
+  if (treeMatch) {
+    return {
+      owner: treeMatch[1],
+      repo: treeMatch[2],
+      branch: treeMatch[3],
+      subpath: treeMatch[4] || '',
+    };
+  }
+  const rootMatch = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)$/i.exec(cleaned);
+  if (rootMatch) {
+    return {
+      owner: rootMatch[1],
+      repo: rootMatch[2],
+    };
+  }
+  return null;
+}
+
+const IGNORED_PATH_REGEX =
+  /(?:^|\/)(?:node_modules|dist|build|vendor|third_party|__pycache__|\.git|\.github|tests?|__tests__|fixtures|testdata|migrations|examples\/assets|assets|images|img|locales|i18n|benchmarks|experiments)(?:\/|$)|(?:^|\/)(?:changelog|license|contributing|code_of_conduct|security_policy|releasing|install)[^/]*\.md$|\.(?:png|jpg|jpeg|gif|svg|webp|ico|pdf|zip|tar|gz|lock|sum|json|yaml|yml|toml|css|scss|html|map|woff2?|ttf|onnx|ort)$/i;
+
+const LOCALE_README_REGEX = /(?:^|\/)README_[a-z]{2}(?:_[A-Z]{2})?\.md$/i;
+
+const CATEGORY_PATTERNS: Array<{ category: RepoFileCategory; regex: RegExp }> = [
+  {
+    category: 'multi_agent',
+    regex: /subagent|multi[-_]?agent|handoff|swarm|orchestrat|delegat|team|supervisor|planner|coordinator|msghub/i,
+  },
+  {
+    category: 'memory',
+    regex: /memory|deermem|mem0|honcho|eviction|long[-_]?term|recall|persistence|checkpointer/i,
+  },
+  {
+    category: 'context',
+    regex: /context|compact|summariz|continuity|budget|loop[-_]?detect|dangling|prompt|token[-_]?budget/i,
+  },
+  {
+    category: 'tools_mcp',
+    regex: /\bmcp\b|tool[-_]?search|deferred|skills?|function[-_]?call|tool[-_]?call|approval|hitl|plugin/i,
+  },
+  {
+    category: 'sandbox_security',
+    regex: /sandbox|security|guardrail|isolation|lease|authz|permission|trust[-_]?boundary|provisioner/i,
+  },
+  {
+    category: 'rag_retrieval',
+    regex: /rag|retriev|rerank|chunk|hybrid|deepdoc|knowledge|citation|index|vector|bm25|embedding/i,
+  },
+  {
+    category: 'architecture',
+    regex: /architecture|design|workflow|graph|scheduler|runtime|agent\.py$|agent\.go$|compose|state|engine/i,
+  },
+];
+
+export function scoreAndSelectRepoFiles(
+  paths: string[],
+  owner: string,
+  repo: string,
+  branch: string,
+  subpath = '',
+  maxFiles = 12,
+): DiscoveredRepoFile[] {
+  const prefix = subpath ? `${subpath.replace(/^\/+|\/+$/g, '')}/` : '';
+  const scored: DiscoveredRepoFile[] = [];
+
+  for (const path of paths) {
+    if (prefix && !path.startsWith(prefix)) continue;
+    if (IGNORED_PATH_REGEX.test(path) || LOCALE_README_REGEX.test(path)) continue;
+
+    const lower = path.toLowerCase();
+    const isMarkdown = lower.endsWith('.md') || lower.endsWith('.mdx');
+    const isSource = /\.(?:py|go|ts|tsx|rs|java)$/.test(lower);
+    if (!isMarkdown && !isSource) continue;
+    if (lower.includes('test_') || lower.includes('_test.') || lower.includes('.spec.')) continue;
+
+    let category: RepoFileCategory | null = null;
+    for (const rule of CATEGORY_PATTERNS) {
+      if (rule.regex.test(path)) {
+        category = rule.category;
+        break;
+      }
+    }
+
+    const isRootReadme = /^readme\.md$/i.test(path);
+    const isDocsFile = /(?:^|\/)docs?\//i.test(path) && isMarkdown;
+    if (!category) {
+      if (isRootReadme || isDocsFile) {
+        category = 'overview';
+      } else {
+        continue;
+      }
+    }
+
+    let score = 0;
+    if (isDocsFile) score += 36;
+    if (isMarkdown && /architecture|design/i.test(path)) score += 32;
+    if (isMarkdown && /(?:^|\/)docs\/guide\//i.test(path)) score += 26;
+    if (isRootReadme) score += 18;
+    if (isSource) score += 14;
+    if (/(?:middleware|core|executor|scheduler|reranker|retrieval|eviction|tool_search|agent\.py|graph)/i.test(path)) {
+      score += 18;
+    }
+    const depth = path.split('/').length;
+    score -= Math.max(0, depth - 4) * 2;
+
+    if (score <= 0) continue;
+
+    scored.push({
+      path,
+      category,
+      score,
+      rawUrl: `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`,
+      blobUrl: `https://github.com/${owner}/${repo}/blob/${branch}/${path}`,
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+
+  // Round-robin pick across distinct categories first so multi-topic distillation covers
+  // architecture, context, tools/MCP, memory, multi-agent, sandbox, and RAG cleanly.
+  const bucketOrder: RepoFileCategory[] = [
+    'architecture',
+    'context',
+    'tools_mcp',
+    'memory',
+    'multi_agent',
+    'sandbox_security',
+    'rag_retrieval',
+    'overview',
+  ];
+  const buckets = new Map<RepoFileCategory, DiscoveredRepoFile[]>();
+  for (const cat of bucketOrder) buckets.set(cat, []);
+  for (const item of scored) {
+    buckets.get(item.category)?.push(item);
+  }
+
+  const selected: DiscoveredRepoFile[] = [];
+  const seen = new Set<string>();
+  for (let round = 0; round < 3 && selected.length < maxFiles; round += 1) {
+    for (const cat of bucketOrder) {
+      const candidate = buckets.get(cat)?.[round];
+      if (!candidate || seen.has(candidate.path)) continue;
+      seen.add(candidate.path);
+      selected.push(candidate);
+      if (selected.length >= maxFiles) break;
+    }
+  }
+
+  return selected;
+}
+
+export async function discoverGithubRepoDocs(rawUrl: string): Promise<DiscoveredGithubRepo> {
+  const ref = parseGithubRepoUrl(rawUrl);
+  if (!ref) {
+    throw new Error('请输入有效的 GitHub 仓库链接，例如 https://github.com/bytedance/deer-flow');
+  }
+
+  const headers = { Accept: 'application/vnd.github+json' };
+  let branch = ref.branch || '';
+  let description = '';
+
+  const repoResp = await fetch(`https://api.github.com/repos/${ref.owner}/${ref.repo}`, { headers });
+  if (!repoResp.ok) {
+    if (repoResp.status === 403) {
+      throw new Error(
+        'GitHub 公开 API 匿名访问触发限流（60 次/小时）。请稍后再试，或直接粘贴具体文件的 github.com/.../blob/... 链接（raw.githubusercontent.com 无此限流）。',
+      );
+    }
+    throw new Error(`无法读取 GitHub 仓库元数据（HTTP ${repoResp.status}），请确认仓库公开且地址正确。`);
+  }
+  const repoMeta = (await repoResp.json()) as {
+    default_branch?: string;
+    description?: string;
+  };
+  if (!branch) {
+    branch = repoMeta.default_branch || 'main';
+  }
+  description = repoMeta.description || '';
+
+  const treeResp = await fetch(
+    `https://api.github.com/repos/${ref.owner}/${ref.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+    { headers },
+  );
+  if (!treeResp.ok) {
+    throw new Error(`拉取仓库目录树失败（HTTP ${treeResp.status}）。`);
+  }
+  const treeData = (await treeResp.json()) as {
+    tree?: Array<{ path?: string; type?: string }>;
+  };
+  const blobPaths = (treeData.tree ?? [])
+    .filter((entry) => entry.type === 'blob' && typeof entry.path === 'string')
+    .map((entry) => entry.path as string);
+
+  const files = scoreAndSelectRepoFiles(blobPaths, ref.owner, ref.repo, branch, ref.subpath, 12);
+  if (files.length === 0) {
+    throw new Error('未在该仓库中发现可读的 Markdown 文档或核心源码文件。');
+  }
+
+  return {
+    owner: ref.owner,
+    repo: ref.repo,
+    branch,
+    description,
+    files,
+  };
+}
+
+export async function fetchGithubRepoBundle(
+  repoInfo: DiscoveredGithubRepo,
+  selectedPaths: string[],
+  maxTotalChars = 32000,
+): Promise<FetchedRepoBundle> {
+  const chosen = repoInfo.files.filter((f) => selectedPaths.includes(f.path));
+  if (chosen.length === 0) {
+    throw new Error('请至少勾选 1 个文档或源码文件。');
+  }
+
+  const perFileBudget = Math.max(2500, Math.floor(maxTotalChars / chosen.length));
+  const fetchedFiles: Array<{ path: string; category: RepoFileCategory; chars: number }> = [];
+  const sections: string[] = [];
+  let truncated = false;
+
+  const results = await Promise.all(
+    chosen.map(async (file) => {
+      try {
+        const resp = await fetch(file.rawUrl, { method: 'GET' });
+        if (!resp.ok) return null;
+        const text = (await resp.text()).trim();
+        if (!text) return null;
+        return { file, text };
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  for (const entry of results) {
+    if (!entry) continue;
+    const isFileTruncated = entry.text.length > perFileBudget;
+    if (isFileTruncated) truncated = true;
+    const slice = entry.text.slice(0, perFileBudget).trim();
+    fetchedFiles.push({
+      path: entry.file.path,
+      category: entry.file.category,
+      chars: slice.length,
+    });
+    sections.push(
+      `=== FILE: ${entry.file.path} [维度: ${REPO_CATEGORY_LABELS[entry.file.category]}] (URL: ${entry.file.blobUrl}) ===\n${slice}`,
+    );
+  }
+
+  if (sections.length === 0) {
+    throw new Error('所选 GitHub 原文拉取失败，请检查网络连接或手动粘贴正文。');
+  }
+
+  const combined = sections.join('\n\n');
+  return {
+    repoUrl: `https://github.com/${repoInfo.owner}/${repoInfo.repo}`,
+    branch: repoInfo.branch,
+    fetchedFiles,
+    content: combined.slice(0, maxTotalChars + 2000),
+    truncated: truncated || combined.length > maxTotalChars + 2000,
+  };
+}
+
 export async function fetchOfficialDocContent(
   rawUrl: string,
   settings: LlmSettings,
@@ -148,6 +470,6 @@ export async function fetchOfficialDocContent(
   }
 
   throw new Error(
-    '浏览器直连该官网文档被 CORS 限制，且本地代理未启动。你可以：1) 直接贴 GitHub 源码/Markdown 链接（免代理直连，如 github.com/.../blob/...）；2) 运行最新版 python3 companion/proxy_zero_deps.py 后重试；3) 或直接复制官网正文粘贴到下方文本框提炼。',
+    '浏览器直连该官网文档被 CORS 限制，且本地代理未启动。你可以：1) 直接贴 GitHub 仓库或源码链接（免代理直连，如 github.com/owner/repo 或 .../blob/...）；2) 运行最新版 python3 companion/proxy_zero_deps.py 后重试；3) 或直接复制官网正文粘贴到下方文本框提炼。',
   );
 }

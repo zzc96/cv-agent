@@ -11,36 +11,90 @@ export interface FrameworkDocUrlPreset {
   label: string;
   url: string;
   hint: string;
+  kind?: 'repo' | 'file' | 'docs';
 }
+
+export const AGENT_DISTILL_DIMENSIONS = [
+  '整体架构与状态编排',
+  '上下文工程与压缩',
+  '工具调用 / MCP / Skills',
+  '长期记忆与检索引擎',
+  '多 Agent 协作与子智能体',
+  '沙箱隔离与安全审批',
+] as const;
+
+export const RAG_DISTILL_DIMENSIONS = [
+  '文档解析与版面识别',
+  '切片策略与索引管道',
+  '混合检索权重与重排',
+  '引文溯源与查询改写',
+  'Agentic RAG 与工作流',
+] as const;
 
 export const SUGGESTED_DOC_PRESETS: FrameworkDocUrlPreset[] = [
   {
+    frameworkId: 'deerflow',
+    frameworkName: 'DeerFlow',
+    label: 'DeerFlow 整仓扫描 · 多维度 Docs/源码（架构/上下文/记忆/工具/多Agent/沙箱）',
+    url: 'https://github.com/bytedance/deer-flow',
+    hint: '自动发现 docs/ARCHITECTURE.md + context/memory/skills/mcp/subagents/sandbox 批量抓取并拆解为多篇专题',
+    kind: 'repo',
+  },
+  {
+    frameworkId: 'eino',
+    frameworkName: 'Eino',
+    label: 'Eino 整仓扫描 · CloudWeGo Eino 编排/流式/ADK',
+    url: 'https://github.com/cloudwego/eino',
+    hint: '自动发现 Go 强类型 Chain/Graph/Workflow、Stream 与 Callback 核心文档/源码',
+    kind: 'repo',
+  },
+  {
+    frameworkId: 'langgraph',
+    frameworkName: 'LangGraph',
+    label: 'LangGraph 整仓扫描 · StateGraph / Checkpointer / Multi-Agent',
+    url: 'https://github.com/langchain-ai/langgraph',
+    hint: '自动发现状态图、Checkpointer、Interrupt 与多智能体协作核心文件',
+    kind: 'repo',
+  },
+  {
+    frameworkId: 'agentscope',
+    frameworkName: 'AgentScope',
+    label: 'AgentScope 整仓扫描 · MsgHub / 多智能体 / 工具与记忆',
+    url: 'https://github.com/agentscope-ai/agentscope',
+    hint: '自动发现消息路由、记忆、工具调用与分布式协作核心文档与源码',
+    kind: 'repo',
+  },
+  {
+    frameworkId: 'deerflow',
+    frameworkName: 'DeerFlow',
+    label: 'DeerFlow 单源码 · DeerMem 混合淘汰公式 (eviction.py)',
+    url: 'https://github.com/bytedance/deer-flow/blob/main/backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/eviction.py',
+    hint: 'GitHub 直连免代理：hybrid-v1 65/25/10 权重、90d/30d 半衰期与 10% correction 保护槽',
+    kind: 'file',
+  },
+  {
+    frameworkId: 'deerflow',
+    frameworkName: 'DeerFlow',
+    label: 'DeerFlow 单源码 · Subagent Turn Budget 换算 (turn_budget.py)',
+    url: 'https://github.com/bytedance/deer-flow/blob/main/backend/packages/harness/deerflow/subagents/turn_budget.py',
+    hint: 'GitHub 直连免代理：中间件钩子数动态换算 LangGraph recursion_limit',
+    kind: 'file',
+  },
+  {
     frameworkId: 'ragflow',
     frameworkName: 'RAGFlow',
-    label: 'RAGFlow 源码 · 混合检索与 Rerank 归一化 (reranker.go)',
+    label: 'RAGFlow 单源码 · 混合检索与 Rerank 归一化 (reranker.go)',
     url: 'https://github.com/infiniflow/ragflow/blob/main/internal/service/nlp/reranker.go',
     hint: 'GitHub 直连免代理：RerankByModel / NormalizeRerankScores / 权重融合公式',
+    kind: 'file',
   },
   {
     frameworkId: 'ragflow',
     frameworkName: 'RAGFlow',
-    label: 'RAGFlow 源码 · Agentic RAG 证据相关性判定 (decision_judge.go)',
+    label: 'RAGFlow 单源码 · Agentic RAG 证据判定 (decision_judge.go)',
     url: 'https://github.com/infiniflow/ragflow/blob/main/internal/agentic_rag/decision_judge.go',
-    hint: 'GitHub 直连免代理：Step-Relevance 模板、阈值标定与熔断保护',
-  },
-  {
-    frameworkId: 'ragflow',
-    frameworkName: 'RAGFlow',
-    label: 'RAGFlow 源码 · Canvas Eino 工作流调度 (scheduler.go)',
-    url: 'https://github.com/infiniflow/ragflow/blob/main/internal/agent/canvas/scheduler.go',
-    hint: 'GitHub 直连免代理：DSL 编译至 CloudWeGo Eino compose.Workflow',
-  },
-  {
-    frameworkId: 'ragflow',
-    frameworkName: 'RAGFlow',
-    label: 'RAGFlow 源码 · 知识编译存储与队列 (storage.md)',
-    url: 'https://github.com/infiniflow/ragflow/blob/main/internal/ingestion/knowledge_compile/storage.md',
-    hint: 'GitHub 直连免代理：DB 事务队列 + NATS 唤醒 + compile_kwd/type_kwd',
+    hint: 'GitHub 直连免代理：Step-Relevance 模板、0.30 阈值标定与熔断保护',
+    kind: 'file',
   },
   {
     frameworkId: 'ragflow',
@@ -48,34 +102,7 @@ export const SUGGESTED_DOC_PRESETS: FrameworkDocUrlPreset[] = [
     label: 'RAGFlow 官网 · Dataset 配置与解析切片',
     url: 'https://ragflow.io/docs/dataset_configuration',
     hint: 'DeepDoc / General & Title Chunker / Extractor / Indexer（需本地代理或手动粘贴）',
-  },
-  {
-    frameworkId: 'ragflow',
-    frameworkName: 'RAGFlow',
-    label: 'RAGFlow 官网 · 检索测试与参数调优',
-    url: 'https://ragflow.io/docs/retrieval_testing',
-    hint: 'keyword_similarity_weight / threshold / rerank / metadata',
-  },
-  {
-    frameworkId: 'eino',
-    frameworkName: 'Eino',
-    label: 'Eino 源码 · CloudWeGo Eino Compose README',
-    url: 'https://github.com/cloudwego/eino/blob/main/README.md',
-    hint: 'GitHub 直连免代理：Go 强类型 Chain/Graph 编排、Stream 与 Callback',
-  },
-  {
-    frameworkId: 'langgraph',
-    frameworkName: 'LangGraph',
-    label: 'LangGraph 源码 · README 与核心概念',
-    url: 'https://github.com/langchain-ai/langgraph/blob/main/README.md',
-    hint: 'GitHub 直连免代理：StateGraph / Reducer / Checkpointer / interrupt',
-  },
-  {
-    frameworkId: 'agentscope',
-    frameworkName: 'AgentScope',
-    label: 'AgentScope 源码 · README 与多智能体架构',
-    url: 'https://github.com/agentscope-ai/agentscope/blob/main/README.md',
-    hint: 'GitHub 直连免代理：MsgHub 消息路由、并发与可观测',
+    kind: 'docs',
   },
 ];
 
@@ -433,19 +460,346 @@ export const RAGFLOW_BUILTIN_SKILL: FrameworkSkill = {
   ],
 };
 
-export const BUILTIN_FRAMEWORK_SKILLS: FrameworkSkill[] = [RAGFLOW_BUILTIN_SKILL];
+export const DEERFLOW_BUILTIN_SKILL: FrameworkSkill = {
+  id: 'deerflow',
+  name: 'DeerFlow',
+  source: 'builtin',
+  versionNote: '结合 DeerFlow 2.0 官方架构指南与 bytedance/deer-flow 源码分析整理',
+  docsHomeUrl: 'https://github.com/bytedance/deer-flow/tree/main/docs',
+  repoUrl: 'https://github.com/bytedance/deer-flow',
+  aliases: ['deerflow', 'deer-flow', 'deer flow', 'deerflow 2.0', 'deermem', 'langmanus'],
+  description:
+    '锚定 ByteDance DeerFlow 2.0（SuperAgent Harness）官方架构文档与源码：覆盖 Harness/App 分层与 Middleware 洋葱链、上下文工程（分块压缩/Tool Output 外置/Task Continuity/`/goal` 闭环）、DeerMem 长期记忆（SQLite FTS5 衰减排序 + Hybrid-v1 淘汰 + 写入门禁）、Deferred Tool Loading 与渐进式 Skills、MCP 会话池/持久化异步任务、多 Agent Subagent 协作（isolated/snapshot 上下文 + turn_budget 换算 + 并发门禁）以及隔离沙箱租约与零信任运行边界。',
+  lastSyncedAt: '2026-12-16',
+  topics: [
+    {
+      id: 'deerflow_harness_middleware_architecture',
+      title: 'Harness/App 单向分层架构、ThreadState 与 Lead Agent Middleware 洋葱链',
+      keywords: [
+        'deerflow',
+        'architecture',
+        'harness',
+        'middleware',
+        'lead_agent',
+        'threadstate',
+        'langgraph',
+        'streambridge',
+        'runmanager',
+        'gateway',
+        '编排',
+        '架构',
+        '演进',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/ARCHITECTURE.md',
+      internalsSummary:
+        'DeerFlow 2.0 相对 1.x（多节点 Deep Research 固定 StateGraph：Coordinator/Planner/Researcher/Coder/Reporter）做了零复用重写，演进为通用 SuperAgent Harness：1) 严格单向分层：可发布框架层 Harness（backend/packages/harness/deerflow/）与业务应用层 App（backend/app/，含 FastAPI Gateway 与 IM Channels）单向解耦，CI 用 test_harness_boundary.py 禁止 deerflow 反向依赖 app；独立扩展契约包 deerflow-extension-api 隔离第三方插件。2) 统一运行时与协议兼容：Nginx（2026）将 /api/langgraph/* 代理至 Gateway（8001）内嵌的 LangGraph 兼容运行时（RunManager + run_agent() + StreamBridge），无需额外 LangGraph Server 即可对接 @langchain/langgraph-sdk 与嵌入式 DeerFlowClient；stream_subgraphs 通过 namespaced SSE（values|<ns>）避免子图帧覆写父线程视图。3) ThreadState 扩展 AgentState（含 sandbox、artifacts、thread_data、title、todos、viewed_images），make_lead_agent()（agents/lead_agent/agent.py）与 build_lead_runtime_middlewares() 严格按序装配中间件链：ThreadDataMiddleware -> UploadsMiddleware -> SandboxMiddleware -> DanglingToolCallMiddleware -> ToolOutputBudgetMiddleware -> DynamicContextMiddleware -> SkillActivationMiddleware -> SummarizationMiddleware -> TodoListMiddleware -> MemoryMiddleware -> DeferredToolFilterMiddleware -> LoopDetectionMiddleware -> SubagentLimitMiddleware -> TokenBudgetMiddleware -> ContextBudgetMiddleware -> ClarificationMiddleware（可选按位插入 ToolApprovalMiddleware）。',
+      codeOrConfigAnchors: [
+        'docs/ARCHITECTURE.md & backend/tests/test_harness_boundary.py',
+        'backend/packages/harness/deerflow/agents/lead_agent/agent.py (make_lead_agent)',
+        'deerflow/agents/middlewares/tool_error_handling_middleware.py (build_lead_runtime_middlewares)',
+        'deerflow/agents/thread_state.py (ThreadState)',
+        'RunManager + run_agent() + StreamBridge (values|<ns> SSE)',
+      ],
+      resumeAngles: [
+        '参考 DeerFlow 2.0 SuperAgent Harness 架构重构单体 Agent：将领域业务（Gateway/IM）与内核编排（Harness）单向解耦，通过有序 Middleware 洋葱链统一收敛沙箱租约、上下文压缩、延迟工具裁剪、死循环熔断与 Token 预算控制，并向前端兼容 LangGraph SSE 协议。',
+      ],
+      interviewProbes: [
+        'DeerFlow 2.0 为什么放弃 1.x 固定的 Coordinator-Planner-Researcher 多节点 StateGraph，改用单一 Lead Agent + Middleware 链 + 按需 Subagent？',
+        '为什么 ThreadDataMiddleware 必须排在 SandboxMiddleware 和 UploadsMiddleware 之前，而 DanglingToolCallMiddleware 必须排在模型调用之前？中间件顺序错位会引发什么故障？',
+      ],
+    },
+    {
+      id: 'deerflow_context_engineering_compaction',
+      title: '上下文工程：分块压缩、Tool Output 外置、Task Continuity 与 /goal 闭环',
+      keywords: [
+        'context',
+        '上下文',
+        'compaction',
+        'compact',
+        'summarization',
+        'tool_output_budget',
+        'dangling',
+        'loop_detection',
+        'task_continuity',
+        'history_search',
+        'goal',
+        'artifact',
+        'token_budget',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/context.md',
+      internalsSummary:
+        'DeerFlow 将长时任务上下文治理拆为五道防线：1) 分块摘要压缩（summarization_middleware.py）：按时间顺序分块压缩历史，summarization.trim_tokens_to_summarize（默认 4000）限定每步原始输入，生成摘要最多占一半以预留源文空间，单轮最多 64 个 chunk；超限触发 5 分钟进程内冷却（按 thread/窗口/策略维度）；仅对主模型命中同 prompt 复用缓存（绝不缓存 fallback 模型以防屏蔽主模型恢复），且始终保留当前用户请求，失败时原消息零损坏。2) 工具输出外置与写内容省略（tool_output_budget_middleware.py）：超大输出落盘至 /mnt/user-data/outputs（或 BlobStore）并替换为结构化 Synopsis + read_file 指引（不可写盘时 head+tail 截断）；对已被后续 read_file/write_file 覆盖的历史 write_file(content) 参数，仅在发往模型的 request.override 中替换为占位符（保留 keep_recent_writes，不改动 checkpoint/receipts/loop_detection）。3) 跨压缩溯源（task_continuity/ + tool_artifacts）：history_search 支持按 role 过滤返回最多 8 个独立源的 600 字符摘要（带 excerpt_start/excerpt_end 供 history_read 续读）；每任务最多 8 条 Note（<=750 字、<=4 源）；tool_artifacts 短句柄跨压缩保活（<=4096 字节 JSON 保留）。4) 中断修复与死循环熔断：DanglingToolCallMiddleware 为中断调用补齐占位 ToolMessage，并按最近调用与工具名消解 provider 复用 call_0 冲突；LoopDetectionMiddleware（warn=3、hard_limit=5、window=20）硬停时不抛异常而是剥离 tool_calls 并通过 consume_stop_reason() 暴露 loop_capped。5) /goal 持续评估闭环：每轮用独立非 thinking 裁判模型输出 typed blocker（goal_not_met_yet/needs_user_input 等），仅在 checkpoint 落盘且线程未变更时注入隐藏续跑，默认上限 8 次、连续 2 次无新操作进展即熔断。',
+      codeOrConfigAnchors: [
+        'deerflow/agents/middlewares/summarization_middleware.py (trim_tokens_to_summarize=4000, 64 chunks, 5min cooldown)',
+        'deerflow/agents/middlewares/tool_output_budget_middleware.py (request.override write_file elision + /mnt/user-data/outputs offload)',
+        'deerflow/agents/middlewares/dangling_tool_call_middleware.py (call_0 reuse disambiguation)',
+        'deerflow/agents/middlewares/loop_detection_middleware.py (warn=3, hard_limit=5, window=20, loop_capped)',
+        'deerflow/agents/task_continuity/ (history_search 8 sources / 600 chars, 8 notes <= 750 chars)',
+      ],
+      resumeAngles: [
+        '建设长程 Agent 多层上下文工程：通过 ToolOutputBudget 外置大工具返回与已覆盖 write_file 参数动态省略压降输入 Token，叠加 64-chunk 上限分段压缩与 history_search/read 跨压缩溯源，并用 DanglingToolCall 修复 + LoopDetection 无异常剥离（3 警告/5 熔断）保障长链路稳定收敛。',
+      ],
+      interviewProbes: [
+        '长程 Agent 执行写文件与大日志工具时，如何在不破坏 Checkpoint 审计和 Loop Detection 指纹的前提下避免历史大文本撑爆上下文？',
+        '如果模型中途被取消或 Provider 每次回复都从 call_0 重新编号 tool_call_id，下一轮历史回放为什么会触发 400 错误？DanglingToolCallMiddleware 是怎么精确配对修复的？',
+      ],
+    },
+    {
+      id: 'deerflow_memory_deermem_backends',
+      title: '长期记忆系统：DeerMem 双层存储、SQLite FTS5 衰减排序与 Hybrid-v1 淘汰',
+      keywords: [
+        'memory',
+        '记忆',
+        'deermem',
+        'fts5',
+        'bm25',
+        'eviction',
+        'hybrid-v1',
+        'debounce',
+        'mem0',
+        'honcho',
+        'openviking',
+        'memory_search',
+        'memory_get',
+        '长期记忆',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/memory.md',
+      internalsSummary:
+        'DeerFlow 默认内置本地可控的 DeerMem 引擎，并支持插件化多记忆后端：1) 用户摘要与 Agent 事实物理分离：每用户一份 memory.json 仅保存跨项目 user/history 摘要；每条事实以规范 Markdown 落在 agents/{agent_name}/facts/（默认桶 __default__），按 SHA-256(fact_id) 前两位十六进制分片，通过共享用户锁 + journaled 增量写入 + 乐观 revision（冲突返回 409）避免并发丢更新。2) 异步防抖与确定性写门禁（queue.py / updater.py）：按 (conversation, user, agent) 独立防抖（默认 debounce_seconds=30s、max_wait_seconds=300s），避免别的会话延后写入；压缩触发的紧急快照按到达顺序保活且允许突破 queue_max_depth（积压 32/64 条告警）；自动提取严格执行 scope/durability/authority 写门禁（fail-closed，拒绝临时任务状态与越权写入），仅提取用户输入与最终回复（跳过带 tool_calls 的中间轮次）；可选词/CJK-bigram 局部去重（默认阈值 0.7）。3) 派生 SQLite FTS5/BM25 检索（retrieval.py）：索引落于 .retrieval/（多实例部署须改置本地盘避开 NFS+WAL），全量匹配后用 heapq.nlargest(top_k) 取 Top-K，综合公式 score = (-bm25_score) * time_decay + confidence * 0.2（age_days < 30 时 time_decay=1.0，否则 exp(-0.01*(age_days-30))，非有限置信度回退 0.5）；也支持 retrieval_relevance_enabled（IDF 覆盖度 + 多样性惩罚，上限 4096 字符/128 词）。4) Hybrid-v1 淘汰公式（eviction.py）：达到 max_facts 时按 0.65*confidence + 0.25*confirmation_freshness(半衰期 90d，未确认系数 0.5) + 0.10*access_heat(半衰期 30d，min(1, log1p(heat)/log(9))) 排序，并从尾部保留 10%（上限 10 槽）优先保护 correction 类事实。5) 双模式与多后端：middleware 模式自动注入摘要+事实，tool 模式仅注入摘要、按需调 memory_search/memory_get 防上下文重复；支持切换 mem0（fail_open/fail_closed）、honcho、openviking、noop，且单个 Custom Agent 可配 memory_enabled: false 独立关闭。',
+      codeOrConfigAnchors: [
+        'deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py (score = -bm25 * time_decay + conf * 0.2)',
+        'deerflow/agents/memory/backends/deermem/deermem/core/eviction.py (hybrid-v1: 0.65 conf + 0.25 fresh(90d) + 0.10 heat(30d), 10% correction reserve)',
+        'deerflow/agents/memory/backends/deermem/deermem/core/queue.py (debounce=30s, max_wait=300s, emergency snapshot)',
+        'SHA-256(fact_id)[:2] sharded Markdown + SQLite FTS5 (.retrieval/) + scope/durability/authority fail-closed gate',
+        'memory.mode: middleware vs tool (memory_search / memory_get) + mem0 / honcho / openviking',
+      ],
+      resumeAngles: [
+        '基于 DeerMem 设计 Agent 长期记忆子系统：将用户摘要与按 SHA-256 分片的 Agent Markdown 事实解耦，写入侧结合 30s/300s 会话级防抖与 scope/durability/authority 确定性写门禁过滤临时噪声，检索侧用 SQLite FTS5 BM25×时间衰减+置信度打分，并落地 65/25/10 Hybrid-v1 淘汰与 10% 纠错事实保护槽。',
+      ],
+      interviewProbes: [
+        '为什么长期记忆不能直接把所有历史对话丢给向量库，而要做 scope/durability/authority 写门禁、跳过带 tool_calls 的中间回复，以及区分 middleware 自动注入与 tool 按需检索两种模式？',
+        '在记忆容量触顶（max_facts）做淘汰时，纯按 confidence 排序有什么缺陷？DeerMem hybrid-v1 如何结合确认新鲜度（90天半衰期）、访问热度与 correction 尾部保留槽做平衡？',
+      ],
+    },
+    {
+      id: 'deerflow_tools_deferred_skills',
+      title: '工具治理：Deferred Tool Loading、Progressive Skills 与 HITL 运行时审批',
+      keywords: [
+        'tool',
+        'tools',
+        '工具',
+        'deferred',
+        'tool_search',
+        'skill',
+        'skills',
+        'progressive',
+        'hitl',
+        'approval',
+        'tool_receipt',
+        'inspect_run_status',
+        '技能',
+        '审批',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/skills-and-tools.md',
+      internalsSummary:
+        '面对数十乃至上百个 MCP/业务工具导致的 Schema Token 膨胀与选错工具问题，DeerFlow 构建了延迟发现 + 渐进技能 + 审批溯源三层治理：1) 三源工具融合（get_available_tools）：合并内置工具（present_files/ask_clarification/view_image/inspect_run_status/task/batch_task）、配置工具（bash/read_file/write_file/str_replace/ls/检索）与 MCP 工具。2) Deferred Tool Loading（deferred_tool_filter_middleware.py + tools/builtins/tool_search.py）：所有 MCP 工具保留在 ToolNode 供执行路由，但默认不随 bind_tools 发往 LLM，仅在 prompt 中列出轻量名称目录；LLM 通过 tool_search 动态提升本轮可见 Schema：支持 select:a,b（精确匹配无上限）、keywords:（最多 16 词/256 字符按覆盖度与名称命中返回 Top-5）、+required 与正则（256 字符上限 + 100ms 执行超时预算防 ReDoS，非法正则回退字面子串）。提升状态写入图状态 state["promoted"] 并绑定 (catalog_hash, genuine_user_turn_id)，本轮多步循环与 Checkpoint 恢复内有效，下一条新用户消息自动重置回延迟态，彻底隔离工具膨胀。3) 渐进式 Skills（deerflow/skills/ + skill_activation_middleware.py）：将能力封装为带 YAML frontmatter 的 SKILL.md 目录包（public/custom/integrations），启动仅加载元数据摘要，命中任务才按需读取正文与脚本（挂载只读 /mnt/skills）；配备静态安全扫描器（skillscan/）与 review_skill_package 质量审查工具。4) 运行时审批与凭据账本（approvals/ + tool_receipt_middleware.py）：hitl_approval 支持 Ask（人工审完整参数，支持允许/拒绝/修改参数/精确授权）/ Auto（独立无工具裁判模型预审，不确定风险再交人工）/ Full 三档，主线程审批持久化到 Checkpoint 跨重启存活，子 Agent 审批随取消/重启失效；ToolReceipt 为每次工具调用和委托结果记录确定性回执 ID，供报告引用核验。',
+      codeOrConfigAnchors: [
+        'deerflow/agents/middlewares/deferred_tool_filter_middleware.py (state["promoted"] scoped by catalog_hash + genuine_user_turn_id)',
+        'deerflow/tools/builtins/tool_search.py (MAX_RESULTS=5, select:/keywords:/+required, 100ms regex budget)',
+        'deerflow/skills/ & skill_activation_middleware.py (progressive SKILL.md loading + skillscan)',
+        'deerflow/approvals/middleware.py (ToolApprovalMiddleware: Ask / Auto / Full)',
+        'deerflow/agents/middlewares/tool_receipt_middleware.py (deterministic provenance receipts)',
+      ],
+      resumeAngles: [
+        '落地 Deferred Tool Loading 与 Progressive Skills 治理工具膨胀：通过 DeferredToolFilterMiddleware 结合 state["promoted"](catalog_hash + turn_id) 按需暴露 MCP Schema，配合 100ms 超时保护的 tool_search（select/keywords/regex）与渐进式 SKILL.md 挂载，压降首轮 Prompt Token 与工具参数幻觉，并接入 Ask/Auto 两级 HITL 审批门禁。',
+      ],
+      interviewProbes: [
+        '当 Agent 接入 50+ MCP 工具时，直接全量 bind_tools 有什么后果？DeerFlow 如何保证 ToolNode 能执行延迟工具，同时模型侧按用户轮次（turn_id + catalog_hash）自动收回已提升的 Schema？',
+        'HITL 审批的 Auto 模式为什么要用独立的“无工具裁判模型”做预审？主 Agent 审批和子 Agent 审批在 Checkpoint 重启恢复语义上有什么本质差异？',
+      ],
+    },
+    {
+      id: 'deerflow_mcp_session_pool_tasks',
+      title: 'MCP 协议治理：OAuth 隔离、Stdio 会话池与持久化异步 MCP Tasks',
+      keywords: [
+        'mcp',
+        'stdio',
+        'sse',
+        'streamable http',
+        'oauth',
+        'session_pool',
+        'mcp_tasks',
+        'background_task',
+        'task_toolsets',
+        'interceptor',
+        'extensions_config',
+        'lease',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/mcp.md',
+      internalsSummary:
+        'DeerFlow 把生产级 MCP 接入从简单脚本升级为可多租户、可恢复的长链路基础设施：1) 配置原子性与传输安全：支持 stdio（默认仅放行 npx/uvx 命令白名单，阻断代码求值参数与危险环境变量）与 Streamable HTTP/SSE；默认加 <server_name>_ 前缀防跨 Server 工具重名；extensions_config.json 采用原子替换 + 内容摘要防多副本脏读，全局 mcpInterceptors 改动自动重建所有工具包装器；单请求密钥强制走 config.context.secrets，严禁塞入 metadata.auth_token。2) OAuth 与 Stdio 会话池（mcp/session_pool.py + mcp/oauth.py）：支持 client_credentials、refresh_token（异常 expires_in 回退 1 小时）与个人浏览器 OAuth；建连/初始化由 session_init_timeout 单独限流，工具执行由 tool_call_timeout 独立限流；持久化 stdio 会话池满容时仅淘汰空闲会话，全部忙碌时返回可重试容量错误，绝不强杀在途工具。3) 持久化异步 MCP Tasks（mcp/tasks/）：面对分钟/小时级远端 MCP 作业，Gateway 将外部 submit/status/cancel 三元组适配为数据库（SQLite/PostgreSQL）持久化后台任务（McpTaskService）。Agent 只看到 submit 工具与本地 task_id（搭配 list_background_tasks / cancel_background_task），远端句柄与轮询彻底剥离出 LLM 循环；Worker 采用跨进程控制租约续期（防止慢查询丢锁）、指数退避（远程轮询建议上限 24h，通知重试 5 次止损，已删会话直接 dead-letter）、artifact JSON 64KiB 上限，以及可信指令与不可信远端事件载荷分离的安全唤醒。',
+      codeOrConfigAnchors: [
+        'deerflow/mcp/session_pool.py (idle-only eviction, session_init_timeout vs tool_call_timeout)',
+        'deerflow/mcp/tasks/ (McpTaskService: SQLite/PG durable tasks, control-call leases, 5-attempt backoff)',
+        'deerflow/mcp/oauth.py & mcp/interceptors.py (config.context.secrets isolation)',
+        'extensions_config.json atomic replace + content digest + DEER_FLOW_MCP_STDIO_COMMAND_ALLOWLIST',
+      ],
+      resumeAngles: [
+        '搭建生产级 MCP 运行时治理层：通过持久化 Stdio 会话池（仅淘汰空闲连接 + 建连/调用双超时隔离）与 config.context.secrets 凭证隔离提升稳定性，并落地数据库持久化的 McpTaskService 将小时级长耗时 MCP 调用移出 Agent 循环，借助租约续期与指数退避实现崩溃可恢复。',
+      ],
+      interviewProbes: [
+        '如果一个 MCP 工具执行需要 15 分钟，为什么不能让 LLM 同步等待或在 Agent 循环里 sleep 轮询？McpTaskService 如何用数据库租约和隔离唤醒解决长任务与重启恢复？',
+        '高并发下 Stdio MCP 会话池打满时，为什么不能直接 LRU 淘汰最老会话？如何区分建连超时与单次工具调用超时？',
+      ],
+    },
+    {
+      id: 'deerflow_subagents_multi_agent',
+      title: '多 Agent 协作与 Subagent 编排：双上下文模式、并发门禁与 Turn Budget 换算',
+      keywords: [
+        'subagent',
+        'subagents',
+        'multi-agent',
+        '多agent',
+        '多智能体',
+        '协作',
+        '子智能体',
+        'executor',
+        'context_snapshot',
+        'isolated',
+        'snapshot',
+        'batch_task',
+        'turn_budget',
+        'recursion_limit',
+        'subagent_limit',
+        'delegation',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/subagents.md',
+      internalsSummary:
+        'DeerFlow 的多 Agent 协作强调“按需委派 + 硬边界控制”，而非无脑扇出：1) 委派原则与防重账本（subagents/executor.py）：仅当存在真实并行延迟收益、专家能力隔离或上下文隔离净收益时才调用 task 派生子 Agent；服务端签发唯一 execution_id，持久委托账本以 (run_id, tool_call_id, dispatch_message_id) 联合定键，防止 Provider 复用 call_0 覆盖历史任务或绕过配额，也防止取消后误判状态。2) 双上下文交接模式（subagents/context_snapshot.py）：默认 context_mode="isolated" 仅传递委派指令保持上下文纯净；需要承接前期讨论或失败尝试时可选 context_mode="snapshot"，在派发瞬间捕获父会话保留对话与压缩摘要，自动剥离父级 system prompt、隐藏记忆/todo 提醒、reasoning 块、执行元数据与未闭合 tool_call，并中和保留标签，父子后续历史完全独立演进。3) 并发/总量门禁与 max_turns 精确换算：SubagentLimitMiddleware（subagents_config.py）把单次并发夹紧在 [1, 64] 并对齐运行时槽位（max_running 默认 3），单轮总委派上限默认 DEFAULT_MAX_TOTAL_SUBAGENTS_PER_RUN=6（范围 [1, 50]），超限注入 [SUBAGENT LIMIT REACHED] 引导主 Agent 收敛；尤为关键的是 turn_budget.py 揭示了 LangGraph 坑点——LangChain create_agent 会把每个覆写 before_model/after_model 的中间件编译成独立图节点，直接把 max_turns=150 传作 recursion_limit 会被 7-8 层中间件暗缩成约 18 轮，因此源码通过类级钩子身份检测动态计算每轮节点乘数（_LOOP_NODES_PER_TURN = 2 + active_hooks）再换算 recursion_limit。4) 持久化与批调度：支持独立 SQLite child saver 写非根命名空间 Checkpoint（subagent_runtime.checkpoint_enabled）；子 Agent 步历史异步落库与实时 SSE 解耦（连续 3 次失败或不确定写即释缓冲不阻塞主流程）；batch_task 支持跨 run 异步批处理并锁定线程 skill projection revision 保证沙箱视图一致。',
+      codeOrConfigAnchors: [
+        'deerflow/subagents/executor.py (SubagentExecutor + server execution_id + durable delegation ledger)',
+        'deerflow/subagents/context_snapshot.py (context_mode: isolated vs snapshot sanitization)',
+        'deerflow/subagents/turn_budget.py (_LOOP_NODES_PER_TURN = 2 + active middleware hook nodes -> recursion_limit)',
+        'deerflow/agents/middlewares/subagent_limit_middleware.py (max_running=3, max_total_per_run=6 [1..50])',
+        'deerflow/subagents/batch_runtime.py (batch_task + skill projection revision pinning)',
+      ],
+      resumeAngles: [
+        '设计可控的多 Agent Subagent 编排机制：提供 isolated/snapshot 双上下文交接（派发剥离父级系统提示与未闭合工具调用）、基于 (run_id, tool_call_id, dispatch_message_id) 的防重委派账本及并发/总量双门禁（默认并发 3 / 单轮上限 6），并按实际中间件钩子数动态换算 LangGraph recursion_limit 消除真实轮次暗缩问题。',
+      ],
+      interviewProbes: [
+        '为什么在 LangGraph + Middleware 架构下，直接把 max_turns 传给 recursion_limit 会导致子 Agent 实际可运行轮数缩水 7-8 倍？应该怎么精确换算？',
+        '主 Agent 派发子 Agent 时，全隔离上下文（isolated）和父历史快照（snapshot）各自适合什么场景？构造 snapshot 时必须剥离哪些消息块以防提示词污染和状态错乱？',
+      ],
+    },
+    {
+      id: 'deerflow_sandbox_virtual_fs_lease',
+      title: '隔离沙箱、虚拟路径映射与租约代际恢复（Local / AIO Docker / K8s / Cloud）',
+      keywords: [
+        'sandbox',
+        '沙箱',
+        'docker',
+        'kubernetes',
+        'k8s',
+        'provisioner',
+        'aiosandbox',
+        'vefaas',
+        'e2b',
+        'opensandbox',
+        'virtual path',
+        'lease',
+        'generation',
+        'prewarm',
+        '虚拟文件系统',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/sandbox.md',
+      internalsSummary:
+        'DeerFlow 为每个对话线程提供可替换的隔离计算与文件系统环境：1) 统一 SandboxProvider 抽象：支持 Local（仅文件工具，默认关闭宿主 Bash）、AIO Docker（本地容器或 K8s Provisioner Pod，默认资源配额 CPU 100m/1000m、内存 256Mi/1Gi、临时盘 500Mi），以及多云无服务器沙箱（BytePlus veFaaS SigV4、E2B、OpenSandbox、Boxd、BoxLite、Tenki）。2) 虚拟路径与文件安全边界：线程数据物理隔离在 threads/{thread_id}/，沙箱内统一映射为 /mnt/user-data/{workspace,uploads,outputs} 与只读 /mnt/skills；上传先写 .upload-*.part 校验路径穿越再原子替换；本地 read_file 拒绝命名管道（FIFO）防进程死锁；远程 Copy 型沙箱释放同步时跳过非法 UTF-8 文件名与大小写/Unicode 别名冲突。3) 租约与代际一致性恢复（sandbox/lease.py + aio_sandbox/）：每次工具调用持独立 lease，连接中断立即停借旧客户端，下次获取校验容器物理 ID 与 deerflow.generation 标签防止误复用到重建实例；若已发出的 Shell/Bash 命令响应丢失或回执损坏，AIO 显式回报 outcome unknown 并退役会话，绝不盲目重放有副作用命令；多 Worker 共享云沙箱支持 sandbox.ownership.type: redis，托管异步运行可开启 sandbox.prewarm 预热与首轮模型推理重叠降首字延迟。',
+      codeOrConfigAnchors: [
+        'deerflow/sandbox/sandbox_provider.py & sandbox/lease.py (per-tool lease + instance recovery)',
+        'deerflow/community/aio_sandbox/ (Docker / K8s Provisioner + deerflow.generation label + Redis ownership)',
+        'Virtual path isolation: /mnt/user-data/{workspace,uploads,outputs} + read-only /mnt/skills',
+        'No blind retry on lost shell receipt + .upload-*.part atomic staging + sandbox.prewarm',
+      ],
+      resumeAngles: [
+        '构建面向长程编码/调研 Agent 的隔离沙箱与虚拟文件系统：通过统一 SandboxProvider 适配本地开发与 Docker/K8s/云沙箱，按 thread_id 映射虚拟路径与只读技能目录，以工具级 Lease + 实例代际校验解决断连恢复与并发释放，并在命令回执丢失时退役会话避免副作用重放。',
+      ],
+      interviewProbes: [
+        'Agent 在远程容器沙箱里执行一条带副作用的 Bash 命令时如果网络断连导致响应丢失，为什么不能自动重试？应该如何做实例代际校验与安全恢复？',
+        '高并发多副本 Gateway 共享云沙箱池时，如何通过 Redis 所有权租约和 sandbox.prewarm 兼顾资源隔离与首轮响应延迟？',
+      ],
+    },
+    {
+      id: 'deerflow_runtime_security_extensibility',
+      title: '多端统一运行时、可插拔知识检索契约与零信任安全边界',
+      keywords: [
+        'security',
+        '安全',
+        'channel',
+        'feishu',
+        'slack',
+        'steer',
+        'queue',
+        'knowledge_search',
+        'ragflow',
+        'lightrag',
+        'pii_redaction',
+        'trust boundary',
+        'rbac',
+        'authz',
+        'im',
+      ],
+      sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/security.md',
+      internalsSummary:
+        'DeerFlow 在企业多端落地时把通道、检索与安全收敛到同一运行时边界：1) 全通道统一内核：Web UI、TUI、定时调度器与飞书/Slack/Telegram/Discord/钉钉/企微/微信/GitHub 通道全部经 Gateway 复用同一 RunManager/StreamBridge；运行中支持 Queue（附带上传文件排入下一轮）与 Steer（在安全工具边界暂停子 Agent 并动态纠偏当前任务）。2) 只读知识检索扩展契约（deerflow/knowledge/）：统一抽象 knowledge_search / knowledge_entries_search / entity_relations_search，原生对接 RAGFlow、LightRAG 等外部知识库；TLS 证书加载移至工作线程避开阻塞异步事件循环；共享 scope admission（不支持的过滤条件 fail-closed 绝不擅自放大检索范围）与引用预算裁剪。3) 零信任运行边界（docs/guide/security.md + authz/）：外部 API 严禁客户端提交 system/developer 角色消息（HTTP 400 防 Prompt 注入持久化）；对 body.context 与 body.config 双向清洗 non_interactive、disable_clarification、github_token 与 sandbox 句柄（仅内部鉴权调用方放行，普通调用一律按鉴权态重写）；默认仅监听 127.0.0.1 回环地址（CI 强门禁防误暴露）；可选 pii_redaction 使用键控稳定占位符对用户消息、远程工具输出、压缩摘要、记忆写入与 /goal 裁判统一脱敏且不落盘明文映射。',
+      codeOrConfigAnchors: [
+        'deerflow/knowledge/ (contract.py + scope admission fail-closed + RAGFlow/LightRAG adapters)',
+        'backend/app/channels/ (Feishu/Slack/DingTalk/WeCom/GitHub unified over Gateway RunManager)',
+        'docs/guide/security.md (HTTP 400 on external system/developer role + dual context/config scrubbing)',
+        'Queue & Steer mid-run control + pii_redaction keyed placeholders + loopback-by-default CI guard',
+      ],
+      resumeAngles: [
+        '建设企业级 Agent 运行时安全与多端扩展底座：将 Web/IM/定时任务统一收敛至支持 Queue/Steer 干预的 Gateway 运行时，对接遵循 fail-closed 权限门禁的 RAGFlow 检索契约，并在入口层落地 external system role 拦截、context/config 双向字段清洗与键控 PII 脱敏。',
+      ],
+      interviewProbes: [
+        '为什么企业级 Agent 网关必须同时在 body.context 和 body.config 两个入口清洗客户端传入的 sandbox、non_interactive 等控制字段，并拦截外部 system role 消息？',
+        '当用户在一个运行长达几分钟的 Agent 任务中途发来纠偏消息（Steer）时，系统应该在哪个边界暂停主 Agent 和子 Agent，才能既响应及时又不破坏进行中的工具副作用？',
+      ],
+    },
+  ],
+};
+
+export const BUILTIN_FRAMEWORK_SKILLS: FrameworkSkill[] = [
+  RAGFLOW_BUILTIN_SKILL,
+  DEERFLOW_BUILTIN_SKILL,
+];
+
+function canonicalSkillKey(id: string): string {
+  return id.trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '');
+}
 
 export function mergeFrameworkSkills(customSkills: FrameworkSkill[]): FrameworkSkill[] {
   const map = new Map<string, FrameworkSkill>();
+  const canonicalToId = new Map<string, string>();
   for (const builtin of BUILTIN_FRAMEWORK_SKILLS) {
     map.set(builtin.id, {
       ...builtin,
       topics: [...builtin.topics],
     });
+    canonicalToId.set(canonicalSkillKey(builtin.id), builtin.id);
+    for (const alias of builtin.aliases) {
+      const aliasKey = canonicalSkillKey(alias);
+      if (aliasKey && !canonicalToId.has(aliasKey)) {
+        canonicalToId.set(aliasKey, builtin.id);
+      }
+    }
   }
 
   for (const custom of customSkills) {
-    const existing = map.get(custom.id);
+    const mappedId =
+      (map.has(custom.id) ? custom.id : canonicalToId.get(canonicalSkillKey(custom.id))) ??
+      canonicalToId.get(canonicalSkillKey(custom.name)) ??
+      custom.id;
+    const existing = map.get(mappedId);
     if (existing) {
       const existingTopicIds = new Set(existing.topics.map((t) => t.id));
       const mergedTopics = [
@@ -453,7 +807,7 @@ export function mergeFrameworkSkills(customSkills: FrameworkSkill[]): FrameworkS
         ...custom.topics.filter((t) => !existingTopicIds.has(t.id)),
       ];
       const mergedAliases = Array.from(new Set([...existing.aliases, ...custom.aliases]));
-      map.set(custom.id, {
+      map.set(mappedId, {
         ...existing,
         aliases: mergedAliases,
         lastSyncedAt: custom.lastSyncedAt || existing.lastSyncedAt,
@@ -461,6 +815,7 @@ export function mergeFrameworkSkills(customSkills: FrameworkSkill[]): FrameworkS
       });
     } else {
       map.set(custom.id, custom);
+      canonicalToId.set(canonicalSkillKey(custom.id), custom.id);
     }
   }
 

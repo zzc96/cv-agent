@@ -12,6 +12,7 @@ import {
 import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domain/depthRubric';
 import {
   BUILTIN_FRAMEWORK_SKILLS,
+  DEERFLOW_BUILTIN_SKILL,
   mergeFrameworkSkills,
   retrieveFrameworkSkillContext,
 } from '../domain/frameworkSkills';
@@ -22,11 +23,19 @@ import {
   countDraftCharacters,
   deepenProjectDraftWithLlm,
   distillFrameworkDocToTopicWithLlm,
+  distillFrameworkDocToTopicsWithLlm,
   expandProjectWithLlm,
   generateInterviewQAsWithLlm,
   tailorSummaryAndSkillsWithLlm,
 } from './agentWorkflows';
-import { fetchOfficialDocContent, normalizeOfficialDocUrl } from './frameworkDocsFetcher';
+import {
+  discoverGithubRepoDocs,
+  fetchGithubRepoBundle,
+  fetchOfficialDocContent,
+  normalizeOfficialDocUrl,
+  parseGithubRepoUrl,
+  scoreAndSelectRepoFiles,
+} from './frameworkDocsFetcher';
 import {
   buildJdBookmarkletCode,
   detectPlatformFromUrl,
@@ -1025,6 +1034,214 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(coachSysPrompt).toContain('已挂载的官方框架技术知识库');
     expect(coachSysPrompt).toContain('compose.Workflow');
   });
+
+  it('provides source-verified 8-topic DeerFlow 2.0 built-in skill covering context, tools, memory, and multi-agent, and merges legacy deer_flow custom skills cleanly', () => {
+    expect(DEERFLOW_BUILTIN_SKILL.topics).toHaveLength(8);
+    expect(BUILTIN_FRAMEWORK_SKILLS.map((s) => s.id)).toEqual(['ragflow', 'deerflow']);
+
+    const deerflowJd = {
+      ...ragflowJd,
+      id: 'jd_deerflow',
+      title: 'Agent 平台架构工程师（DeerFlow / LangGraph）',
+      rawText: '熟悉 DeerFlow 2.0 SuperAgent Harness、DeerMem 长期记忆、Deferred Tool Loading 与多 Agent Subagent 协作。',
+      mustHaveSkills: ['Python', 'LangGraph', 'DeerFlow'],
+    };
+    expect(detectMentionedFrameworks(deerflowJd)).toContain('DeerFlow');
+
+    const memoryMatch = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: [],
+      disabledSkillIds: [],
+      jd: deerflowJd,
+      queryText: 'DeerMem FTS5 hybrid-v1 eviction debounce memory_search',
+    });
+    expect(memoryMatch.matches.some((m) => m.skill.id === 'deerflow')).toBe(true);
+    const deerflowMatched = memoryMatch.matches.find((m) => m.skill.id === 'deerflow')!;
+    expect(deerflowMatched.topics[0].id).toBe('deerflow_memory_deermem_backends');
+    expect(memoryMatch.promptBlock).toContain('0.65*confidence');
+    expect(memoryMatch.promptBlock).toContain('(-bm25_score) * time_decay');
+
+    const subagentMatch = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: ['deerflow'],
+      disabledSkillIds: [],
+      jd: unrelatedMlJd,
+      queryText: 'Subagent context_snapshot turn_budget recursion_limit batch_task 多Agent协作',
+    });
+    expect(subagentMatch.matches[0].topics[0].id).toBe('deerflow_subagents_multi_agent');
+    expect(subagentMatch.promptBlock).toContain('_LOOP_NODES_PER_TURN');
+    expect(subagentMatch.promptBlock).toContain('context_mode="snapshot"');
+
+    // Legacy user-created custom skill with hyphenated ID merges into built-in deerflow without duplicating sidebar entry
+    const mergedLegacy = mergeFrameworkSkills([
+      {
+        id: 'deer_flow',
+        name: 'deer-flow',
+        source: 'custom',
+        versionNote: 'legacy',
+        docsHomeUrl: 'https://github.com/bytedance/deer-flow',
+        repoUrl: 'https://github.com/bytedance/deer-flow',
+        aliases: ['deer-flow'],
+        description: 'legacy custom entry',
+        lastSyncedAt: '2026-12-16',
+        topics: [
+          {
+            id: 'legacy_overview_1',
+            title: '旧版单篇概览',
+            keywords: ['deerflow'],
+            sourceUrl: 'https://github.com/bytedance/deer-flow',
+            internalsSummary: '旧版单篇总结',
+            codeOrConfigAnchors: [],
+            resumeAngles: [],
+            interviewProbes: [],
+          },
+        ],
+      },
+    ]);
+    expect(mergedLegacy.filter((s) => s.id.includes('deer'))).toHaveLength(1);
+    expect(mergedLegacy.find((s) => s.id === 'deerflow')?.topics).toHaveLength(9);
+  });
+
+  it('discovers balanced multi-dimension files from a GitHub repo and distills multiple subsystem topics in one pass', async () => {
+    expect(parseGithubRepoUrl('https://github.com/bytedance/deer-flow')).toEqual({
+      owner: 'bytedance',
+      repo: 'deer-flow',
+    });
+    expect(parseGithubRepoUrl('https://github.com/bytedance/deer-flow/tree/main/docs')).toEqual({
+      owner: 'bytedance',
+      repo: 'deer-flow',
+      branch: 'main',
+      subpath: 'docs',
+    });
+    expect(
+      parseGithubRepoUrl('https://github.com/bytedance/deer-flow/blob/main/README.md'),
+    ).toBeNull();
+
+    const selected = scoreAndSelectRepoFiles(
+      [
+        'README.md',
+        'README_zh.md',
+        'LICENSE',
+        'docs/ARCHITECTURE.md',
+        'docs/guide/context.md',
+        'docs/guide/memory.md',
+        'docs/guide/skills-and-tools.md',
+        'docs/guide/mcp.md',
+        'docs/guide/subagents.md',
+        'docs/guide/sandbox.md',
+        'backend/tests/test_memory.py',
+        'backend/packages/harness/deerflow/subagents/turn_budget.py',
+      ],
+      'bytedance',
+      'deer-flow',
+      'main',
+    );
+    const categories = new Set(selected.map((f) => f.category));
+    expect(categories.has('architecture')).toBe(true);
+    expect(categories.has('context')).toBe(true);
+    expect(categories.has('memory')).toBe(true);
+    expect(categories.has('tools_mcp')).toBe(true);
+    expect(categories.has('multi_agent')).toBe(true);
+    expect(categories.has('sandbox_security')).toBe(true);
+    expect(selected.some((f) => f.path.includes('test_memory.py'))).toBe(false);
+    expect(selected.some((f) => f.path === 'README_zh.md')).toBe(false);
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ default_branch: 'main', description: 'SuperAgent harness' }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            tree: [
+              { path: 'docs/ARCHITECTURE.md', type: 'blob' },
+              { path: 'docs/guide/context.md', type: 'blob' },
+              { path: 'docs/guide/memory.md', type: 'blob' },
+              { path: 'docs/guide/subagents.md', type: 'blob' },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response('# Architecture\nMiddleware onion chain', { status: 200 }))
+      .mockResolvedValueOnce(new Response('# Context\nCompaction 64 chunks', { status: 200 }))
+      .mockResolvedValueOnce(new Response('# Memory\nDeerMem FTS5 hybrid-v1', { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    topics: [
+                      {
+                        title: '上下文压缩与工具外置机制',
+                        sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/context.md',
+                        keywords: ['context', 'compaction'],
+                        internalsSummary: '1) 分块压缩单轮上限 64 chunks；2) 大输出落盘。',
+                        codeOrConfigAnchors: ['summarization_middleware.py'],
+                        resumeAngles: ['落地长程 Agent 分层上下文治理'],
+                        interviewProbes: ['分块压缩如何避免损坏当前用户请求？'],
+                      },
+                      {
+                        title: 'DeerMem 长期记忆与淘汰机制',
+                        sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/memory.md',
+                        keywords: ['memory', 'deermem', 'fts5'],
+                        internalsSummary: '1) SQLite FTS5 BM25×衰减排序；2) Hybrid-v1 65/25/10 淘汰。',
+                        codeOrConfigAnchors: ['eviction.py', 'retrieval.py'],
+                        resumeAngles: ['设计可淘汰防污染的长期记忆子系统'],
+                        interviewProbes: ['为什么需要 10% correction 尾部保护槽？'],
+                      },
+                      {
+                        title: '多 Agent Subagent 编排机制',
+                        sourceUrl: 'https://github.com/bytedance/deer-flow/blob/main/docs/guide/subagents.md',
+                        keywords: ['subagent', 'turn_budget'],
+                        internalsSummary: '1) isolated/snapshot 上下文模式；2) 动态换算 recursion_limit。',
+                        codeOrConfigAnchors: ['turn_budget.py', 'executor.py'],
+                        resumeAngles: ['建设并发受控的多智能体委派框架'],
+                        interviewProbes: ['中间件层数如何影响 LangGraph recursion_limit？'],
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const repo = await discoverGithubRepoDocs('https://github.com/bytedance/deer-flow');
+    expect(repo.branch).toBe('main');
+    expect(repo.files.length).toBeGreaterThanOrEqual(4);
+
+    const bundle = await fetchGithubRepoBundle(
+      repo,
+      ['docs/ARCHITECTURE.md', 'docs/guide/context.md', 'docs/guide/memory.md'],
+      18000,
+    );
+    expect(bundle.fetchedFiles).toHaveLength(3);
+    expect(bundle.content).toContain('=== FILE: docs/guide/context.md');
+    expect(bundle.content).toContain('DeerMem FTS5 hybrid-v1');
+
+    const topics = await distillFrameworkDocToTopicsWithLlm(makeSettings(), {
+      frameworkName: 'DeerFlow',
+      sourceUrl: bundle.repoUrl,
+      rawContent: bundle.content,
+      targetDimensions: ['上下文工程与压缩', '长期记忆与检索引擎', '多 Agent 协作与子智能体'],
+      maxTopics: 6,
+    });
+    expect(topics).toHaveLength(3);
+    expect(topics[0].sourceUrl).toContain('docs/guide/context.md');
+    expect(topics[1].codeOrConfigAnchors).toContain('eviction.py');
+    expect(topics[2].title).toContain('Subagent');
+  });
 });
+
 
 

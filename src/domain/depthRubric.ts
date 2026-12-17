@@ -26,16 +26,16 @@ export const DEPTH_MODULES: DepthModule[] = [
   },
   {
     id: 'agent_framework_internals',
-    title: 'Agent 框架编排（LangGraph / Eino / AgentScope / Dify / LangChain）与多步控制流深度',
+    title: 'Agent 框架编排（DeerFlow / LangGraph / Eino / AgentScope / Dify / LangChain）与多步控制流深度',
     matchRegex:
-      /agent|langgraph|langchain|eino|agentscope|dify|多智能体|智能体|工作流|编排|tool\s*calling|工具调用|mcp|多轮对话|react|cot/i,
+      /agent|deer-?flow|deermem|langgraph|langchain|eino|agentscope|dify|多智能体|智能体|工作流|编排|tool\s*calling|工具调用|mcp|多轮对话|react|cot/i,
     defaultTracks: ['agent', 'llm_app'],
     shallowAvoid:
       '禁止只写“显式状态机编排”“通过 Schema 校验、幂等键、限时重试兜底”等口号串烧，必须落到框架核心机制、状态数据结构与上下文治理。',
     deepSignals: [
-      '框架底层编排：在 LangGraph（TypedDict State + Annotated Reducer + Checkpointer 持久化 + interrupt_before 断点审批 + Send 动态扇出）或 Eino（Graph/Chain 强类型节点编排 + Callback 切面）/ AgentScope（MsgHub 消息路由与并发调度）中定制图拓扑，替代黑盒 ReAct 循环以消除无效思考步。',
-      '工具调用与 Prompt/多轮调优：按前置意图路由动态裁剪注入工具集（Dynamic Tool Binding，避免工具数膨胀导致参数幻觉）；Pydantic/JSON Schema 强校验并将字段级错误回注给模型限次自纠；对长工具返回做 Observation 摘要/截断，结合滑动窗口摘要与系统状态分离控多轮上下文膨胀。',
-      '多智能体协作与可观测：明确 Router-Worker 或 Planner-Executor 职责边界与共享 State 协议，避免无意义 Agent 互相空转；通过框架 Callback/Hook 采集节点级 Token、TTFT、工具失败分类与轨迹回放（Trajectory Eval）。',
+      '框架底层编排：在 LangGraph（TypedDict State + Annotated Reducer + Checkpointer 持久化 + interrupt_before 断点审批 + Send 动态扇出）、DeerFlow（Middleware 洋葱链 + SubagentExecutor 隔离/快照委派 + Deferred Tool Loading + DeerMem 分层记忆）或 Eino（Graph/Chain 强类型节点编排 + Callback 切面）/ AgentScope（MsgHub 消息路由与并发调度）中定制图拓扑，替代黑盒 ReAct 循环以消除无效思考步。',
+      '工具调用与 Prompt/多轮调优：按前置意图路由动态裁剪注入工具集（Dynamic Tool Binding / Deferred Tool Search，避免工具数膨胀导致参数幻觉）；Pydantic/JSON Schema 强校验并将字段级错误回注给模型限次自纠；对长工具返回做 Observation 外置落盘与摘要截断，结合分层压缩与系统状态分离控多轮上下文膨胀。',
+      '多智能体协作与可观测：明确 Router-Worker 或 Lead-Subagent 职责边界、并发/总派发配额与上下文隔离/快照交接协议，避免无意义 Agent 互相空转；通过框架 Callback/Hook/Middleware 采集节点级 Token、TTFT、工具失败分类与轨迹回放（Trajectory Eval）。',
     ],
   },
   {
@@ -104,6 +104,7 @@ export function detectMentionedFrameworks(
   ].join('\n');
 
   const candidates: Array<{ label: string; regex: RegExp }> = [
+    { label: 'DeerFlow', regex: /deer-?flow/i },
     { label: 'LangGraph', regex: /langgraph/i },
     { label: 'LangChain', regex: /langchain/i },
     { label: 'LlamaIndex', regex: /llamaindex|llamalndex/i },

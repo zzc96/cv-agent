@@ -1031,3 +1031,105 @@ export async function distillFrameworkDocToTopicWithLlm(
     interviewProbes: asStringArray(parsed.interviewProbes).slice(0, 4),
   };
 }
+
+function isRawMultiTopicResponse(val: unknown): val is { topics: Record<string, unknown>[] } {
+  return (
+    isRecord(val) &&
+    Array.isArray(val.topics) &&
+    val.topics.length > 0 &&
+    val.topics.some((item) => isRawDistilledTopic(item))
+  );
+}
+
+export async function distillFrameworkDocToTopicsWithLlm(
+  settings: LlmSettings,
+  params: {
+    frameworkName: string;
+    sourceUrl: string;
+    rawContent: string;
+    targetDimensions: string[];
+    focusHint?: string;
+    maxTopics?: number;
+  },
+): Promise<FrameworkKnowledgeTopic[]> {
+  const maxTopics = Math.max(2, Math.min(8, params.maxTopics ?? 6));
+  const dimensionsList =
+    params.targetDimensions.length > 0
+      ? params.targetDimensions
+      : [
+          '整体架构与状态编排',
+          '上下文工程与压缩',
+          '工具调用 / MCP / Skills',
+          '长期记忆与检索引擎',
+          '多 Agent 协作与子智能体',
+          '沙箱隔离与安全审批',
+        ];
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一名精通源码分析与系统架构的技术调研专家。你的任务是将给定框架的官方文档/多文件源码，按子系统维度拆解提炼为一组（3 至 ' +
+          `${maxTopics}` +
+          ' 篇）达到资深工程师源码调研报告深度的结构化「技术原理 Skill 卡片」，供后续简历项目深化与面试深挖精准检索引用。',
+        '硬性质量标准：',
+        '1. 按独立子系统拆分卡片（每张卡片只聚焦一个核心维度，如架构编排、上下文工程、工具/MCP、长期记忆、多 Agent 协作、沙箱安全等），绝不要把整份仓库压成 1 篇泛泛简介。',
+        '2. 严格忠实于给定文档/源码内容，只为材料中确实有技术细节支撑的维度生成卡片，严禁脑补未出现的参数名、公式或模块路径；若某维度在材料中完全未出现，请跳过不要硬凑。',
+        '3. 每篇 internalsSummary 必须保持高密度（200-420 字），按 1) 2) 3) 分点写出具体数据结构、默认参数/阈值、执行步骤、核心类名/文件路径、边界条件与降级兜底逻辑。',
+        '4. 若原文包含 === FILE: <path> (URL: <url>) === 标记，请在每张卡片的 sourceUrl 字段填最相关的那个文件 URL（否则留空由系统回退）。',
+        '5. 每篇提供 1-2 条可直接落地的简历工程化表述（resumeAngles）与 2 道直击底层原理的高频面试深挖题（interviewProbes）。',
+        '请只返回合法 JSON 对象：',
+        '{',
+        '  "topics": [',
+        '    {',
+        '      "title": "精准的中文专题标题（含核心机制名，12-32 字）",',
+        '      "sourceUrl": "该专题对应的最相关文档/源码 URL（可选）",',
+        '      "keywords": ["用于检索触发的中英文关键词 6-12 个"],',
+        '      "internalsSummary": "高密度源码/官方文档底层机制说明（200-420 字，按 1) 2) 3) 分点）",',
+        '      "codeOrConfigAnchors": ["3-6 条精确的文件路径 / 函数名 / 配置参数 / 公式锚点"],',
+        '      "resumeAngles": ["1-2 条可直接参考的简历工程化表述角度"],',
+        '      "interviewProbes": ["2 道直击底层原理的高频面试深挖题"]',
+        '    }',
+        '  ]',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        `目标框架：${params.frameworkName}`,
+        params.sourceUrl ? `默认来源链接：${params.sourceUrl}` : '',
+        `期望优先拆解覆盖的子系统维度（请为材料中有实质支撑的维度分别建卡，最多 ${maxTopics} 篇）：\n- ${dimensionsList.join('\n- ')}`,
+        params.focusHint ? `用户补充关注重点：${params.focusHint}` : '',
+        '',
+        `原始官方文档 / 多文件源码内容：\n${params.rawContent.slice(0, 32000)}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(
+    settings,
+    messages,
+    (val): val is { topics: Record<string, unknown>[] } | Record<string, unknown> =>
+      isRawMultiTopicResponse(val) || isRawDistilledTopic(val),
+    '多专题官方文档/源码 Skill 拆解',
+    { temperature: 0.2 },
+  );
+
+  const rawList: Record<string, unknown>[] = isRawMultiTopicResponse(parsed)
+    ? parsed.topics.filter((item) => isRawDistilledTopic(item))
+    : [parsed];
+
+  return rawList.slice(0, maxTopics).map((item, idx) => ({
+    id: makeId('topic', idx + 1),
+    title: asString(item.title, `${params.frameworkName} 核心机制 #${idx + 1}`),
+    keywords: asStringArray(item.keywords).slice(0, 14),
+    sourceUrl: asString(item.sourceUrl) || params.sourceUrl.trim(),
+    internalsSummary: asString(item.internalsSummary),
+    codeOrConfigAnchors: asStringArray(item.codeOrConfigAnchors).slice(0, 8),
+    resumeAngles: asStringArray(item.resumeAngles).slice(0, 3),
+    interviewProbes: asStringArray(item.interviewProbes).slice(0, 4),
+  }));
+}
