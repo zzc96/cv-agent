@@ -87,7 +87,7 @@ export const DEPTH_MODULES: DepthModule[] = [
 
 export function detectMentionedFrameworks(
   jd: JobDescription | null,
-  project?: Pick<ProjectItem, 'name' | 'userHint' | 'originalText'> | null,
+  project?: Pick<ProjectItem, 'name' | 'userHint' | 'originalText' | 'optimizedDraft'> | null,
 ): string[] {
   const corpus = [
     jd?.title ?? '',
@@ -98,6 +98,9 @@ export function detectMentionedFrameworks(
     project?.name ?? '',
     project?.userHint ?? '',
     project?.originalText ?? '',
+    project?.optimizedDraft?.architecture ?? '',
+    ...(project?.optimizedDraft?.challenges ?? []),
+    ...(project?.optimizedDraft?.techStack ?? []),
   ].join('\n');
 
   const candidates: Array<{ label: string; regex: RegExp }> = [
@@ -124,7 +127,7 @@ export function detectMentionedFrameworks(
 export function selectRelevantDepthGuidance(
   track: TargetTrackId,
   jd: JobDescription | null,
-  project: ProjectItem,
+  project?: Pick<ProjectItem, 'name' | 'userHint' | 'originalText' | 'optimizedDraft'> | null,
 ): { modules: DepthModule[]; mentionedFrameworks: string[]; promptBlock: string } {
   const corpus = [
     jd?.title ?? '',
@@ -133,9 +136,12 @@ export function selectRelevantDepthGuidance(
     ...(jd?.domainKeywords ?? []),
     ...(jd?.responsibilities ?? []),
     jd?.rawText ?? '',
-    project.name,
-    project.userHint,
-    project.originalText,
+    project?.name ?? '',
+    project?.userHint ?? '',
+    project?.originalText ?? '',
+    project?.optimizedDraft?.architecture ?? '',
+    ...(project?.optimizedDraft?.challenges ?? []),
+    ...(project?.optimizedDraft?.techStack ?? []),
   ].join('\n');
 
   const matched: DepthModule[] = [];

@@ -2,14 +2,23 @@
 
 当你在 GitHub Pages 等静态页面使用 `cv-agent` 时，本服务运行在你的本机，用于提供两项可选能力：
 
-1. **本地 LLM 代理（`/api/llm/proxy`）**：转发 OpenAI 兼容的 `/chat/completions` 请求，解决浏览器直接请求部分 API（或本地 Ollama）时的 CORS 跨域拦截问题。
+1. **本地 LLM 流式代理（`/api/llm/proxy` 与 `/api/llm/models`）**：转发 OpenAI 兼容的 `/chat/completions`（含 `stream: true` SSE 逐字流式透传）与 `/models` 请求，解决浏览器直接请求部分 API（或本机 Magpie / Ollama）时的 CORS 与 Private Network Access 拦截问题。
 2. **职位 JD 采集（`/api/jd/fetch-url` 与 `/api/jd/browser/*`）**：支持直接拉取公开职位页，或在遇到登录/验证拦截时打开本机可见的 Chromium 窗口，由你自行登录 Boss直聘、智联招聘、前程无忧、拉勾或猎聘后一键读取当前页面 JD。
 
-## 环境要求
+## 快速启动：零依赖轻量代理（推荐，兼容 Python 3.7+）
 
-- Python `>= 3.10`
+如果只需要 **本机 Magpie / Ollama 跨域代理、SSE 流式转发与公开 URL 拉取**，无需安装任何第三方依赖，直接运行标准库代理即可：
 
-## 安装与启动
+```bash
+cd companion
+python3 proxy_zero_deps.py
+```
+
+默认监听 `http://127.0.0.1:8787`（支持通过 `CV_AGENT_HOST` / `CV_AGENT_PORT` 调整）。
+
+## 完整版安装与启动（需 Python >= 3.10）
+
+如需使用 Playwright 本机可见浏览器登录采集 JD，请在 Python 3.10+ 环境安装完整版：
 
 ### 方式一：使用 `uv`（推荐）
 
@@ -31,7 +40,7 @@ pip install .
 uvicorn app:app --host 127.0.0.1 --port 8787
 ```
 
-启动后可访问 `http://127.0.0.1:8787/health` 检查服务状态。
+启动后可访问 `http://127.0.0.1:8787/health` 检查服务状态。如需部署到自有云主机（Ubuntu Docker + Caddy 自动 HTTPS），见 [vps/README.md](vps/README.md)。
 
 ## 可选：启用本机浏览器采集（Playwright）
 

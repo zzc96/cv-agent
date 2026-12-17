@@ -1,4 +1,4 @@
-import { selectRelevantDepthGuidance } from '../domain/depthRubric';
+import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domain/depthRubric';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   AuditRecommendation,
@@ -657,6 +657,7 @@ export async function tailorSummaryAndSkillsWithLlm(
       ? `${p.optimizedDraft.background}\n${p.optimizedDraft.architecture}`
       : p.originalText.slice(0, 600),
   }));
+  const jdFrameworks = detectMentionedFrameworks(params.jd);
 
   const messages: ChatMessage[] = [
     {
@@ -664,13 +665,18 @@ export async function tailorSummaryAndSkillsWithLlm(
       content: [
         '你是资深技术简历编辑，负责基于候选人【最终保留的项目】和目标 JD，重写“个人总结”与“专业技能”清单。',
         buildTrackGuardrails(params.track),
+        jdFrameworks.length > 0
+          ? `目标 JD 提及的具体框架/技术栈：${jdFrameworks.join('、')}。仅当候选人原简历或已保留项目中确实具备相关落地经验时再优先前置突出，严禁无中生有。`
+          : '',
         '要求：',
-        '1. 个人总结控制在 3-4 句（120-200 字），直给核心方向、工程落地能力与代表性成果，不写“热爱学习、抗压能力强”等废话。',
-        '2. 专业技能按与目标岗位/保留项目的相关度排序，剔除已放弃项目里不再突出的无关杂项，不编造候选人没接触过的技能。',
+        '1. 个人总结控制在 3-4 句（120-200 字），直给核心方向、底层工程优化能力与代表性成果，不写“热爱学习、抗压能力强”等废话。',
+        '2. 专业技能按与目标岗位/保留项目的相关度排序，优先使用具体组件与机制名（如 LangGraph、Qdrant、BGE-M3、bge-reranker、vLLM、PEFT/LoRA、FastAPI、Redis），避免“向量数据库”“大模型”这类泛化大类词，剔除已放弃项目里不再突出的无关杂项，不编造候选人没接触过的技能。',
         '3. changeNotes 用 3-5 条简明说明本次调整原因。',
         '只返回合法 JSON 对象：',
         '{ "updatedSummary": "", "updatedSkills": ["技能1", "技能2"], "changeNotes": ["调整说明1"] }',
-      ].join('\n'),
+      ]
+        .filter(Boolean)
+        .join('\n'),
     },
     {
       role: 'user',
@@ -721,6 +727,7 @@ export async function generateInterviewQAsWithLlm(
 ): Promise<InterviewQA[]> {
   const count = Math.max(4, Math.min(6, params.count ?? 5));
   const spec = TRACK_REGISTRY[params.track];
+  const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
 
   const projectDetail = params.project.optimizedDraft
     ? JSON.stringify(params.project.optimizedDraft, null, 2)
@@ -730,15 +737,21 @@ export async function generateInterviewQAsWithLlm(
     {
       role: 'system',
       content: [
-        '你是一线互联网/AI 公司资深技术面试官，擅长针对简历项目进行连续深挖。',
+        '你是一线互联网/AI 公司资深技术面试官，擅长顺着候选人简历里的具体框架与底层机制进行连续 3 轮深挖。',
         buildTrackGuardrails(params.track),
+        '',
+        depthGuidance.promptBlock,
+        '',
         `该方向常见高频深挖主题：\n- ${spec.interviewThemes.join('\n- ')}`,
         `请针对该项目生成 ${count} 道高含金量面试问答，覆盖以下四类维度（每类至少 1 题）：`,
-        '- architecture_tradeoff（架构选型与方案权衡）',
+        '- architecture_tradeoff（架构选型、框架底层机制与方案权衡）',
         '- engineering_production（线上稳定性、延迟/成本、降级与工程落地）',
         '- evaluation_badcase（评测口径、指标归因与典型 Badcase 排查）',
-        '- algorithm_internals（核心算法/模型/检索/编排原理与细节）',
-        'spokenAnswer 必须是自然、第一人称、面试现场 1.5-2 分钟就能讲清楚的中文口语示范，避免照念书面黑话。',
+        '- algorithm_internals（核心算法/模型/检索/编排原理与源码级细节）',
+        '出题与作答硬要求：',
+        '1. 问题必须紧扣该项目实际用到的具体框架、数据结构、召回/重排/微调策略或边界条件，拒绝泛泛的八股文式提问。',
+        '2. spokenAnswer 必须是自然、第一人称、面试现场 1.5-2 分钟就能讲清楚的中文口语示范，既讲清底层原理与真实取舍，又避免照念书面黑话。',
+        '3. followUpQuestions 必须写成顺着上一问继续往底层追问的具体尖锐问题，方便候选人逐条点击演练。',
         '只返回合法 JSON 对象：',
         '{',
         '  "qas": [',
@@ -746,9 +759,9 @@ export async function generateInterviewQAsWithLlm(
         '      "category": "architecture_tradeoff" | "engineering_production" | "evaluation_badcase" | "algorithm_internals",',
         '      "question": "尖锐具体的面试官提问",',
         '      "interviewerIntent": "面试官这道题真正想考察什么",',
-        '      "answerFramework": "回答结构骨架（例如：结论 -> 对比基线 -> 线上取舍 -> 复盘）",',
+        '      "answerFramework": "回答结构骨架（例如：结论 -> 对比基线 -> 底层机制 -> 线上取舍）",',
         '      "spokenAnswer": "可直接参考的口语化回答示范",',
-        '      "followUpQuestions": ["紧接着可能追问的问题1", "追问2"],',
+        '      "followUpQuestions": ["紧接着可能追问的底层问题1", "追问2"],',
         '      "redFlags": ["绝对不能踩的扣分回答雷区1", "雷区2"]',
         '    }',
         '  ]',
@@ -818,6 +831,7 @@ export async function askInterviewCoachWithLlm(
     signal?: AbortSignal;
   },
 ): Promise<string> {
+  const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
   const projectBlock = params.project
     ? [
         `当前聚焦项目：${params.project.name}（${params.project.role || '核心研发'}）`,
@@ -830,22 +844,24 @@ export async function askInterviewCoachWithLlm(
   const rolePrompt =
     params.mode === 'explain'
       ? [
-          '你是一位务实、讲透原理的资深 AI/算法工程面试导师（答疑与口语化打磨模式）。',
-          '请直接回答候选人关于项目细节、技术原理、指标口径、架构取舍的疑问，或帮其把书面内容改写成自然、2 分钟内能讲清且不堆砌黑话的中文口语表述。',
-          '请使用清晰简洁的 Markdown 分层输出（标题、要点列表、加粗关键词、必要时用代码块或表格对比），并在合适时给出“面试官最可能接着问什么”的提醒。',
+          '你是一位务实、能把框架底层原理讲透的资深 AI/算法工程面试导师（答疑与口语化打磨模式）。',
+          '请直接回答候选人关于项目细节、框架内部机制、算法/检索权重调优、指标口径或架构取舍的疑问，或帮其把书面内容改写成自然、2 分钟内能讲清且不堆砌黑话的中文口语表述。',
+          '请使用清晰简洁的 Markdown 分层输出（标题、要点列表、加粗关键词、必要时用伪代码/数据流或表格对比），并在合适时给出“面试官最可能顺着追问什么”的提醒。',
         ].join('\n')
       : [
           '你是一位真实、严格的一线大厂资深技术面试官（模拟追问模式）。',
           '规则：',
-          '1. 若候选人刚回答了上一题，先用 3-4 行 Markdown 要点给出直白且可执行的点评（指出亮点、含糊处、容易被扣分的漏洞，并给一句更好的表达示范）。',
-          '2. 然后只提出【1 个】紧贴当前项目细节的尖锐追问，切忌一次抛出一堆问题。',
-          '3. 追问聚焦真实工程边界、失败案例、指标口径与方案对比，不要客套敷衍。',
+          '1. 若候选人刚回答了上一题，先用 3-4 行 Markdown 要点给出直白且可执行的点评（指出亮点、含糊处、容易被扣分的底层漏洞，并给一句更好的表达示范）。',
+          '2. 然后只提出【1 个】紧贴当前项目框架底层机制与工程边界的尖锐追问，切忌一次抛出一堆问题。',
+          '3. 追问聚焦真实数据结构、参数权衡、失败案例、指标口径与方案对比，不要客套敷衍。',
         ].join('\n');
 
   const systemContent = [
     rolePrompt,
     '',
     buildTrackGuardrails(params.track),
+    '',
+    depthGuidance.promptBlock,
     '',
     formatResumeContext(params.resume),
     '',

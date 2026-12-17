@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { CoachMarkdown } from './CoachMarkdown';
+import { detectMentionedFrameworks } from '../domain/depthRubric';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   CoachMessage,
@@ -115,6 +116,42 @@ export function InterviewCoachStep({
   const threadKey = activeProject ? activeProject.id : OVERALL_THREAD_KEY;
   const messages = coachThreads[threadKey] ?? [];
   const trackSpec = TRACK_REGISTRY[targetTrack];
+
+  const jdSkillTargets = useMemo(() => {
+    if (!activeJd) return [];
+    const raw = [...detectMentionedFrameworks(activeJd), ...activeJd.mustHaveSkills];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const item of raw) {
+      const cleaned = item.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(cleaned);
+    }
+    return result;
+  }, [activeJd]);
+
+  const quickPrompts = useMemo(() => {
+    if (!activeProject?.optimizedDraft) return QUICK_PROMPTS;
+    const extra: string[] = [];
+    const draft = activeProject.optimizedDraft;
+    const hasVerifyPlaceholder = [
+      draft.background,
+      draft.architecture,
+      ...draft.challenges,
+      ...draft.outcomes,
+    ].some((text) => /[\[【]\s*待(?:核实|确认)/.test(text));
+    if (draft.techStack.length > 0) {
+      const topStack = draft.techStack.slice(0, 3).join(' / ');
+      extra.push(`讲透本项目里 ${topStack} 的底层原理与常见深挖题`);
+    }
+    if (hasVerifyPlaceholder || draft.metricsToVerify.length > 0) {
+      extra.push('帮我梳理本项目 [待核实] 指标的合理评测口径与回答话术');
+    }
+    return [...extra, ...QUICK_PROMPTS];
+  }, [activeProject]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: streamingContent ? 'auto' : 'smooth' });
@@ -439,12 +476,31 @@ export function InterviewCoachStep({
 
                             {qa.followUpQuestions.length > 0 && (
                               <div>
-                                <div className="font-semibold text-[#171717]">可能紧接着的连环追问</div>
-                                <ul className="mt-1 space-y-1 text-[#57534e]">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-[#171717]">可能紧接着的连环追问</span>
+                                  <span className="text-[10px] text-[#57534e]">点击任一条直接问私教</span>
+                                </div>
+                                <div className="mt-1.5 space-y-1.5">
                                   {qa.followUpQuestions.map((fq, fIdx) => (
-                                    <li key={`${fIdx}-${fq.slice(0, 20)}`}>· {fq}</li>
+                                    <button
+                                      key={`${fIdx}-${fq.slice(0, 20)}`}
+                                      type="button"
+                                      disabled={sendingChat}
+                                      onClick={() =>
+                                        void sendCoachPrompt(
+                                          `顺着面试题「${qa.question}」，面试官紧接着追问：「${fq}」。请结合本项目技术细节，给我讲透底层原理并给一段 1 分钟能讲清的口语回答。`,
+                                          'explain',
+                                        )
+                                      }
+                                      className="flex w-full items-start justify-between gap-2 rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-2.5 py-1.5 text-left text-[#292524] transition-colors hover:border-[#0f766e]/40 hover:bg-[#0f766e]/5 hover:text-[#0f766e] disabled:opacity-50"
+                                    >
+                                      <span>· {fq}</span>
+                                      <span className="shrink-0 text-[10px] font-medium text-[#0f766e]">
+                                        问私教 →
+                                      </span>
+                                    </button>
                                   ))}
-                                </ul>
+                                </div>
                               </div>
                             )}
 
@@ -462,7 +518,7 @@ export function InterviewCoachStep({
                               </div>
                             )}
 
-                            <div className="pt-1">
+                            <div className="flex flex-wrap gap-2 pt-1">
                               <button
                                 type="button"
                                 disabled={sendingChat}
@@ -476,6 +532,21 @@ export function InterviewCoachStep({
                               >
                                 <HelpCircle className="h-3.5 w-3.5" />
                                 <span>这个点不太懂，问私教</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={sendingChat}
+                                onClick={() =>
+                                  void sendCoachPrompt(
+                                    `请你作为一线大厂技术面试官，直接围绕「${qa.question}」向我发起第一轮正式提问（只提 1 个问题，等我作答后再点评并沿着底层原理追问）。`,
+                                    'mock_interview',
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#171717]/20 bg-[#faf9f6] px-3 py-1.5 text-xs font-medium text-[#171717] hover:border-[#171717] hover:bg-[#171717] hover:text-white disabled:opacity-50"
+                              >
+                                <Swords className="h-3.5 w-3.5" />
+                                <span>用这道题模拟追问</span>
                               </button>
                             </div>
                           </div>
@@ -523,20 +594,20 @@ export function InterviewCoachStep({
                 ))}
               </div>
 
-              {activeJd && activeJd.mustHaveSkills.length > 0 && (
+              {activeJd && jdSkillTargets.length > 0 && (
                 <div className="space-y-2 border-t border-[#f0efea] pt-4">
                   <div className="text-xs font-semibold text-[#171717]">
-                    目标 JD 必备能力核对（{activeJd.title}）
+                    目标 JD 框架与必备能力核对（{activeJd.title}）
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {activeJd.mustHaveSkills.map((skill) => (
+                    {jdSkillTargets.map((skill) => (
                       <button
                         key={skill}
                         type="button"
                         disabled={sendingChat}
                         onClick={() =>
                           void sendCoachPrompt(
-                            `目标 JD 明确要求「${skill}」，请结合我的简历告诉我面试官最可能怎么考这项能力，以及我该怎么把现有项目往这个点上靠？`,
+                            `目标 JD 明确要求「${skill}」，请结合我的简历告诉我面试官最可能从哪些底层原理深挖这项能力，以及我该怎么把现有项目往这个点上靠？`,
                             'explain',
                           )
                         }
@@ -625,7 +696,7 @@ export function InterviewCoachStep({
                   : '已切换为严格面试官模式：我将结合当前项目每次只追问 1 个尖锐问题，并对你的作答做直白点评。'}
               </p>
               <div className="flex flex-wrap gap-1.5">
-                {QUICK_PROMPTS.map((chip) => (
+                {quickPrompts.map((chip) => (
                   <button
                     key={chip}
                     type="button"
@@ -693,7 +764,7 @@ export function InterviewCoachStep({
         <div className="space-y-2 border-t border-[#e5e5e0] bg-white p-3">
           {messages.length > 0 && (
             <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-              {QUICK_PROMPTS.map((chip) => (
+              {quickPrompts.map((chip) => (
                 <button
                   key={chip}
                   type="button"

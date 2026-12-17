@@ -12,10 +12,13 @@ import {
 import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domain/depthRubric';
 import { lintProjectDraft, computeRealismScore } from '../domain/realismCheck';
 import {
+  askInterviewCoachWithLlm,
   condenseProjectDraftWithLlm,
   countDraftCharacters,
   deepenProjectDraftWithLlm,
   expandProjectWithLlm,
+  generateInterviewQAsWithLlm,
+  tailorSummaryAndSkillsWithLlm,
 } from './agentWorkflows';
 import {
   buildJdBookmarkletCode,
@@ -605,4 +608,130 @@ describe('deep project expansion, depth rubric, deepen and condense workflows', 
     expect(fallbackText).toBe('**加粗回答**');
     expect(fallbackDeltas).toEqual(['**加粗回答**']);
   });
+
+  it('injects framework depth guidance into interview QA generation, streaming coach, and summary tailoring', async () => {
+    const deepenedProject = {
+      ...sampleProject,
+      optimizedDraft: {
+        background: '负责运维诊断 Agent 与知识库检索链路落地。',
+        architecture:
+          '基于 LangGraph State + Checkpointer 编排，采用 BGE-M3 + BM25 动态 α 加权 RRF 融合，并用 vLLM 挂载 LoRA 小模型分流简单意图。',
+        challenges: ['跨版本手册错检：引入 Qdrant Payload 前置过滤与父子块回溯。'],
+        outcomes: ['Recall@5 较纯向量基线提升 [待核实]。'],
+        techStack: ['Python', 'LangGraph', 'Qdrant', 'BGE-M3', 'vLLM'],
+        metricsToVerify: ['核对 Recall@5 提升幅度'],
+      },
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    qas: [
+                      {
+                        category: 'algorithm_internals',
+                        question: 'LangGraph Checkpointer 状态恢复和 RRF 动态权重是如何联动的？',
+                        interviewerIntent: '考察框架底层机制与检索融合调权理解',
+                        answerFramework: '结论 -> State 结构 -> RRF 权重策略',
+                        spokenAnswer: '我们把检索中间态保存在 TypedDict State 中……',
+                        followUpQuestions: ['如果某个节点中途超时怎么幂等恢复？'],
+                        redFlags: ['只背 API 名字讲不出状态序列化边界'],
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '### LangGraph Checkpointer 原理' } }],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    updatedSummary: '专注 Agent 编排与 RAG 检索底层优化。',
+                    updatedSkills: ['Python', 'LangGraph', 'Qdrant', 'BGE-M3', 'vLLM'],
+                    changeNotes: ['替换为具体落地组件并按 JD 相关度排序'],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const qas = await generateInterviewQAsWithLlm(makeSettings(), {
+      project: deepenedProject,
+      track: 'agent',
+      jd: sampleJd,
+    });
+    expect(qas).toHaveLength(1);
+    const qaSystemPrompt = (
+      JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+        messages: Array<{ content: string }>;
+      }
+    ).messages[0].content;
+    expect(qaSystemPrompt).toContain('LangGraph');
+    expect(qaSystemPrompt).toContain('Dynamic Tool Binding');
+
+    const coachReply = await askInterviewCoachWithLlm(makeSettings(), {
+      project: deepenedProject,
+      track: 'agent',
+      resume: null,
+      jd: sampleJd,
+      mode: 'explain',
+      history: [],
+      userMessage: '讲透 Checkpointer 和 RRF 权重调优',
+    });
+    expect(coachReply).toContain('Checkpointer');
+    const coachSystemPrompt = (
+      JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as {
+        messages: Array<{ content: string }>;
+      }
+    ).messages[0].content;
+    expect(coachSystemPrompt).toContain('Markdown AST');
+    expect(coachSystemPrompt).toContain('vLLM');
+
+    const diff = await tailorSummaryAndSkillsWithLlm(makeSettings(), {
+      resume: {
+        profile: { name: '示例', contact: '', targetTitle: '', yearsOfExperience: '', summary: '旧摘要' },
+        education: [],
+        skills: ['Python', '向量数据库'],
+        workExperiences: [],
+        extraNotes: '',
+        rawText: '',
+      },
+      keptProjects: [deepenedProject],
+      track: 'agent',
+      jd: sampleJd,
+    });
+    expect(diff.updatedSkills).toContain('LangGraph');
+    const tailorSystemPrompt = (
+      JSON.parse(String(fetchMock.mock.calls[2][1]?.body)) as {
+        messages: Array<{ content: string }>;
+      }
+    ).messages[0].content;
+    expect(tailorSystemPrompt).toContain('RAGFlow');
+    expect(tailorSystemPrompt).toContain('具体组件与机制名');
+  });
 });
+
