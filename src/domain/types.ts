@@ -109,7 +109,8 @@ export type RealismRuleId =
   | 'unverified_extreme_metric'
   | 'vague_verb'
   | 'missing_tradeoff'
-  | 'missing_grounding';
+  | 'missing_grounding'
+  | 'shallow_abstraction';
 
 export interface RealismFinding {
   ruleId: RealismRuleId;

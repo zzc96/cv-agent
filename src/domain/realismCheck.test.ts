@@ -92,4 +92,53 @@ describe('realismCheck', () => {
     expect(computeRealismScore(findings)).toBeGreaterThanOrEqual(0);
     expect(computeRealismScore(findings)).toBeLessThan(80);
   });
+
+  it('flags shallow abstractions: generic stack categories, pseudo-outcomes, and slogan-only RAG/Agent text', () => {
+    const shallowDraft: ProjectStructuredDraft = {
+      background:
+        '面向运维告警噪声高、跨系统排查依赖人工经验的场景，个人负责诊断链路、RAG 知识库与微调评测。',
+      architecture:
+        '链路为告警归一化后走显式状态机编排，按系统检索运维手册并通过只读工具查询日志，改用 LoRA 小模型做分类以对比 Token 成本与端到端延迟。',
+      challenges: [
+        '手册多版本与工单噪声造成错检；按系统和时间过滤，采用关键词与向量混合检索及重排，检索不足时拒答。',
+        '工具超时与参数幻觉易引发重复调用；通过 Schema 校验、只读沙箱、幂等键、限时重试兜底并设置最大步数熔断。',
+      ],
+      outcomes: [
+        '按告警类型统计任务完成率、建议采纳率与平均定位时长，与原基线同口径对比 [待核实]',
+        '按轨迹拆解检索命中率与拒答率，并统计 P95 端到端延迟与单告警 Token 成本 [待核实]',
+      ],
+      techStack: ['Python', 'RAG', 'LangGraph', '向量数据库'],
+      metricsToVerify: ['任务完成率与 P95 延迟'],
+    };
+
+    const findings = lintProjectDraft(shallowDraft, '智能运维告警诊断 Agent');
+    const shallowFindings = findings.filter((f) => f.ruleId === 'shallow_abstraction');
+    expect(shallowFindings).toHaveLength(3);
+    expect(shallowFindings.some((f) => f.excerpt.includes('向量数据库'))).toBe(true);
+    expect(shallowFindings.some((f) => f.message.includes('监控/统计计划'))).toBe(true);
+    expect(shallowFindings.some((f) => f.message.includes('缺少具体底层机制'))).toBe(true);
+    expect(computeRealismScore(findings)).toBeLessThanOrEqual(70);
+
+    const deepDraft: ProjectStructuredDraft = {
+      background:
+        '面向多集群运维告警噪声高与跨系统排查耗时的场景，在只读权限约束下负责 LangGraph 诊断编排与 RAG 检索底座建设。',
+      architecture:
+        '基于 LangGraph 定制 TypedDict State、Checkpointer 持久化与 interrupt_before 高危断点审批，前置路由动态裁剪工具集（Dynamic Tool Binding）；知识库按 Markdown AST 标题树切分并建父子索引，BGE-M3 + BM25 双路召回后以动态 α 加权 RRF 融合，经 bge-reranker-v2-m3（ONNX 批推理）精排 Top-5，较全量直连大模型基线压降 Token 成本与延迟。',
+      challenges: [
+        '多版本手册错检：引入 Qdrant Payload 元数据前置过滤与父子块回溯（小块命中、父块回填），设 Cross-Encoder 分数阈值截断拒答。',
+        '工具参数幻觉导致无效重试：把 Pydantic 字段级校验错误回注模型限次自纠，长日志返回做 Observation 摘要防上下文膨胀。',
+      ],
+      outcomes: [
+        '离线黄金评测集 Recall@5 较纯向量基线提升 [待核实]，跨版本错检率下降 [待核实]。',
+        '工具参数一次通过率提升至 [待核实]，P95 端到端延迟压降至 [待核实]。',
+      ],
+      techStack: ['Python', 'LangGraph', 'Qdrant', 'BGE-M3', 'bge-reranker-v2-m3', 'FastAPI', 'Redis'],
+      metricsToVerify: ['核对 Recall@5、工具一次通过率与 P95 延迟口径'],
+    };
+
+    const deepFindings = lintProjectDraft(deepDraft, '智能运维告警诊断 Agent');
+    expect(deepFindings).toEqual([]);
+    expect(computeRealismScore(deepFindings)).toBe(100);
+  });
 });
+

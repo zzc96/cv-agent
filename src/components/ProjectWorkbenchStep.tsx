@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Columns2,
   EyeOff,
+  Layers,
   Loader2,
   MessageSquareText,
   Plus,
@@ -19,6 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { detectMentionedFrameworks } from '../domain/depthRubric';
 import { computeRealismScore } from '../domain/realismCheck';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
@@ -36,6 +38,7 @@ import {
   auditProjectsWithLlm,
   condenseProjectDraftWithLlm,
   countDraftCharacters,
+  deepenProjectDraftWithLlm,
   expandProjectWithLlm,
   type ProjectConcisenessMode,
 } from '../services/agentWorkflows';
@@ -77,6 +80,7 @@ const RULE_LABELS: Record<RealismRuleId, string> = {
   vague_verb: '空泛动词',
   missing_tradeoff: '缺少工程权衡',
   missing_grounding: '落地依据不足',
+  shallow_abstraction: '深度不足/偏泛化',
 };
 
 const RECOMMENDATION_LABELS = {
@@ -123,10 +127,11 @@ export function ProjectWorkbenchStep({
 }: ProjectWorkbenchStepProps) {
   const [quickName, setQuickName] = useState('');
   const [quickHint, setQuickHint] = useState('');
-  const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('concise');
+  const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('standard');
   const [auditingAll, setAuditingAll] = useState(false);
   const [expandingId, setExpandingId] = useState<string | null>(null);
   const [condensingId, setCondensingId] = useState<string | null>(null);
+  const [deepeningId, setDeepeningId] = useState<string | null>(null);
   const [showOriginalCompare, setShowOriginalCompare] = useState(false);
   const [showDroppedList, setShowDroppedList] = useState(true);
   const [newTechTag, setNewTechTag] = useState('');
@@ -140,6 +145,34 @@ export function ProjectWorkbenchStep({
     activeListProjects[0] ??
     projects[0] ??
     null;
+
+  const jdAnchorChips = useMemo(() => {
+    if (!activeJd) return [];
+    const rawItems = [
+      ...detectMentionedFrameworks(activeJd),
+      ...activeJd.mustHaveSkills.filter((s) => s.length <= 22),
+      ...activeJd.niceToHaveSkills.filter((s) => s.length <= 22),
+    ];
+    const seen = new Set<string>();
+    const chips: string[] = [];
+    for (const item of rawItems) {
+      const cleaned = item.trim();
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      chips.push(cleaned);
+      if (chips.length >= 10) break;
+    }
+    return chips;
+  }, [activeJd]);
+
+  function appendChipToText(current: string, chip: string): string {
+    const trimmed = current.trim();
+    if (!trimmed) return chip;
+    if (trimmed.toLowerCase().includes(chip.toLowerCase())) return trimmed;
+    return `${trimmed}、${chip}`;
+  }
 
   async function handleQuickAdd(withAiExpand: boolean) {
     const trimmedName = quickName.trim();
@@ -191,7 +224,7 @@ export function ProjectWorkbenchStep({
       });
       onUpdateDraft(newId, draft);
       onNotify(
-        `已为「${trimmedName}」生成${conciseness === 'concise' ? '精炼简历版' : '适中版'}工程草案（约 ${countDraftCharacters(draft)} 字），请核对标注 [待核实] 的指标项。`,
+        `已为「${trimmedName}」生成${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}工程草案（约 ${countDraftCharacters(draft)} 字），请核对标注 [待核实] 的指标项。`,
         'success',
       );
     } catch (err) {
@@ -243,13 +276,36 @@ export function ProjectWorkbenchStep({
       });
       onUpdateDraft(project.id, draft);
       onNotify(
-        `已完成「${project.name}」的${conciseness === 'concise' ? '精炼简历版' : '适中版'}重构（约 ${countDraftCharacters(draft)} 字）。`,
+        `已完成「${project.name}」的${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}重构（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '项目重构失败。', 'error');
     } finally {
       setExpandingId(null);
+    }
+  }
+
+  async function handleDeepenSelected(project: ProjectItem) {
+    if (!project.optimizedDraft) return;
+    setDeepeningId(project.id);
+    try {
+      const deepened = await deepenProjectDraftWithLlm(settings, {
+        project,
+        track: targetTrack,
+        resume,
+        jd: activeJd,
+        draft: project.optimizedDraft,
+      });
+      onUpdateDraft(project.id, deepened);
+      onNotify(
+        `已深化「${project.name}」的框架底层原理与工程细节（约 ${countDraftCharacters(deepened)} 字）。`,
+        'success',
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '深化底层原理失败。', 'error');
+    } finally {
+      setDeepeningId(null);
     }
   }
 
@@ -346,7 +402,7 @@ export function ProjectWorkbenchStep({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[#171717]">仅凭项目名称补全工程经历</h2>
                 <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#57534e]">
-                  按「{TRACK_REGISTRY[targetTrack].shortLabel}」标准精炼补全，未知数字标注 [待核实]
+                  按「{TRACK_REGISTRY[targetTrack].shortLabel}」与 JD 底层框架深度补全，未知数字标注 [待核实]
                 </span>
               </div>
               <div
@@ -354,19 +410,6 @@ export function ProjectWorkbenchStep({
                 role="radiogroup"
                 aria-label="项目补全篇幅"
               >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={conciseness === 'concise'}
-                  onClick={() => setConciseness('concise')}
-                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                    conciseness === 'concise'
-                      ? 'bg-white text-[#0f766e] shadow-xs'
-                      : 'text-[#57534e] hover:text-[#171717]'
-                  }`}
-                >
-                  精炼简历版（约 220 字）
-                </button>
                 <button
                   type="button"
                   role="radio"
@@ -378,7 +421,20 @@ export function ProjectWorkbenchStep({
                       : 'text-[#57534e] hover:text-[#171717]'
                   }`}
                 >
-                  适中主力版（约 340 字）
+                  深度主力版（约 380 字）
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={conciseness === 'concise'}
+                  onClick={() => setConciseness('concise')}
+                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                    conciseness === 'concise'
+                      ? 'bg-white text-[#0f766e] shadow-xs'
+                      : 'text-[#57534e] hover:text-[#171717]'
+                  }`}
+                >
+                  精炼紧凑版（约 250 字）
                 </button>
               </div>
             </div>
@@ -394,7 +450,7 @@ export function ProjectWorkbenchStep({
                 type="text"
                 value={quickHint}
                 onChange={(e) => setQuickHint(e.target.value)}
-                placeholder="一句话线索 / 角色 / 关键技术点（可选）"
+                placeholder="指定框架/底层方向线索（可选，点击下方 JD 标签可快填）"
                 className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
               />
               <div className="flex shrink-0 gap-2">
@@ -418,6 +474,30 @@ export function ProjectWorkbenchStep({
                 </button>
               </div>
             </div>
+            {jdAnchorChips.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="text-[11px] font-medium text-[#57534e]">
+                  当前 JD 技术锚点（点击填入线索）：
+                </span>
+                {jdAnchorChips.map((chip) => {
+                  const active = quickHint.toLowerCase().includes(chip.toLowerCase());
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setQuickHint((prev) => appendChipToText(prev, chip))}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                        active
+                          ? 'border-[#0f766e]/40 bg-[#0f766e]/10 font-medium text-[#0f766e]'
+                          : 'border-[#e5e5e0] bg-[#faf9f6] text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+                      }`}
+                    >
+                      + {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2 border-t border-[#f0efea] pt-3 xl:border-t-0 xl:border-l xl:pt-0 xl:pl-4">
@@ -737,7 +817,7 @@ export function ProjectWorkbenchStep({
                     htmlFor="project-user-hint"
                     className="mb-1 block text-[11px] font-medium text-[#57534e]"
                   >
-                    重写提示 / 真实约束补充（AI 重构时将严格遵循）
+                    重写提示 / 真实约束补充（AI 重构或深化时将严格遵循）
                   </label>
                   <input
                     id="project-user-hint"
@@ -746,16 +826,48 @@ export function ProjectWorkbenchStep({
                     onChange={(e) =>
                       onUpdateProjectMeta(selectedProject.id, { userHint: e.target.value })
                     }
-                    placeholder="例如：强调为什么选混合检索而不是直接微调；真实日活约 2 万；不要写多智能体..."
+                    placeholder="例如：用 LangGraph State+Checkpointer 编排；BGE-M3+BM25+RRF 调权；不要写多智能体..."
                     className="w-full rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:bg-white focus:outline-none"
                   />
+                  {jdAnchorChips.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] text-[#57534e]">快填 JD 锚点：</span>
+                      {jdAnchorChips.map((chip) => {
+                        const active = selectedProject.userHint
+                          .toLowerCase()
+                          .includes(chip.toLowerCase());
+                        return (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() =>
+                              onUpdateProjectMeta(selectedProject.id, {
+                                userHint: appendChipToText(selectedProject.userHint, chip),
+                              })
+                            }
+                            className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
+                              active
+                                ? 'border-[#0f766e]/40 bg-[#0f766e]/10 font-medium text-[#0f766e]'
+                                : 'border-[#e5e5e0] bg-white text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+                            }`}
+                          >
+                            + {chip}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Action buttons */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={expandingId === selectedProject.id || condensingId === selectedProject.id}
+                    disabled={
+                      expandingId === selectedProject.id ||
+                      condensingId === selectedProject.id ||
+                      deepeningId === selectedProject.id
+                    }
                     onClick={() => void handleExpandSelected(selectedProject)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#115e59] disabled:opacity-60"
                   >
@@ -769,30 +881,57 @@ export function ProjectWorkbenchStep({
                         ? '正在 AI 补全工程细节...'
                         : conciseness === 'concise'
                           ? 'AI 精炼补全/重写'
-                          : 'AI 适中版补全/重写'}
+                          : 'AI 深度补全/重写'}
                     </span>
                   </button>
 
                   {selectedProject.optimizedDraft && (
-                    <button
-                      type="button"
-                      disabled={condensingId === selectedProject.id || expandingId === selectedProject.id}
-                      onClick={() => void handleCondenseSelected(selectedProject)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f766e]/35 bg-[#0f766e]/5 px-3 py-2 text-xs font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/10 disabled:opacity-60"
-                      title="在不丢失技术机制与权衡的前提下，压缩字数至约 180-240 字"
-                    >
-                      {condensingId === selectedProject.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Scissors className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        {condensingId === selectedProject.id ? '精简中...' : '一键精简'}
-                      </span>
-                      <span className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-[#57534e]">
-                        {countDraftCharacters(selectedProject.optimizedDraft)}字
-                      </span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={
+                          deepeningId === selectedProject.id ||
+                          expandingId === selectedProject.id ||
+                          condensingId === selectedProject.id
+                        }
+                        onClick={() => void handleDeepenSelected(selectedProject)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f766e]/40 bg-[#0f766e]/8 px-3 py-2 text-xs font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/15 disabled:opacity-60"
+                        title="把偏浅的概念串烧升级为紧扣 JD 的框架底层机制、参数策略与真实结果句式"
+                      >
+                        {deepeningId === selectedProject.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Layers className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {deepeningId === selectedProject.id ? '深化中...' : '深化底层原理'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={
+                          condensingId === selectedProject.id ||
+                          expandingId === selectedProject.id ||
+                          deepeningId === selectedProject.id
+                        }
+                        onClick={() => void handleCondenseSelected(selectedProject)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 text-xs font-medium text-[#171717] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e] disabled:opacity-60"
+                        title="在保留具体底层机制与权衡的前提下，压缩字数至约 180-250 字"
+                      >
+                        {condensingId === selectedProject.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Scissors className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {condensingId === selectedProject.id ? '精简中...' : '一键精简'}
+                        </span>
+                        <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#57534e]">
+                          {countDraftCharacters(selectedProject.optimizedDraft)}字
+                        </span>
+                      </button>
+                    </>
                   )}
 
                   <button
@@ -891,7 +1030,11 @@ export function ProjectWorkbenchStep({
 
               {/* Realism Linter Panel */}
               {selectedProject.optimizedDraft && (
-                <RealismLinterPanel findings={selectedProject.realismFindings} />
+                <RealismLinterPanel
+                  findings={selectedProject.realismFindings}
+                  deepening={deepeningId === selectedProject.id}
+                  onDeepen={() => void handleDeepenSelected(selectedProject)}
+                />
               )}
 
               {/* Original Text Comparison Drawer */}
@@ -1211,8 +1354,17 @@ export function ProjectWorkbenchStep({
   );
 }
 
-function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindings'] }) {
+function RealismLinterPanel({
+  findings,
+  deepening = false,
+  onDeepen,
+}: {
+  findings: ProjectItem['realismFindings'];
+  deepening?: boolean;
+  onDeepen?: () => void;
+}) {
   const score = computeRealismScore(findings);
+  const hasShallowFinding = findings.some((f) => f.ruleId === 'shallow_abstraction');
 
   if (findings.length === 0) {
     return (
@@ -1220,7 +1372,7 @@ function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindin
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0" />
           <span>
-            <strong className="font-semibold">真实性体检通过</strong> · 未检测到热词堆砌、空泛动词或未核实极端指标。
+            <strong className="font-semibold">真实性与深度体检通过</strong> · 未检测到热词堆砌、偏浅口号、空泛动词或未核实极端指标。
           </span>
         </div>
         <span className="shrink-0 font-mono font-semibold">{score} / 100</span>
@@ -1230,22 +1382,39 @@ function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindin
 
   return (
     <div className="space-y-3 rounded-lg border border-[#fde68a] bg-[#fffbeb]/70 p-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 text-[#b45309]" />
           <span className="text-xs font-semibold text-[#92400e]">
-            反虚夸真实性体检（发现 {findings.length} 项改进点）
+            真实性与技术深度体检（发现 {findings.length} 项改进点）
           </span>
         </div>
-        <span
-          className={`rounded-md px-2 py-0.5 font-mono text-xs font-semibold ${
-            score >= 70
-              ? 'bg-[#fef3c7] text-[#b45309]'
-              : 'bg-[#fff1f2] text-[#be123c]'
-          }`}
-        >
-          真实度 {score} / 100
-        </span>
+        <div className="flex items-center gap-2">
+          {hasShallowFinding && onDeepen && (
+            <button
+              type="button"
+              disabled={deepening}
+              onClick={onDeepen}
+              className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#115e59] disabled:opacity-60"
+            >
+              {deepening ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Layers className="h-3 w-3" />
+              )}
+              <span>{deepening ? '正在深化...' : '一键深化底层原理'}</span>
+            </button>
+          )}
+          <span
+            className={`rounded-md px-2 py-0.5 font-mono text-xs font-semibold ${
+              score >= 70
+                ? 'bg-[#fef3c7] text-[#b45309]'
+                : 'bg-[#fff1f2] text-[#be123c]'
+            }`}
+          >
+            真实度 {score} / 100
+          </span>
+        </div>
       </div>
 
       <div className="space-y-2">

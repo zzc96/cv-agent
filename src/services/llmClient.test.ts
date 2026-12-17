@@ -9,10 +9,12 @@ import {
   fetchAvailableModels,
   parseJsonBoundary,
 } from './llmClient';
+import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domain/depthRubric';
 import { lintProjectDraft, computeRealismScore } from '../domain/realismCheck';
 import {
   condenseProjectDraftWithLlm,
   countDraftCharacters,
+  deepenProjectDraftWithLlm,
   expandProjectWithLlm,
 } from './agentWorkflows';
 import {
@@ -268,8 +270,179 @@ describe('heuristic resume parser and JD bookmarklet extractor', () => {
   });
 });
 
-describe('concise project expansion and one-click condense workflows', () => {
-  it('defaults expandProjectWithLlm to concise resume budget and enforces item caps', async () => {
+describe('deep project expansion, depth rubric, deepen and condense workflows', () => {
+  const sampleJd = {
+    id: 'jd_agent_rag',
+    title: 'AI Agent / RAG 开发工程师',
+    company: '示例科技',
+    salary: '',
+    location: '',
+    platform: 'other' as const,
+    source: 'manual' as const,
+    sourceUrl: '',
+    rawText:
+      '熟悉主流 AI Agent 生态工具与框架，如 RAGFlow、Eino、AgentScope、LangChain、LlamaIndex、Dify，具备深度优化能力；掌握文档切片、向量化、检索权重调优与重排优化；有 PEFT、LoRA、RL 微调经验加分。',
+    mustHaveSkills: ['Python', 'RAG', 'Agent 编排'],
+    niceToHaveSkills: ['PEFT / LoRA'],
+    domainKeywords: ['企业知识库', '重排优化'],
+    responsibilities: ['负责企业文档知识库与多工具 Agent 架构落地'],
+    suggestedTrack: 'agent' as const,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const sampleProject = {
+    id: 'p_concise',
+    name: '售后工单排障 Agent',
+    companyOrContext: '',
+    period: '',
+    role: '',
+    source: 'added_by_name' as const,
+    userHint: '',
+    originalText: '',
+    decision: 'keep' as const,
+    audit: null,
+    optimizedDraft: null,
+    realismFindings: [],
+    interviewQAs: [],
+  };
+
+  it('extracts JD frameworks and selects matching depth modules from raw JD requirements', () => {
+    const frameworks = detectMentionedFrameworks(sampleJd);
+    expect(frameworks).toEqual(
+      expect.arrayContaining(['LangChain', 'LlamaIndex', 'RAGFlow', 'Dify', 'Eino', 'AgentScope', 'PEFT/LoRA', 'RL/DPO']),
+    );
+
+    const guidance = selectRelevantDepthGuidance('agent', sampleJd, sampleProject);
+    expect(guidance.modules.map((m) => m.id)).toEqual([
+      'rag_pipeline',
+      'agent_framework_internals',
+      'llm_finetuning',
+    ]);
+    expect(guidance.promptBlock).toContain('Markdown AST');
+    expect(guidance.promptBlock).toContain('Dynamic Tool Binding');
+    expect(guidance.promptBlock).toContain('vLLM');
+  });
+
+  it('defaults expandProjectWithLlm to standard depth mode, injects JD rawText + rubric, and respects concise mode caps', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    background: '面向售后工单排障场景，在只读权限约束下负责 LangGraph 编排与 RAG 检索底座。',
+                    architecture:
+                      '基于 LangGraph 定制 TypedDict State + Checkpointer 持久化并做前置意图路由动态绑定工具（Dynamic Tool Binding）；知识库采用 Markdown AST 标题切分 + 父子索引，BGE-M3 与 BM25 双路召回后以动态 α 加权 RRF 融合，经 bge-reranker-v2-m3 精排 Top-5，较全量直连基线压降延迟与 Token 成本。',
+                    challenges: [
+                      '跨页表格切分断层：引入版面解析与父子块回溯，Recall@5 较纯向量基线提升 [待核实]。',
+                      '工具参数幻觉引发重复重试：将 Pydantic 字段校验错误回注模型限次自纠，并设 3s 超时降级只读检索。',
+                      '长工具日志撑爆上下文：对 Observation 做结构化摘要截断，降低多轮 Token 膨胀。',
+                      '第四条应被深度版截断。',
+                    ],
+                    outcomes: [
+                      '覆盖 3 条核心业务线，工单首次排查耗时较基线缩短 [待核实]。',
+                      '离线评测 Recall@5 提升 [待核实]，工具参数一次通过率提升至 [待核实]。',
+                      '第三条冗余成果应被截断。',
+                    ],
+                    techStack: ['Python', 'LangGraph', 'FastAPI', 'Qdrant', 'BGE-M3', 'bge-reranker-v2-m3', 'Redis', 'vLLM', 'Extra9'],
+                    metricsToVerify: ['核对 Recall@5 提升幅度与工单耗时变化'],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    background: '面向售后工单排障场景，负责混合检索与受控工具调用编排。',
+                    architecture:
+                      '采用轻量路由 + BM25/BGE-M3 双路 RRF 融合 + LangGraph State 状态机，替代纯 ReAct 循环以压降延迟和 Token 成本。',
+                    challenges: [
+                      '跨页表格切分断层：引入版面解析与父子索引，Recall@5 较基线提升 [待核实]。',
+                      '工具调用超时死循环：将 Pydantic 校验错误回注模型自纠并设 3s 超时降级只读检索。',
+                      '第三条冗余难点应被精炼版截断。',
+                    ],
+                    outcomes: [
+                      '覆盖 3 条业务线，工单首排耗时较基线缩短 [待核实]。',
+                      '离线评测 Recall@5 提升 [待核实]。',
+                      '第三条冗余成果应被截断。',
+                    ],
+                    techStack: ['Python', 'FastAPI', 'Qdrant', 'BM25', 'BGE-M3', 'LangGraph', 'ExtraTag'],
+                    metricsToVerify: ['核对 Recall@5 与工单耗时变化'],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const standardDraft = await expandProjectWithLlm(makeSettings(), {
+      project: sampleProject,
+      track: 'agent',
+      resume: null,
+      jd: sampleJd,
+    });
+
+    const standardBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(standardBody.messages[0].content).toContain('320-440');
+    expect(standardBody.messages[0].content).toContain('RAGFlow');
+    expect(standardBody.messages[0].content).toContain('Eino');
+    expect(standardBody.messages[1].content).toContain('JD 原文要求摘录');
+    expect(standardBody.messages[1].content).toContain('AgentScope');
+    expect(standardDraft.challenges).toHaveLength(3);
+    expect(standardDraft.outcomes).toHaveLength(2);
+    expect(standardDraft.techStack).toHaveLength(8);
+    expect(computeRealismScore(lintProjectDraft(standardDraft))).toBe(100);
+
+    const conciseDraft = await expandProjectWithLlm(makeSettings(), {
+      project: sampleProject,
+      track: 'agent',
+      resume: null,
+      jd: null,
+      conciseness: 'concise',
+    });
+
+    const conciseBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(conciseBody.messages[0].content).toContain('210-290');
+    expect(conciseDraft.challenges).toHaveLength(2);
+    expect(conciseDraft.outcomes).toHaveLength(2);
+    expect(conciseDraft.techStack).toHaveLength(6);
+    expect(countDraftCharacters(conciseDraft)).toBeLessThan(310);
+    expect(computeRealismScore(lintProjectDraft(conciseDraft))).toBe(100);
+  });
+
+  it('deepens a shallow draft via deepenProjectDraftWithLlm into a mechanism-rich draft', async () => {
+    const shallowDraft = {
+      background: '面向运维告警噪声高的场景，个人负责诊断链路、RAG知识库与微调。',
+      architecture: '采用显式状态机编排，混合检索及重排运维手册，改用 LoRA 小模型降延迟与成本。',
+      challenges: [
+        '手册多版本造成错检，采用关键词与向量混合检索及重排并拒答。',
+        '工具参数幻觉引发重试，通过 Schema 校验、幂等键、限时重试兜底。',
+      ],
+      outcomes: ['按告警类型统计任务完成率与平均定位时长 [待核实]'],
+      techStack: ['Python', 'RAG', '向量数据库'],
+      metricsToVerify: ['任务完成率'],
+    };
+
+    expect(computeRealismScore(lintProjectDraft(shallowDraft))).toBeLessThanOrEqual(70);
+
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -277,20 +450,19 @@ describe('concise project expansion and one-click condense workflows', () => {
             {
               message: {
                 content: JSON.stringify({
-                  background: '面向售后工单排障场景，负责混合检索与工具调用路由落地。',
-                  architecture: '采用轻量意图路由 + BM25/BGE 双路召回 + 受控 Tool Calling，替代纯 ReAct 循环以压降延迟和 Token 成本。',
+                  background: '面向多集群运维告警噪声高的场景，在只读约束下负责 LangGraph 诊断编排与 RAG 检索底座。',
+                  architecture:
+                    '基于 LangGraph 定制 TypedDict State + Checkpointer 持久化与 interrupt_before 高危断点审批；手册按 Markdown AST 标题树切分并建父子索引，BGE-M3 + BM25 经动态 α 加权 RRF 融合与 bge-reranker-v2-m3 精排 Top-5，小模型 LoRA（注入 q/v_proj，vLLM 推理）分流简单分类以压降 Token 成本与延迟。',
                   challenges: [
-                    '跨页表格切分断层：引入版面解析与父子索引，Recall@5 提升 15% [待核实]。',
-                    '工具调用超时死循环：加 JSON Schema 校验与 3s 超时降级只读检索。',
-                    '第三条冗余难点应被精炼版截断。',
+                    '多版本手册错检：在 Qdrant 层前置 Payload 版本过滤并回溯父块上下文，设 Cross-Encoder 分数阈值截断拒答。',
+                    '工具参数幻觉：按意图动态裁剪工具集（Dynamic Tool Binding），把 Pydantic 字段校验错误回注模型限次自纠。',
                   ],
                   outcomes: [
-                    '覆盖 3 条业务线，工单首排耗时降 25% [待核实]。',
-                    '沉淀 200 条黄金评测集保障灰度发布 [待核实]。',
-                    '第三条冗余成果应被截断。',
+                    '离线评测 Recall@5 较纯向量基线提升 [待核实]，跨版本错检率下降 [待核实]。',
+                    '单告警 Token 成本较全量直连大模型基线下降 [待核实]，P95 延迟压降至 [待核实]。',
                   ],
-                  techStack: ['Python', 'FastAPI', 'Qdrant', 'BM25', 'BGE', 'Tool Calling', 'ExtraTag'],
-                  metricsToVerify: ['核对 Recall@5 提升幅度与工单耗时变化'],
+                  techStack: ['Python', 'LangGraph', 'Qdrant', 'BGE-M3', 'bge-reranker-v2-m3', 'vLLM', 'Redis'],
+                  metricsToVerify: ['Recall@5 提升幅度与单告警 Token 降幅口径'],
                 }),
               },
             },
@@ -301,36 +473,20 @@ describe('concise project expansion and one-click condense workflows', () => {
     );
     globalThis.fetch = fetchMock;
 
-    const draft = await expandProjectWithLlm(makeSettings(), {
-      project: {
-        id: 'p_concise',
-        name: '售后工单排障 Agent',
-        companyOrContext: '',
-        period: '',
-        role: '',
-        source: 'added_by_name',
-        userHint: '',
-        originalText: '',
-        decision: 'keep',
-        audit: null,
-        optimizedDraft: null,
-        realismFindings: [],
-        interviewQAs: [],
-      },
+    const deepened = await deepenProjectDraftWithLlm(makeSettings(), {
+      project: sampleProject,
       track: 'agent',
       resume: null,
-      jd: null,
+      jd: sampleJd,
+      draft: shallowDraft,
     });
 
     const sentBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
-    expect(sentBody.messages[0].content).toContain('180-280');
-    expect(draft.challenges).toHaveLength(2);
-    expect(draft.outcomes).toHaveLength(2);
-    expect(draft.techStack).toHaveLength(6);
-    expect(countDraftCharacters(draft)).toBeLessThan(300);
-    expect(computeRealismScore(lintProjectDraft(draft))).toBe(100);
+    expect(sentBody.messages[0].content).toContain('底层原理与框架深度重构');
+    expect(sentBody.messages[1].content).toContain('向量数据库');
+    expect(computeRealismScore(lintProjectDraft(deepened))).toBe(100);
   });
 
   it('condenses an existing verbose draft via condenseProjectDraftWithLlm', async () => {

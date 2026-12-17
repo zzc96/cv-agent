@@ -1,3 +1,4 @@
+import { selectRelevantDepthGuidance } from '../domain/depthRubric';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   AuditRecommendation,
@@ -59,24 +60,26 @@ function buildTrackGuardrails(track: TargetTrackId): string {
     `该方向核心考察点：\n- ${spec.coreFocus.join('\n- ')}`,
     `强工程真实感信号：\n- ${spec.engineeringSignals.join('\n- ')}`,
     `必须回避的简历雷区：\n- ${spec.antiPatterns.join('\n- ')}`,
-    '通用反浮夸硬性规则：',
-    '1. 严禁无依据堆砌热词（如把普通业务强行包装成多智能体+知识图谱+强化学习+多模态）。',
+    '通用反浮夸与深度硬性规则：',
+    '1. 严禁无依据堆砌热词（如把普通业务强行包装成多智能体+知识图谱+强化学习+多模态）；宁可聚焦 2-3 个核心技术点讲透底层机制，绝不蜻蜓点水式平铺。',
     '2. 必须体现真实工程权衡（基线对比、延迟/TTFT、成本/Token、召回与精度取舍、异常降级与兜底、数据边界）。',
-    '3. 用户未提供的量化数字（提升幅度、P99 耗时、QPS、样本量等）严禁编造，一律写成 [待核实: 请填写实际数值，例如 xxx]，并同步列入 metricsToVerify。',
-    '4. 杜绝“负责开发”“参与优化”“取得了良好效果”等空泛动词，写出具体机制与闭环。',
-    '5. 所有表述必须经得起一线大厂资深技术面试官 3 轮深挖。',
+    '3. 用户未提供的量化数字（提升幅度、P99 耗时、QPS、样本量等）严禁编造，正文一律使用简短 [待核实] 占位，并把具体核对口径写入 metricsToVerify。',
+    '4. 杜绝“负责开发”“参与优化”“取得了良好效果”等空泛动词，也禁止只列“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”等抽象口号串烧，必须落到具体框架内部机制、数据结构或算法策略。',
+    '5. 技术栈必须写具体工程组件名（如 Qdrant/Milvus、BGE-M3、bge-reranker-v2-m3、LangGraph、vLLM、Redis），禁止写“向量数据库”“大模型”“RAG”“Agent”等宽泛统称。',
+    '6. 所有表述必须经得起一线大厂资深技术面试官 3 轮底层深挖。',
   ].join('\n');
 }
 
 function formatJdContext(jd: JobDescription | null): string {
   if (!jd) return '当前未指定目标 JD（请仅按目标方向通用高标准执行）。';
+  const rawExcerpt = jd.rawText.trim().slice(0, 1400);
   return [
     `目标职位：${jd.title || '未命名岗位'} @ ${jd.company || '未注明公司'}`,
     jd.mustHaveSkills.length ? `必备技能：${jd.mustHaveSkills.join('、')}` : '',
     jd.niceToHaveSkills.length ? `加分技能：${jd.niceToHaveSkills.join('、')}` : '',
     jd.domainKeywords.length ? `领域关键词：${jd.domainKeywords.join('、')}` : '',
     jd.responsibilities.length ? `核心职责：\n- ${jd.responsibilities.join('\n- ')}` : '',
-    !jd.mustHaveSkills.length && jd.rawText ? `JD 原文摘录：\n${jd.rawText.slice(0, 1800)}` : '',
+    rawExcerpt ? `JD 原文要求摘录（务必核对其中具体框架、底层优化与加分要求）：\n${rawExcerpt}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -411,31 +414,37 @@ export function countDraftCharacters(draft: ProjectStructuredDraft): number {
     .join('').length;
 }
 
+const DEPTH_CONTRAST_EXAMPLE = [
+  '写法深浅对比（务必对齐右侧“深度简历写法”，严禁写成左侧“浅层口号串烧”）：',
+  '- 浅写反例（禁止）：采用关键词与向量混合检索及重排；显式状态机编排，工具调用通过 Schema 校验、幂等键、限时重试兜底；按告警类型统计任务完成率与 P95 延迟 [待核实]。技术栈：RAG / 向量数据库 / 大模型',
+  '- 深度正例（目标）：按 Markdown AST 标题树切分并独立抽取表格索引，采用父子块回溯（小块检索、父块回填）；BGE-M3 + BM25 双路召回后以动态 α 加权 RRF 融合，经 bge-reranker-v2-m3（ONNX 批推理）精排 Top-5 并设分数阈值拒答。基于 LangGraph 定制 TypedDict State + Checkpointer 持久化与 interrupt_before 高危操作断点审批，前置意图路由动态裁剪绑定工具（Dynamic Tool Binding），将 Pydantic 字段级校验错误回注模型限次自纠。成果：离线评测集 Recall@5 较纯向量基线提升 [待核实]，工具参数一次通过率提升至 [待核实]，P95 延迟压降至 [待核实]。技术栈：Python / LangGraph / Qdrant / BGE-M3 / bge-reranker-v2-m3 / FastAPI / Redis',
+].join('\n');
+
 function buildConcisenessRules(mode: ProjectConcisenessMode): string[] {
   if (mode === 'standard') {
     return [
-      '篇幅约束（主力项目适中版）：按 A4 技术简历标准输出，总字数控制在 280-400 字内，去掉套话与长段铺垫。',
+      '篇幅与密度约束（深度主力版）：总字数控制在 320-440 字，聚焦 2-3 个贴合目标 JD 的核心技术点把底层机制写透，删除一切空泛套话。',
       '请只返回一个合法 JSON 对象：',
       '{',
-      '  "background": "1-2 句短句（45-70 字），讲清业务场景、规模约束与个人职责边界",',
-      '  "architecture": "2 句短句（90-140 字），讲清核心模块链路与关键选型权衡（含基线对比或成本延迟取舍）",',
-      '  "challenges": ["严格 2-3 条，每条 45-70 字，直接写 瓶颈 -> 解法与取舍"],',
-      '  "outcomes": ["严格 2 条，每条 30-50 字，带指标口径；未核实数字在句尾只加简短 [待核实]，不要把长说明塞进正文"],',
-      '  "techStack": ["仅列 4-6 项真实核心技术词"],',
-      '  "metricsToVerify": ["需要候选人面试前核实或替换为真实数据的具体条目（不放入简历正文）"]',
+      '  "background": "1 句短句（35-60 字），写清业务场景、关键工程约束（权限/延迟/成本/数据规模）与个人职责边界",',
+      '  "architecture": "2-3 句高密度短句（110-160 字），写清核心数据流、具体框架内部机制（如切片索引结构、双路融合权重策略、图状态机/Reducer/Checkpointer 或微调注入层/推理引擎）与对比基线的权衡",',
+      '  "challenges": ["严格 2-3 条，每条 55-85 字，严格写清 线上瓶颈/现象 -> 底层根因 -> 具体框架或算法机制改造 -> 权衡与兜底边界（禁止口号串烧）"],',
+      '  "outcomes": ["严格 2 条，每条 35-55 字，必须写成【基线对比下的结果变化】句式（如较基线 Recall@5 提升 [待核实]、P95 延迟压降至 [待核实]），严禁写成“按 XX 统计/监控了 YY 指标”的统计计划"],',
+      '  "techStack": ["5-8 项具体可落地组件名（如 LangGraph、Qdrant、BGE-M3、bge-reranker-v2-m3、vLLM、Redis），严禁出现 向量数据库/大模型/RAG/Agent 等大类统称"],',
+      '  "metricsToVerify": ["需要候选人面试前核实或替换为真实数据的具体条目与口径（不放入简历正文）"]',
       '}',
     ];
   }
 
   return [
-    '篇幅硬约束（精炼简历版）：严格按 A4 技术简历写法输出，拒绝写成技术方案文档，全项正文总字数控制在 180-280 字内，确保面试官 10 秒抓重点，删除一切空话铺垫。',
+    '篇幅与密度硬约束（精炼紧凑版）：全项正文总字数控制在 210-290 字内，聚焦最核心的 2 个底层机制打透，保留具体框架/算法机制与组件名，绝不为了省字数退化成抽象口号。',
     '请只返回一个合法 JSON 对象：',
     '{',
-    '  "background": "严格 1 句短句（30-50 字），直给业务场景与个人职责，不写长背景",',
-    '  "architecture": "1-2 句短句（60-100 字），直给核心技术链路与 1 处关键选型权衡（基线对比或延迟/成本取舍）",',
-    '  "challenges": ["严格 2 条，每条 1 句短句（35-55 字），写清 具体瓶颈 -> 工程解法与取舍"],',
-    '  "outcomes": ["严格 1-2 条，每条 1 句短句（25-45 字）；正文里未核实数字只加简短 [待核实]，禁止把长段核实说明塞进正文"],',
-    '  "techStack": ["仅列 3-6 项最核心技术词，不凑数"],',
+    '  "background": "严格 1 句短句（30-50 字），直给业务场景、约束与个人职责",',
+    '  "architecture": "1-2 句短句（70-110 字），直给具体框架/检索/微调内部机制与 1 处基线权衡",',
+    '  "challenges": ["严格 2 条，每条 45-65 字，写清 具体瓶颈 -> 具体底层机制改造与权衡"],',
+    '  "outcomes": ["严格 1-2 条，每条 25-45 字，写清相对基线的变化结果 + 简短 [待核实]，严禁写成“统计/监控了某指标”的计划句式"],',
+    '  "techStack": ["4-6 项具体工程组件名，严禁写 向量数据库/大模型/RAG 等大类统称"],',
     '  "metricsToVerify": ["把需要候选人面试前核对的具体数字与口径列在这里（不写入简历正文）"]',
     '}',
   ];
@@ -451,18 +460,24 @@ export async function expandProjectWithLlm(
     conciseness?: ProjectConcisenessMode;
   },
 ): Promise<ProjectStructuredDraft> {
-  const mode: ProjectConcisenessMode = params.conciseness ?? 'concise';
+  const mode: ProjectConcisenessMode = params.conciseness ?? 'standard';
   const isNameOnly = params.project.source === 'added_by_name' && !params.project.originalText.trim();
+  const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
 
   const messages: ChatMessage[] = [
     {
       role: 'system',
       content: [
-        '你是一名资深 AI/算法工程架构师兼简历精修顾问，擅长写出极高信息密度、可直接放进 A4 简历的精炼技术条目。',
+        '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长写出让面试官一眼看出候选人吃透框架底层原理与工程权衡的高密度 A4 简历条目。',
         buildTrackGuardrails(params.track),
+        '',
+        depthGuidance.promptBlock,
+        '',
+        DEPTH_CONTRAST_EXAMPLE,
+        '',
         isNameOnly
-          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明），请你结合候选人技术栈与目标方向，补全一份真实、克制、单一工程师可落地、精炼高密度的工业级项目简历条目。凡用户未提供的量化数字，在正文用简短 [待核实] 标注，并将具体核实说明写入 metricsToVerify。'
-          : '当前场景：基于用户原简历中的项目经历进行专业精炼与深度提炼。严禁篡改原项目基本事实，保留用户已给出的真实指标；若原项目缺少指标，用简短 [待核实] 标注而非虚构数字。',
+          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明）。请结合候选人技术栈与目标 JD 要求，挑选最贴合本项目的 2-3 个核心技术柱（例如 RAG 切片与检索调权、具体 Agent 框架的状态编排与工具治理、或 PEFT/LoRA 微调与推理部署）写透底层实现与权衡，拒绝把 5-6 个概念浅浅过一遍。凡未提供的量化数字，在正文用简短 [待核实] 占位，并将核对口径写入 metricsToVerify。'
+          : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；把原文偏泛化的表述升级为能经得起 3 轮深挖的具体框架机制与工程取舍，缺失的量化指标用简短 [待核实] 标注。',
         ...buildConcisenessRules(mode),
       ].join('\n'),
     },
@@ -477,7 +492,7 @@ export async function expandProjectWithLlm(
         params.project.companyOrContext ? `所属公司/场景：${params.project.companyOrContext}` : '',
         params.project.role ? `担任角色：${params.project.role}` : '',
         params.project.period ? `时间段：${params.project.period}` : '',
-        params.project.userHint ? `用户补充提示：${params.project.userHint}` : '',
+        params.project.userHint ? `用户补充提示（优先遵循其中提到的框架与约束）：${params.project.userHint}` : '',
         params.project.audit?.suggestedAngle ? `诊断建议切入点：${params.project.audit.suggestedAngle}` : '',
         params.project.originalText.trim()
           ? `原简历项目文本：\n${params.project.originalText}`
@@ -488,19 +503,82 @@ export async function expandProjectWithLlm(
     },
   ];
 
-  const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历优化与扩展', {
+  const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历深度补全与优化', {
     temperature: 0.3,
   });
 
   const maxChallenges = mode === 'concise' ? 2 : 3;
   const maxOutcomes = 2;
+  const maxTechStack = mode === 'concise' ? 6 : 8;
 
   return {
     background: asString(parsed.background),
     architecture: asString(parsed.architecture),
     challenges: asStringArray(parsed.challenges).slice(0, maxChallenges),
     outcomes: asStringArray(parsed.outcomes).slice(0, maxOutcomes),
-    techStack: asStringArray(parsed.techStack).slice(0, 6),
+    techStack: asStringArray(parsed.techStack).slice(0, maxTechStack),
+    metricsToVerify: asStringArray(parsed.metricsToVerify),
+  };
+}
+
+export async function deepenProjectDraftWithLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem;
+    track: TargetTrackId;
+    resume: ResumeDoc | null;
+    jd: JobDescription | null;
+    draft: ProjectStructuredDraft;
+  },
+): Promise<ProjectStructuredDraft> {
+  const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一名一线大厂资深 AI/算法技术面试官。你的任务是对一份偏浅、偏泛化的项目草稿做「底层原理与框架深度重构」，让招聘方能直接看到候选人对 JD 所要求技术栈的底层掌控力。',
+        buildTrackGuardrails(params.track),
+        '',
+        depthGuidance.promptBlock,
+        '',
+        DEPTH_CONTRAST_EXAMPLE,
+        '',
+        '深度重构硬性要求：',
+        '1. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 显式提到的框架与能力。',
+        '2. 聚焦 2-3 个最核心的技术点往深写透，删去泛泛而谈的边角功能描述，不靠堆概念充数。',
+        '3. 将 techStack 中所有宽泛类别名（向量数据库、大模型、RAG、Agent、缓存等）替换为具体工程组件名（5-8 项）。',
+        '4. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「基线对比下的结果变化 + [待核实]」句式。',
+        '5. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，总字数控制在 320-440 字，信息密度极高、不写水话。',
+        '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        formatResumeContext(params.resume),
+        '',
+        formatJdContext(params.jd),
+        '',
+        `项目名称：${params.project.name}`,
+        params.project.userHint ? `用户补充提示：${params.project.userHint}` : '',
+        `待深化的当前草稿（JSON）：\n${JSON.stringify(params.draft, null, 2)}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历底层原理深化', {
+    temperature: 0.25,
+  });
+
+  return {
+    background: asString(parsed.background),
+    architecture: asString(parsed.architecture),
+    challenges: asStringArray(parsed.challenges).slice(0, 3),
+    outcomes: asStringArray(parsed.outcomes).slice(0, 2),
+    techStack: asStringArray(parsed.techStack).slice(0, 8),
     metricsToVerify: asStringArray(parsed.metricsToVerify),
   };
 }
@@ -517,15 +595,15 @@ export async function condenseProjectDraftWithLlm(
     {
       role: 'system',
       content: [
-        '你是一名资深技术简历精修编辑。你的唯一任务是在不丢失核心技术机制、工程权衡和真实数据的前提下，把一段偏长的项目草稿压成极度精炼的 A4 简历条目。',
+        '你是一名资深技术简历精修编辑。你的唯一任务是在不丢失具体框架底层机制、核心算法参数策略、工程权衡和真实数据的前提下，把一段偏长的项目草稿压成极度精炼的 A4 简历条目。',
         buildTrackGuardrails(params.track),
         '压缩硬规则：',
-        '- 全项正文总字数压到 160-240 字内，砍掉一切背景铺垫、连接词、重复主语和空泛修饰。',
+        '- 全项正文总字数压到 180-250 字内，砍掉背景铺垫、连接词、重复主语和空泛修饰，但必须保留具体机制名（如父子索引、BM25+RRF、Cross-Encoder、Checkpointer、vLLM 等）与具体组件名，严禁退化成抽象口号。',
         '- background：1 句短句（25-45 字）。',
-        '- architecture：1-2 句短句（50-85 字），保留最核心链路与 1 个选型权衡。',
-        '- challenges：最多 2 条，每条 1 句短句（30-50 字）。',
-        '- outcomes：1-2 条，每条 1 句短句（20-40 字）；如果正文里有冗长的 [待核实: ...] 解释，一律压缩为简短 [待核实]，把核对说明保留在 metricsToVerify 里。',
-        '- techStack：3-6 个最核心技术词。',
+        '- architecture：1-2 句短句（60-95 字），保留最核心底层机制与 1 个选型权衡。',
+        '- challenges：最多 2 条，每条 1 句短句（35-55 字）。',
+        '- outcomes：1-2 条，每条 1 句短句（25-45 字），保留变化方向句式；如果正文里有冗长的 [待核实: ...] 解释，一律压缩为简短 [待核实]，把核对说明保留在 metricsToVerify 里。',
+        '- techStack：4-6 个具体工程组件名。',
         '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
       ].join('\n'),
     },

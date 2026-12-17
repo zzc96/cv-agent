@@ -246,6 +246,66 @@ export function lintProjectDraft(
     });
   }
 
+  // 6. Shallow abstraction: generic tech categories, pseudo-outcomes, or slogan-only descriptions
+  const GENERIC_STACK_CATEGORIES = new Set([
+    '向量数据库',
+    '向量库',
+    '关系型数据库',
+    '数据库',
+    '大模型',
+    '缓存',
+    '消息队列',
+    '深度学习框架',
+    'rag',
+    'agent',
+  ]);
+  const genericStackHits = draft.techStack
+    .map((t) => t.trim())
+    .filter((t) => GENERIC_STACK_CATEGORIES.has(t.toLowerCase()));
+  if (genericStackHits.length > 0) {
+    findings.push({
+      ruleId: 'shallow_abstraction',
+      severity: 'warn',
+      message: `技术栈包含过于宽泛的类别统称（${genericStackHits.join(' / ')}），看不出具体落地组件选型。`,
+      excerpt: genericStackHits.join(' / '),
+      suggestion: '替换为具体工程组件名（例如 Qdrant/Milvus、BGE-M3、bge-reranker、LangGraph、vLLM、Redis）。',
+    });
+  }
+
+  const PSEUDO_OUTCOME_REGEX = /(?:^|[，,、；;])\s*(?:按\S{1,12})?(?:统计|监控|记录|拆解|对比分析|评估)(?:了)?[^，。；;]{2,}/;
+  const RESULT_ACTION_REGEX =
+    /(?:提升|提高|降低|下降|缩短|减少|压缩|压降|达到|超过|高于|低于|覆盖|上线|支撑|节省|拦截|稳定在|保持在|控制|从\s*\S+\s*(?:降|提|缩短|压))/;
+  const pseudoOutcomes = nonEmptyOutcomes.filter(
+    (line) => PSEUDO_OUTCOME_REGEX.test(line) && !RESULT_ACTION_REGEX.test(line),
+  );
+  if (pseudoOutcomes.length > 0) {
+    findings.push({
+      ruleId: 'shallow_abstraction',
+      severity: 'warn',
+      message: '成果描述写成了「监控/统计计划」，缺少可量化的变化方向或业务/工程结果。',
+      excerpt: pseudoOutcomes[0].slice(0, 80),
+      suggestion: '改为“基线对比下的结果变化句式”，例如「Recall@5 较纯向量基线提升 [待核实]，P95 延迟压降至 [待核实]」。',
+    });
+  }
+
+  const HIGH_LEVEL_CONCEPTS_REGEX = /(?:混合检索|重排|状态机|多智能体|微调|lora|langgraph|langchain|llamaindex|ragflow|dify|eino|agentscope)/i;
+  const CONCRETE_MECHANISM_REGEX =
+    /(?:rrf|bm25|hnsw|cross-?encoder|bge|parent|父子|ast|chunk|overlap|滑窗|payload|前置过滤|checkpointer|state|reducer|interrupt|send|tool\s*binding|动态绑定|动态加权|动态调权|加权融合|observation|前缀缓存|prefix\s*caching|vllm|pagedattention|awq|q_proj|rank|qlora|dpo|grpo|bf16|onnx|tensorrt|redis|kafka|celery|woe|psi|shap|oot|特征穿越|蒸馏|量化|globalpointer|crf|表格)/i;
+  if (
+    archAndChallenges.length >= 60 &&
+    HIGH_LEVEL_CONCEPTS_REGEX.test(archAndChallenges) &&
+    !CONCRETE_MECHANISM_REGEX.test(archAndChallenges)
+  ) {
+    findings.push({
+      ruleId: 'shallow_abstraction',
+      severity: 'warn',
+      message: '提到了 RAG / Agent / 微调等框架或概念，但缺少具体底层机制、参数策略或框架定制细节，容易显得偏浅。',
+      excerpt: archAndChallenges.slice(0, 80),
+      suggestion:
+        '点明具体机制：例如切片/父子索引、BM25+Dense 与 RRF/动态加权、Cross-Encoder 精排、LangGraph State/Checkpointer 断点恢复、LoRA 注入层与 vLLM 部署等。',
+    });
+  }
+
   return findings;
 }
 
