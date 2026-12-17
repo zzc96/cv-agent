@@ -14,14 +14,14 @@ export const DEPTH_MODULES: DepthModule[] = [
     id: 'rag_pipeline',
     title: 'RAG 切片、混合检索权重调优与重排底层机制',
     matchRegex:
-      /rag|ragflow|llamaindex|切片|分块|chunk|向量|检索|重排|rerank|知识库|embedding|bm25|milvus|qdrant|es/i,
+      /rag|ragflow|weknora|llamaindex|切片|分块|chunk|向量|检索|重排|rerank|知识库|embedding|bm25|milvus|qdrant|es|paradedb/i,
     defaultTracks: ['llm_app', 'agent'],
     shallowAvoid:
       '禁止只写“使用向量数据库做关键词与向量混合检索及重排”，必须写清切分粒度/结构保留、双路融合权重策略与精排开销权衡。',
     deepSignals: [
-      '文档解析与切片：按版面/Markdown AST 标题树切分并独立抽取表格摘要，采用 Parent-Child 父子索引或 Sentence-Window（小块检索、父块/邻域上下文回填），处理跨页断层与 chunk_size/overlap 权衡。',
-      '混合检索与权重调优：Dense（如 BGE-M3 + HNSW efSearch/Payload 元数据前置过滤）与 Sparse/BM25（如 ES/Qdrant Sparse）双路召回，用 RRF（调优 k 值）或按 Query 实体词/语义类型动态分配 α 权重，并结合 Query Rewrite / HyDE 或多路去重。',
-      '重排与拒答边界：粗排 Top-50 经 Cross-Encoder（如 bge-reranker-v2-m3，ONNX/TEI 批推理控延迟）精排 Top-5，设相关度分数阈值截断与证据句引用校验，低于阈值触发拒答或澄清。',
+      '文档解析与切片：按版面/Markdown AST 标题树切分并独立抽取表格摘要，采用 Parent-Child 父子索引、HeaderTrackerHook 跨页表格表头保持或 Sentence-Window（小块检索、父块/邻域上下文回填），处理跨页断层与 chunk_size/overlap 权衡。',
+      '混合检索与权重调优：Dense（如 BGE-M3 + HNSW efSearch/Payload 元数据前置过滤）与 Sparse/BM25（如 ES/ParadeDB/Qdrant Sparse）双路召回，用加权归一化 RRF（调优 k 值与权重）或按 Query 实体词/语义类型动态分配 α 权重，并结合免 LLM Query Expansion / Rewrite 或多路去重。',
+      '重排与拒答边界：粗排 Top-50 经 Cross-Encoder（如 bge-reranker-v2-m3，ONNX/TEI 批推理控延迟）精排与 MMR 多样性去重至 Top-5，设相关度分数阈值、降级重试与证据句引用校验，低于阈值触发拒答或澄清。',
     ],
   },
   {
@@ -105,6 +105,7 @@ export function detectMentionedFrameworks(
 
   const candidates: Array<{ label: string; regex: RegExp }> = [
     { label: 'DeerFlow', regex: /deer-?flow/i },
+    { label: 'WeKnora', regex: /weknora/i },
     { label: 'LangGraph', regex: /langgraph/i },
     { label: 'LangChain', regex: /langchain/i },
     { label: 'LlamaIndex', regex: /llamaindex|llamalndex/i },

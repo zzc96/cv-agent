@@ -13,6 +13,7 @@ import { detectMentionedFrameworks, selectRelevantDepthGuidance } from '../domai
 import {
   BUILTIN_FRAMEWORK_SKILLS,
   DEERFLOW_BUILTIN_SKILL,
+  WEKNORA_BUILTIN_SKILL,
   mergeFrameworkSkills,
   retrieveFrameworkSkillContext,
 } from '../domain/frameworkSkills';
@@ -1037,9 +1038,52 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(coachSysPrompt).toContain('compose.Workflow');
   });
 
-  it('provides source-verified 8-topic DeerFlow 2.0 built-in skill covering context, tools, memory, and multi-agent, and merges legacy deer_flow custom skills cleanly', () => {
+  it('provides source-verified built-in skills (RAGFlow, WeKnora, DeerFlow 2.0) in structured research-report Markdown format and merges legacy custom skills cleanly', () => {
     expect(DEERFLOW_BUILTIN_SKILL.topics).toHaveLength(8);
-    expect(BUILTIN_FRAMEWORK_SKILLS.map((s) => s.id)).toEqual(['ragflow', 'deerflow']);
+    expect(WEKNORA_BUILTIN_SKILL.topics).toHaveLength(7);
+    expect(BUILTIN_FRAMEWORK_SKILLS.map((s) => s.id)).toEqual(['ragflow', 'weknora', 'deerflow']);
+
+    // Every built-in topic across all 3 frameworks must follow the structured technical research report Markdown format
+    for (const skill of BUILTIN_FRAMEWORK_SKILLS) {
+      for (const topic of skill.topics) {
+        expect(topic.internalsSummary).toContain('#### 核心目标与痛点');
+        expect(topic.internalsSummary).toContain('| --- |');
+      }
+    }
+
+    const weknoraJd = {
+      ...ragflowJd,
+      id: 'jd_weknora',
+      title: '企业知识库与 RAG 研发工程师（WeKnora / ParadeDB）',
+      rawText:
+        '熟悉 Tencent WeKnora 源码、HeaderTrackerHook 表格切片、加权归一化 RRF、CompositeScore 与 SelectMMR 多样性重排、FAQ 排除问拦截。',
+      mustHaveSkills: ['Go', 'Python', 'WeKnora'],
+    };
+    expect(detectMentionedFrameworks(weknoraJd)).toContain('WeKnora');
+
+    const weknoraRrfMatch = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: [],
+      disabledSkillIds: [],
+      jd: weknoraJd,
+      queryText: 'WeKnora fuseWithRRF rescaleUnboundedScores removePartialOverlaps RRF',
+    });
+    expect(weknoraRrfMatch.matches.some((m) => m.skill.id === 'weknora')).toBe(true);
+    const weknoraMatched = weknoraRrfMatch.matches.find((m) => m.skill.id === 'weknora')!;
+    expect(weknoraMatched.topics[0].id).toBe('weknora_rrf_fusion_and_dedup');
+    expect(weknoraRrfMatch.promptBlock).toContain('0.9905');
+    expect(weknoraRrfMatch.promptBlock).toContain('maxRRF');
+
+    const weknoraMmrMatch = retrieveFrameworkSkillContext({
+      skills: BUILTIN_FRAMEWORK_SKILLS,
+      pinnedSkillIds: ['weknora'],
+      disabledSkillIds: [],
+      jd: unrelatedMlJd,
+      queryText: 'CompositeScore SelectMMR CleanPassage applyThreshold Jaccard',
+    });
+    expect(weknoraMmrMatch.matches[0].topics[0].id).toBe('weknora_rerank_composite_mmr');
+    expect(weknoraMmrMatch.promptBlock).toContain('0.6 * modelScore + 0.3 * baseScore');
+    expect(weknoraMmrMatch.promptBlock).toContain('DefaultMMRLambda = 0.7');
 
     const deerflowJd = {
       ...ragflowJd,
@@ -1060,7 +1104,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(memoryMatch.matches.some((m) => m.skill.id === 'deerflow')).toBe(true);
     const deerflowMatched = memoryMatch.matches.find((m) => m.skill.id === 'deerflow')!;
     expect(deerflowMatched.topics[0].id).toBe('deerflow_memory_deermem_backends');
-    expect(memoryMatch.promptBlock).toContain('0.65*confidence');
+    expect(memoryMatch.promptBlock).toContain('0.65 * confidence');
     expect(memoryMatch.promptBlock).toContain('(-bm25_score) * time_decay');
 
     const subagentMatch = retrieveFrameworkSkillContext({
@@ -1099,9 +1143,34 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
           },
         ],
       },
+      {
+        id: 'weknora',
+        name: 'WeKnora',
+        source: 'custom',
+        versionNote: 'user imported',
+        docsHomeUrl: 'https://weknora.weixin.qq.com/',
+        repoUrl: 'https://github.com/Tencent/WeKnora',
+        aliases: ['weknora'],
+        description: 'user custom weknora',
+        lastSyncedAt: '2026-12-16',
+        topics: [
+          {
+            id: 'user_custom_weknora_1',
+            title: '用户先前抓取的卡片',
+            keywords: ['weknora'],
+            sourceUrl: 'https://weknora.weixin.qq.com/docs/',
+            internalsSummary: '旧版用户提炼',
+            codeOrConfigAnchors: [],
+            resumeAngles: [],
+            interviewProbes: [],
+          },
+        ],
+      },
     ]);
     expect(mergedLegacy.filter((s) => s.id.includes('deer'))).toHaveLength(1);
     expect(mergedLegacy.find((s) => s.id === 'deerflow')?.topics).toHaveLength(9);
+    expect(mergedLegacy.filter((s) => s.id === 'weknora')).toHaveLength(1);
+    expect(mergedLegacy.find((s) => s.id === 'weknora')?.topics).toHaveLength(8);
   });
 
   it('discovers balanced multi-dimension files from a GitHub repo and distills multiple subsystem topics in one pass', async () => {
