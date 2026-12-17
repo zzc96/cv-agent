@@ -802,26 +802,26 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       pinnedSkillIds: [],
       disabledSkillIds: [],
       jd: ragflowJd,
-      queryText: 'hybrid search rerank NormalizeRerankScores term_weight important_kwd',
+      queryText: '混合检索 重排 rerank 归一化 词权 同义词 权重',
     });
     expect(rerankResult.matches).toHaveLength(1);
     expect(rerankResult.matches[0].reason).toBe('auto_matched');
     expect(rerankResult.matches[0].topics[0].id).toBe('ragflow_hybrid_retrieval_engine');
-    expect(rerankResult.promptBlock).toContain('important_kwd^30');
-    expect(rerankResult.promptBlock).toContain('NormalizeRerankScores');
+    expect(rerankResult.promptBlock).toContain('30×');
+    expect(rerankResult.promptBlock).toContain('0.7 \\cdot S_{\\text{term}}');
 
     const einoResult = retrieveFrameworkSkillContext({
       skills: BUILTIN_FRAMEWORK_SKILLS,
       pinnedSkillIds: ['ragflow'],
       disabledSkillIds: [],
       jd: unrelatedMlJd,
-      queryText: 'UserFillUp compose.Workflow decision_judge Agentic RAG 熔断',
+      queryText: 'Eino Agentic RAG 证据判定 熔断 checkpoint interrupt',
     });
     expect(einoResult.matches).toHaveLength(1);
     expect(einoResult.matches[0].reason).toBe('pinned');
     expect(einoResult.matches[0].topics[0].id).toBe('ragflow_agentic_workflow_canvas');
-    expect(einoResult.promptBlock).toContain('compose.Workflow');
-    expect(einoResult.promptBlock).toContain('decision_judge');
+    expect(einoResult.promptBlock).toContain('CloudWeGo Eino');
+    expect(einoResult.promptBlock).toContain('步骤级');
 
     const disabledResult = retrieveFrameworkSkillContext({
       skills: BUILTIN_FRAMEWORK_SKILLS,
@@ -849,7 +849,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
             keywords: ['custom_hook'],
             sourceUrl: 'https://ragflow.io/docs/custom',
             internalsSummary: '扩展自定义逻辑。',
-            codeOrConfigAnchors: ['custom_hook.go'],
+            codeOrConfigAnchors: ['自定义扩展钩子'],
             resumeAngles: ['扩展自定义钩子'],
             interviewProbes: ['如何保证扩展兼容性？'],
           },
@@ -911,7 +911,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:8787/api/docs/fetch');
   });
 
-  it('distills official doc / source content into a structured topic and injects RAGFlow source internals into project expansion & coach prompts', async () => {
+  it('distills official doc / source content into de-codified design logic & formulas and injects RAGFlow principles into project expansion & coach prompts', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -922,15 +922,12 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
                 message: {
                   content: JSON.stringify({
                     title: 'RAGFlow 词权计算与双层重排归一化',
-                    keywords: ['term_weight', 'reranker.go', 'NormalizeRerankScores', 'important_kwd'],
+                    keywords: ['词权', '重排', '归一化', '混合检索'],
                     internalsSummary:
-                      '1) term_weight.go 按 IDF×NER×POS 三因子定权，OOV 词采用 300/2^k 阶梯回退；2) reranker.go 默认按 0.7*tsim + 0.3*vsim 融合，RerankByModel 通过 NormalizeRerankScores 对 [0,1] 原样保留、无界 logit 做 min-max 映射。',
-                    codeOrConfigAnchors: [
-                      'internal/service/nlp/term_weight.go',
-                      'internal/service/nlp/reranker.go (NormalizeRerankScores)',
-                    ],
+                      '#### 核心痛点与设计目标\n统一 BM25 与向量余弦量纲。\n\n$$\nS = 0.7 \\cdot S_{\\text{term}} + 0.3 \\cdot S_{\\text{vec}}\n$$',
+                    codeOrConfigAnchors: ['IDF×NER×POS 三因子词权', '跨厂商 Rerank 三分支归一化'],
                     resumeAngles: ['基于 RAGFlow 混合检索与双层重排优化召回精度'],
-                    interviewProbes: ['为什么 RerankByModel 不再把 title/important 重复拼接喂给 Cross-Encoder？'],
+                    interviewProbes: ['为什么精排必须传入自然语序原文？'],
                   }),
                 },
               },
@@ -948,7 +945,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
                   content: JSON.stringify({
                     background: '基于 RAGFlow 建设企业多模态文档知识库与检索链路。',
                     architecture:
-                      '采用 DeepDoc ONNX（YOLOv10 + TSR）解析复杂表格并配合 Title Chunker 层级路径注入，检索层基于 RAGFlow 多字段 Lucene 加权与 NormalizeRerankScores 双层重排替代纯向量方案以兼顾召回与延迟。',
+                      '采用 DeepDoc ONNX（YOLOv10 + TSR）解析复杂表格并配合 Title Chunker 层级路径注入，检索层基于 RAGFlow 多字段加权与双层重排归一化替代纯向量方案以兼顾召回与延迟。',
                     challenges: [
                       '跨页扫描件表格与合并单元格切分错位：接入 DeepDoc TSR 识别行列跨度并结合父子块索引，Recall@5 较纯向量基线提升 [待核实]。',
                     ],
@@ -979,7 +976,14 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       rawContent: 'func NormalizeRerankScores(scores []float64) { ... }',
     });
     expect(topic.title).toContain('RAGFlow');
-    expect(topic.codeOrConfigAnchors).toContain('internal/service/nlp/reranker.go (NormalizeRerankScores)');
+    expect(topic.codeOrConfigAnchors).toContain('跨厂商 Rerank 三分支归一化');
+    const distillSysPrompt = (
+      JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+        messages: Array<{ content: string }>;
+      }
+    ).messages[0].content;
+    expect(distillSysPrompt).toContain('去代码化抽象原则');
+    expect(distillSysPrompt).toContain('$$ ... $$');
 
     const skillContext = {
       skills: BUILTIN_FRAMEWORK_SKILLS,
@@ -993,7 +997,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       period: '',
       role: '',
       source: 'added_by_name' as const,
-      userHint: 'DeepDoc, reranker.go, important_kwd, NormalizeRerankScores',
+      userHint: 'DeepDoc, 混合检索, 重排, 归一化, 权重, 同义词',
       originalText: '',
       decision: 'keep' as const,
       audit: null,
@@ -1016,8 +1020,8 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       }
     ).messages[0].content;
     expect(expandSysPrompt).toContain('已挂载的官方框架技术知识库');
-    expect(expandSysPrompt).toContain('important_kwd^30');
-    expect(expandSysPrompt).toContain('NormalizeRerankScores');
+    expect(expandSysPrompt).toContain('30×');
+    expect(expandSysPrompt).toContain('跨厂商 Rerank 三分支归一化');
 
     await askInterviewCoachWithLlm(makeSettings(), {
       project: { ...ragflowProject, optimizedDraft: expanded },
@@ -1026,7 +1030,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       jd: ragflowJd,
       mode: 'explain',
       history: [],
-      userMessage: '讲透 RAGFlow 里 decision_judge 和 compose.Workflow 是怎么配合的',
+      userMessage: '讲透 RAGFlow 里 Eino DAG 画布和步骤级证据判定熔断是怎么配合的',
       skillContext,
     });
     const coachSysPrompt = (
@@ -1035,19 +1039,26 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       }
     ).messages[0].content;
     expect(coachSysPrompt).toContain('已挂载的官方框架技术知识库');
-    expect(coachSysPrompt).toContain('compose.Workflow');
+    expect(coachSysPrompt).toContain('CloudWeGo Eino');
   });
 
-  it('provides source-verified built-in skills (RAGFlow, WeKnora, DeerFlow 2.0) in structured research-report Markdown format and merges legacy custom skills cleanly', () => {
+  it('provides de-codified design-logic & KaTeX formula built-in skills (RAGFlow, WeKnora, DeerFlow 2.0) and merges legacy custom skills cleanly', () => {
     expect(DEERFLOW_BUILTIN_SKILL.topics).toHaveLength(8);
     expect(WEKNORA_BUILTIN_SKILL.topics).toHaveLength(7);
     expect(BUILTIN_FRAMEWORK_SKILLS.map((s) => s.id)).toEqual(['ragflow', 'weknora', 'deerflow']);
 
-    // Every built-in topic across all 3 frameworks must follow the structured technical research report Markdown format
+    // Enforce pure design-logic & formula report standard across all 23 built-in chapters:
+    // - Structured headings & Markdown tables present
+    // - ZERO fenced code blocks (```) and ZERO raw source file paths (.go / .py) in body or anchors
     for (const skill of BUILTIN_FRAMEWORK_SKILLS) {
       for (const topic of skill.topics) {
-        expect(topic.internalsSummary).toContain('#### 核心目标与痛点');
+        expect(topic.internalsSummary).toContain('#### 核心痛点与设计目标');
         expect(topic.internalsSummary).toContain('| --- |');
+        expect(topic.internalsSummary).not.toContain('```');
+        expect(topic.internalsSummary).not.toMatch(/\.(?:go|py)\b/);
+        for (const anchor of topic.codeOrConfigAnchors) {
+          expect(anchor).not.toMatch(/\.(?:go|py)\b/);
+        }
       }
     }
 
@@ -1056,7 +1067,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       id: 'jd_weknora',
       title: '企业知识库与 RAG 研发工程师（WeKnora / ParadeDB）',
       rawText:
-        '熟悉 Tencent WeKnora 源码、HeaderTrackerHook 表格切片、加权归一化 RRF、CompositeScore 与 SelectMMR 多样性重排、FAQ 排除问拦截。',
+        '熟悉 Tencent WeKnora、跨页表格表头保持、加权归一化 RRF、复合打分与 MMR 多样性重排、FAQ 排除问拦截。',
       mustHaveSkills: ['Go', 'Python', 'WeKnora'],
     };
     expect(detectMentionedFrameworks(weknoraJd)).toContain('WeKnora');
@@ -1066,30 +1077,30 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       pinnedSkillIds: [],
       disabledSkillIds: [],
       jd: weknoraJd,
-      queryText: 'WeKnora fuseWithRRF rescaleUnboundedScores removePartialOverlaps RRF',
+      queryText: 'WeKnora 加权归一化 RRF BM25 去重 量纲',
     });
     expect(weknoraRrfMatch.matches.some((m) => m.skill.id === 'weknora')).toBe(true);
     const weknoraMatched = weknoraRrfMatch.matches.find((m) => m.skill.id === 'weknora')!;
     expect(weknoraMatched.topics[0].id).toBe('weknora_rrf_fusion_and_dedup');
     expect(weknoraRrfMatch.promptBlock).toContain('0.9905');
-    expect(weknoraRrfMatch.promptBlock).toContain('maxRRF');
+    expect(weknoraRrfMatch.promptBlock).toContain('S_{\\text{RRF}}(d)');
 
     const weknoraMmrMatch = retrieveFrameworkSkillContext({
       skills: BUILTIN_FRAMEWORK_SKILLS,
       pinnedSkillIds: ['weknora'],
       disabledSkillIds: [],
       jd: unrelatedMlJd,
-      queryText: 'CompositeScore SelectMMR CleanPassage applyThreshold Jaccard',
+      queryText: '复合打分 MMR Jaccard 阈值降级 多样性 重排',
     });
     expect(weknoraMmrMatch.matches[0].topics[0].id).toBe('weknora_rerank_composite_mmr');
-    expect(weknoraMmrMatch.promptBlock).toContain('0.6 * modelScore + 0.3 * baseScore');
-    expect(weknoraMmrMatch.promptBlock).toContain('DefaultMMRLambda = 0.7');
+    expect(weknoraMmrMatch.promptBlock).toContain('0.6 \\cdot S_{\\text{rerank}}');
+    expect(weknoraMmrMatch.promptBlock).toContain('\\lambda = 0.7');
 
     const deerflowJd = {
       ...ragflowJd,
       id: 'jd_deerflow',
       title: 'Agent 平台架构工程师（DeerFlow / LangGraph）',
-      rawText: '熟悉 DeerFlow 2.0 SuperAgent Harness、DeerMem 长期记忆、Deferred Tool Loading 与多 Agent Subagent 协作。',
+      rawText: '熟悉 DeerFlow 2.0 SuperAgent Harness、DeerMem 长期记忆、延迟工具加载与多 Agent Subagent 协作。',
       mustHaveSkills: ['Python', 'LangGraph', 'DeerFlow'],
     };
     expect(detectMentionedFrameworks(deerflowJd)).toContain('DeerFlow');
@@ -1099,24 +1110,24 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       pinnedSkillIds: [],
       disabledSkillIds: [],
       jd: deerflowJd,
-      queryText: 'DeerMem FTS5 hybrid-v1 eviction debounce memory_search',
+      queryText: 'DeerMem FTS5 hybrid-v1 eviction debounce 长期记忆',
     });
     expect(memoryMatch.matches.some((m) => m.skill.id === 'deerflow')).toBe(true);
     const deerflowMatched = memoryMatch.matches.find((m) => m.skill.id === 'deerflow')!;
     expect(deerflowMatched.topics[0].id).toBe('deerflow_memory_deermem_backends');
-    expect(memoryMatch.promptBlock).toContain('0.65 * confidence');
-    expect(memoryMatch.promptBlock).toContain('(-bm25_score) * time_decay');
+    expect(memoryMatch.promptBlock).toContain('0.65 \\cdot C');
+    expect(memoryMatch.promptBlock).toContain('(-\\text{BM25}) \\cdot D(t)');
 
     const subagentMatch = retrieveFrameworkSkillContext({
       skills: BUILTIN_FRAMEWORK_SKILLS,
       pinnedSkillIds: ['deerflow'],
       disabledSkillIds: [],
       jd: unrelatedMlJd,
-      queryText: 'Subagent context_snapshot turn_budget recursion_limit batch_task 多Agent协作',
+      queryText: 'Subagent isolated snapshot turn_budget recursion_limit 多Agent协作',
     });
     expect(subagentMatch.matches[0].topics[0].id).toBe('deerflow_subagents_multi_agent');
-    expect(subagentMatch.promptBlock).toContain('_LOOP_NODES_PER_TURN');
-    expect(subagentMatch.promptBlock).toContain('context_mode="snapshot"');
+    expect(subagentMatch.promptBlock).toContain('N_{\\text{nodes/turn}} = 2 + N_{\\text{active\\_hooks}}');
+    expect(subagentMatch.promptBlock).toContain('snapshot');
 
     // Legacy user-created custom skill with hyphenated ID merges into built-in deerflow without duplicating sidebar entry
     const mergedLegacy = mergeFrameworkSkills([

@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Code2,
   DownloadCloud,
   ExternalLink,
   EyeOff,
@@ -791,14 +790,14 @@ export function KnowledgeBaseModal({
                               {topic.codeOrConfigAnchors.length > 0 && (
                                 <div className="space-y-1.5">
                                   <div className="flex items-center gap-1 text-[11px] font-semibold text-[#57534e]">
-                                    <Code2 className="h-3 w-3 text-[#0f766e]" />
-                                    <span>关键源码 / 公式 / 参数锚点</span>
+                                    <Layers className="h-3 w-3 text-[#0f766e]" />
+                                    <span>核心机制与关键参数</span>
                                   </div>
                                   <div className="flex flex-wrap gap-1.5">
                                     {topic.codeOrConfigAnchors.map((anchor) => (
                                       <span
                                         key={anchor}
-                                        className="rounded border border-[#e5e5e0] bg-[#faf9f6] px-2 py-0.5 font-mono text-[10px] text-[#171717]"
+                                        className="rounded border border-[#e5e5e0] bg-[#faf9f6] px-2 py-0.5 text-[10.5px] text-[#171717]"
                                       >
                                         {anchor}
                                       </span>
@@ -844,7 +843,7 @@ export function KnowledgeBaseModal({
                   <div className="rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/5 p-3.5 text-[#171717]">
                     <div className="flex items-center gap-1.5 font-semibold text-[#0f766e]">
                       <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span>支持官网多级文档目录穿透 + GitHub 整仓扫描 + 调研报告式多专题拆解</span>
+                      <span>支持官网多级文档目录穿透 + GitHub 整仓扫描 + 原理/公式级多专题提炼</span>
                     </div>
                     <p className="mt-1 leading-relaxed text-[#57534e]">
                       粘贴 <strong>官网首页或文档链接</strong>（如{' '}
@@ -854,9 +853,9 @@ export function KnowledgeBaseModal({
                       与侧边栏发现全站各模块页并识别关联 GitHub 仓库），或粘贴{' '}
                       <strong>GitHub 仓库链接</strong>（如{' '}
                       <code className="font-mono">https://github.com/Tencent/WeKnora</code>
-                      ，免代理直连扫描），按子系统维度一次拆解为{' '}
-                      <strong>3-8 章含公式、参数权重表、Step-by-Step 流程与算例的调研报告卡片</strong>
-                      。
+                      ，免代理直连扫描），自动将文档与源码抽象为{' '}
+                      <strong>3-8 章含设计痛点、算法公式、参数权重表、逻辑步骤与数值推演</strong>
+                      的技术调研卡片（不堆砌代码碎片）。
                     </p>
                   </div>
 

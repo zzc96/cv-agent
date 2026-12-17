@@ -313,18 +313,18 @@ export function retrieveFrameworkSkillContext(params: {
   }
 
   const lines: string[] = [
-    '已挂载的官方框架技术知识库（Framework Docs & Source Skills，以下技术原理、公式、配置项与源码路径均经官方文档与仓库源码核实，请优先准确引用最贴合当前项目的 1-2 个核心机制，严禁篡改参数含义或生硬堆砌全部主题）：',
+    '已挂载的官方框架技术知识库（以下设计逻辑、算法公式、权重参数与工程边界均经官方文档与公开实现核实；请优先提炼最贴合当前项目的 1-2 个核心设计思想与权衡，用自然工程语言表达，不要生硬堆砌第三方私有函数名或源码路径）：',
   ];
 
   for (const match of matches) {
     lines.push(
-      `=== 框架知识库：${match.skill.name}（${match.skill.versionNote || '官方文档/源码'} | ${match.skill.docsHomeUrl}）===`,
+      `=== 框架知识库：${match.skill.name}（${match.skill.versionNote || '官方原理'} | ${match.skill.docsHomeUrl}）===`,
     );
     for (const topic of match.topics) {
       lines.push(`【${topic.title}】（来源：${topic.sourceUrl}）`);
-      lines.push(`- 官方文档与源码底层机制：${topic.internalsSummary}`);
+      lines.push(`- 设计逻辑与算法原理：\n${topic.internalsSummary}`);
       if (topic.codeOrConfigAnchors.length > 0) {
-        lines.push(`- 关键源码/参数锚点：${topic.codeOrConfigAnchors.join('；')}`);
+        lines.push(`- 核心机制与关键参数：${topic.codeOrConfigAnchors.join('；')}`);
       }
       if (topic.resumeAngles.length > 0) {
         lines.push(`- 简历落地写法参考：${topic.resumeAngles[0]}`);

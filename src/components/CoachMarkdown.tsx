@@ -1,5 +1,8 @@
+import 'katex/dist/katex.min.css';
 import Markdown from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 
 interface CoachMarkdownProps {
   content: string;
@@ -10,7 +13,8 @@ export function CoachMarkdown({ content, streaming = false }: CoachMarkdownProps
   return (
     <div className="coach-markdown text-xs leading-relaxed text-[#171717]">
       <Markdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]}
         components={{
           h1: ({ children }) => (
             <h1 className="mt-2.5 mb-1.5 text-[13px] font-bold text-[#171717] first:mt-0">
