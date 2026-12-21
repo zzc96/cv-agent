@@ -1,3 +1,4 @@
+import { createDemoState } from '../state/workspaceStore';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LLM_SETTINGS, PROVIDER_PRESETS } from '../domain/tracks';
 import type { LlmSettings } from '../domain/types';
@@ -629,6 +630,43 @@ describe('deep project expansion, depth rubric, deepen and condense workflows', 
     );
     expect(fallbackText).toBe('**加粗回答**');
     expect(fallbackDeltas).toEqual(['**加粗回答**']);
+  });
+
+  it('grounds overall coaching in the tailored resume and retained projects only', async () => {
+    const state = createDemoState();
+    state.projects.push({ ...state.projects[2], id: 'removed', name: '已排除经历', decision: 'drop' });
+    const mock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      choices: [{ message: { content: '练习' } }],
+    }));
+    globalThis.fetch = mock;
+    await askInterviewCoachWithLlm(makeSettings(), {
+      project: null, projects: state.projects, tailoredDiff: state.tailoredDiff,
+      resume: state.originalResume, mode: 'explain', track: state.targetTrack,
+      userMessage: '帮我做自我介绍', history: [], jd: null,
+    });
+    const prompt = JSON.parse(String(mock.mock.calls[0][1]?.body)).messages[0].content;
+    expect(prompt).toContain(state.tailoredDiff!.updatedSummary);
+    expect(prompt).toContain(state.tailoredDiff!.updatedSkills.join('、'));
+    expect(prompt).toContain(state.projects[0].optimizedDraft!.background);
+    expect(prompt).toContain(state.projects[1].originalText);
+    expect(prompt).toContain(state.originalResume!.education[0].school);
+    expect(prompt).not.toContain(state.originalResume!.profile.summary);
+    expect(prompt).not.toContain(state.originalResume!.profile.contact);
+    expect(prompt).not.toContain(state.projects[2].name);
+    expect(prompt).not.toContain('已排除经历');
+  });
+
+  it('deduplicates interview questions and rejects an empty replacement bank', async () => {
+    const response = (qas: unknown[]) => Response.json({
+      choices: [{ message: { content: JSON.stringify({ qas }) } }],
+    });
+    const qa = { question: '如何评估召回？', spokenAnswer: '先确定基线。' };
+    globalThis.fetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(response([{}, qa, { ...qa, question: '如何 评估召回？' }]))
+      .mockResolvedValueOnce(response([{}, { question: '缺少示范' }]));
+    const params = { project: createDemoState().projects[0], track: 'agent' as const, jd: null };
+    expect(await generateInterviewQAsWithLlm(makeSettings(), params)).toHaveLength(1);
+    await expect(generateInterviewQAsWithLlm(makeSettings(), params)).rejects.toThrow('原题库已保留');
   });
 
   it('injects framework depth guidance into interview QA generation, streaming coach, and summary tailoring', async () => {

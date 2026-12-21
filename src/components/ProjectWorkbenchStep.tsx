@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -29,6 +29,7 @@ import {
   retrieveFrameworkSkillContext,
 } from '../domain/frameworkSkills';
 import { computeRealismScore } from '../domain/realismCheck';
+import { projectBody } from '../domain/resumeContent';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   JobDescription,
@@ -150,6 +151,30 @@ export function ProjectWorkbenchStep({
   const [showDroppedList, setShowDroppedList] = useState(true);
   const [newTechTag, setNewTechTag] = useState('');
 
+  const latestProjects = useRef(projects);
+  useEffect(() => {
+    latestProjects.current = projects;
+  }, [projects]);
+
+  const generation = useRef(0);
+  useEffect(() => () => {
+    generation.current += 1;
+  }, [targetTrack, activeJd]);
+
+  function canApplyDraft(request: number, original: ProjectItem) {
+    if (request !== generation.current) return false;
+    const current = latestProjects.current.find((item) => item.id === original.id);
+    if (!current) return false;
+    if (current.optimizedDraft !== original.optimizedDraft || current.name !== original.name ||
+        current.originalText !== original.originalText || current.userHint !== original.userHint ||
+        current.role !== original.role || current.companyOrContext !== original.companyOrContext ||
+        current.period !== original.period) {
+      onNotify('生成期间项目内容有改动，已保留手动编辑的版本。');
+      return false;
+    }
+    return true;
+  }
+
   const pendingProjects = projects.filter((p) => p.decision === 'pending');
   const activeListProjects = projects.filter((p) => p.decision !== 'drop');
   const droppedProjects = projects.filter((p) => p.decision === 'drop');
@@ -254,52 +279,36 @@ export function ProjectWorkbenchStep({
       interviewQAs: [],
     };
 
-    setExpandingId(newId);
-    try {
-      const draft = await expandProjectWithLlm(settings, {
-        project: syntheticProject,
-        track: targetTrack,
-        resume,
-        jd: activeJd,
-        conciseness,
-        skillContext,
-      });
-      onUpdateDraft(newId, draft);
-      onNotify(
-        `已为「${trimmedName}」生成${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}工程草案（约 ${countDraftCharacters(draft)} 字），请核对标注 [待核实] 的指标项。`,
-        'success',
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI 补全工程细节失败。', 'error');
-    } finally {
-      setExpandingId(null);
-    }
+    await handleExpandSelected(syntheticProject);
   }
 
   async function handleAuditAll() {
-    if (projects.length === 0) {
+    if (activeListProjects.length === 0) {
       onNotify('当前没有可审查的项目，请先导入简历或按名称添加项目。', 'error');
       return;
     }
+    const request = generation.current;
     setAuditingAll(true);
     try {
       const audits = await auditProjectsWithLlm(settings, {
         track: targetTrack,
         resume: resume ?? createEmptyResumeFallback(),
-        projects,
+        projects: activeListProjects,
         jd: activeJd,
       });
+      if (request !== generation.current) return;
       onApplyAudits(audits);
-      const dropSuggestions = Object.values(audits).filter(
-        (a) => a.recommendation === 'drop_candidate',
+      const dropSuggestions = activeListProjects.filter((project) =>
+        !project.decisionConfirmed && audits[project.id]?.recommendation === 'drop_candidate',
       ).length;
       onNotify(
         dropSuggestions > 0
-          ? `相关性审查完成：发现 ${dropSuggestions} 个弱相关项目，已进入待确认区等待你决定去留。`
-          : '相关性审查完成：所有项目均已更新匹配度评分与改写切入点。',
+          ? `相关性审查完成，${dropSuggestions} 个项目建议移出简历，请确认去留。`
+          : '相关性审查完成，请查看项目评分和改写建议。',
         'success',
       );
     } catch (err) {
+      if (request !== generation.current) return;
       onNotify(err instanceof Error ? err.message : '项目相关性审查失败。', 'error');
     } finally {
       setAuditingAll(false);
@@ -307,6 +316,7 @@ export function ProjectWorkbenchStep({
   }
 
   async function handleExpandSelected(project: ProjectItem) {
+    const request = generation.current;
     setExpandingId(project.id);
     try {
       const draft = await expandProjectWithLlm(settings, {
@@ -317,12 +327,14 @@ export function ProjectWorkbenchStep({
         conciseness,
         skillContext,
       });
+      if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, draft);
       onNotify(
         `已完成「${project.name}」的${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}重构（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
       );
     } catch (err) {
+      if (request !== generation.current) return;
       onNotify(err instanceof Error ? err.message : '项目重构失败。', 'error');
     } finally {
       setExpandingId(null);
@@ -331,6 +343,7 @@ export function ProjectWorkbenchStep({
 
   async function handleDeepenSelected(project: ProjectItem) {
     if (!project.optimizedDraft) return;
+    const request = generation.current;
     setDeepeningId(project.id);
     try {
       const deepened = await deepenProjectDraftWithLlm(settings, {
@@ -341,12 +354,14 @@ export function ProjectWorkbenchStep({
         draft: project.optimizedDraft,
         skillContext,
       });
+      if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, deepened);
       onNotify(
         `已深化「${project.name}」的框架底层原理与工程细节（约 ${countDraftCharacters(deepened)} 字）。`,
         'success',
       );
     } catch (err) {
+      if (request !== generation.current) return;
       onNotify(err instanceof Error ? err.message : '深化底层原理失败。', 'error');
     } finally {
       setDeepeningId(null);
@@ -356,6 +371,7 @@ export function ProjectWorkbenchStep({
   async function handleCondenseSelected(project: ProjectItem) {
     if (!project.optimizedDraft) return;
     const beforeChars = countDraftCharacters(project.optimizedDraft);
+    const request = generation.current;
     setCondensingId(project.id);
     try {
       const condensed = await condenseProjectDraftWithLlm(settings, {
@@ -363,6 +379,7 @@ export function ProjectWorkbenchStep({
         track: targetTrack,
         draft: project.optimizedDraft,
       });
+      if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, condensed);
       const afterChars = countDraftCharacters(condensed);
       onNotify(
@@ -370,6 +387,7 @@ export function ProjectWorkbenchStep({
         'success',
       );
     } catch (err) {
+      if (request !== generation.current) return;
       onNotify(err instanceof Error ? err.message : '一键精简失败。', 'error');
     } finally {
       setCondensingId(null);
@@ -378,7 +396,7 @@ export function ProjectWorkbenchStep({
 
   function handleInitManualDraft(project: ProjectItem) {
     const initialDraft: ProjectStructuredDraft = {
-      background: project.originalText.trim() || project.userHint.trim() || '',
+      background: projectBody(project),
       architecture: '',
       challenges: [''],
       outcomes: [''],
@@ -617,7 +635,7 @@ export function ProjectWorkbenchStep({
             <button
               type="button"
               onClick={handleAuditAll}
-              disabled={auditingAll || projects.length === 0}
+              disabled={auditingAll || activeListProjects.length === 0}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#171717] bg-[#171717] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#292524] disabled:opacity-50"
             >
               {auditingAll ? (
@@ -625,7 +643,7 @@ export function ProjectWorkbenchStep({
               ) : (
                 <ShieldAlert className="h-3.5 w-3.5" />
               )}
-              <span>{auditingAll ? '正在审查相关性...' : 'AI 审查全部项目相关性'}</span>
+              <span>{auditingAll ? '正在审查相关性...' : 'AI 审查项目相关性'}</span>
             </button>
           </div>
         </div>
@@ -645,7 +663,7 @@ export function ProjectWorkbenchStep({
                   有 {pendingProjects.length} 个项目待你确认去留（未确认前不会擅自删除）
                 </h3>
                 <p className="mt-0.5 text-xs text-[#b45309]">
-                  以下项目被评估与当前目标方向相关性偏弱或存在减分风险，请你亲自决定是否从新版简历中剔除：
+                  确认保留后，项目才会出现在导出的简历和面试备考中。
                 </p>
               </div>
 
@@ -661,7 +679,7 @@ export function ProjectWorkbenchStep({
                         {project.audit && (
                           <>
                             <span className="rounded border border-[#fecdd3] bg-[#fff1f2] px-1.5 py-0.5 text-[10px] font-semibold text-[#be123c]">
-                              匹配度 {project.audit.fitScore}/100 · 建议剔除
+                              匹配度 {project.audit.fitScore}/100 · {RECOMMENDATION_LABELS[project.audit.recommendation].text}
                             </span>
                           </>
                         )}
@@ -1047,27 +1065,31 @@ export function ProjectWorkbenchStep({
                     </>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setShowOriginalCompare((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-                      showOriginalCompare
-                        ? 'border-[#0f766e] bg-[#0f766e]/8 text-[#0f766e]'
-                        : 'border-[#e5e5e0] bg-white text-[#171717] hover:bg-[#faf9f6]'
-                    }`}
-                  >
-                    <Columns2 className="h-3.5 w-3.5" />
-                    <span>{showOriginalCompare ? '隐藏原文对照' : '对比原文'}</span>
-                  </button>
+                  {selectedProject.optimizedDraft && (
+                    <button
+                      type="button"
+                      onClick={() => setShowOriginalCompare((prev) => !prev)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                        showOriginalCompare
+                          ? 'border-[#0f766e] bg-[#0f766e]/8 text-[#0f766e]'
+                          : 'border-[#e5e5e0] bg-white text-[#171717] hover:bg-[#faf9f6]'
+                      }`}
+                    >
+                      <Columns2 className="h-3.5 w-3.5" />
+                      <span>{showOriginalCompare ? '隐藏原文对照' : '对比原文'}</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => onGoToInterview(selectedProject.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-xs font-medium text-[#171717] hover:border-[#0f766e] hover:text-[#0f766e]"
-                  >
-                    <MessageSquareText className="h-3.5 w-3.5 text-[#0f766e]" />
-                    <span>去准备该项目面试题</span>
-                  </button>
+                  {selectedProject.decision === 'keep' && (
+                    <button
+                      type="button"
+                      onClick={() => onGoToInterview(selectedProject.id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-xs font-medium text-[#171717] hover:border-[#0f766e] hover:text-[#0f766e]"
+                    >
+                      <MessageSquareText className="h-3.5 w-3.5 text-[#0f766e]" />
+                      <span>去准备该项目面试题</span>
+                    </button>
+                  )}
 
                   <div className="ml-auto flex items-center gap-2">
                     <button
@@ -1143,15 +1165,11 @@ export function ProjectWorkbenchStep({
 
               {/* Realism Linter Panel */}
               {selectedProject.optimizedDraft && (
-                <RealismLinterPanel
-                  findings={selectedProject.realismFindings}
-                  deepening={deepeningId === selectedProject.id}
-                  onDeepen={() => void handleDeepenSelected(selectedProject)}
-                />
+                <RealismLinterPanel findings={selectedProject.realismFindings} />
               )}
 
               {/* Original Text Comparison Drawer */}
-              {showOriginalCompare && (
+              {selectedProject.optimizedDraft && showOriginalCompare && (
                 <div className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-4">
                   <div className="mb-1.5 text-xs font-semibold text-[#57534e]">原简历项目文本</div>
                   <textarea
@@ -1430,25 +1448,12 @@ export function ProjectWorkbenchStep({
                       onChange={(e) =>
                         onUpdateProjectMeta(selectedProject.id, { originalText: e.target.value })
                       }
-                      placeholder="暂无原简历文本。可直接点击下方按钮让 AI 按目标方向补全工程草案，或手动开始结构化编辑。"
+                      placeholder="填写准备写入简历的真实经历。可用上方 AI 按目标岗位改写，或手动创建草稿。"
                       className="mt-2 w-full rounded-lg border border-[#e5e5e0] bg-white p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
                     />
                   </div>
 
                   <div className="flex flex-wrap gap-2.5">
-                    <button
-                      type="button"
-                      disabled={expandingId === selectedProject.id}
-                      onClick={() => void handleExpandSelected(selectedProject)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-60"
-                    >
-                      {expandingId === selectedProject.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
-                      )}
-                      <span>运行 AI 补全工程细节</span>
-                    </button>
                     <button
                       type="button"
                       onClick={() => handleInitManualDraft(selectedProject)}
@@ -1467,17 +1472,8 @@ export function ProjectWorkbenchStep({
   );
 }
 
-function RealismLinterPanel({
-  findings,
-  deepening = false,
-  onDeepen,
-}: {
-  findings: ProjectItem['realismFindings'];
-  deepening?: boolean;
-  onDeepen?: () => void;
-}) {
+function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindings'] }) {
   const score = computeRealismScore(findings);
-  const hasShallowFinding = findings.some((f) => f.ruleId === 'shallow_abstraction');
 
   if (findings.length === 0) {
     return (
@@ -1503,21 +1499,6 @@ function RealismLinterPanel({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          {hasShallowFinding && onDeepen && (
-            <button
-              type="button"
-              disabled={deepening}
-              onClick={onDeepen}
-              className="inline-flex items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#115e59] disabled:opacity-60"
-            >
-              {deepening ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Layers className="h-3 w-3" />
-              )}
-              <span>{deepening ? '正在深化...' : '一键深化底层原理'}</span>
-            </button>
-          )}
           <span
             className={`rounded-md px-2 py-0.5 font-mono text-xs font-semibold ${
               score >= 70

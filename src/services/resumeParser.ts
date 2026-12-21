@@ -14,7 +14,8 @@ import {
   type PdfPageLike,
   type PdfTextItemLike,
 } from './layoutExtractor';
-import { clearOriginalSourceFile, saveOriginalSourceFile } from './sourceFileStore';
+import { cleanProjectHeader } from '../domain/resumeContent';
+import type { StoredSourceFile } from './sourceFileStore';
 
 type SectionKey =
   | 'header'
@@ -565,10 +566,13 @@ export async function extractPdfPageLines(page: PdfPageLike): Promise<string[]> 
   return outputLines;
 }
 
-export async function extractResumeFromFile(file: File): Promise<{
+export interface ExtractedResume {
   rawText: string;
   layoutProfile: ResumeLayoutProfile;
-}> {
+  source?: Omit<StoredSourceFile, 'savedAt'>;
+}
+
+export async function extractResumeFromFile(file: File): Promise<ExtractedResume> {
   const lowerName = file.name.toLowerCase();
 
   if (
@@ -578,7 +582,6 @@ export async function extractResumeFromFile(file: File): Promise<{
     file.type.startsWith('text/')
   ) {
     const rawText = (await file.text()).trim();
-    await clearOriginalSourceFile();
     const format = lowerName.endsWith('.md') || lowerName.endsWith('.markdown') ? 'markdown' : 'text';
     const layoutProfile = extractLayoutFromText(rawText, { format, fileName: file.name });
     return { rawText, layoutProfile };
@@ -586,17 +589,17 @@ export async function extractResumeFromFile(file: File): Promise<{
 
   if (lowerName.endsWith('.docx')) {
     const [mammoth, arrayBuffer] = await Promise.all([import('mammoth'), file.arrayBuffer()]);
-    await saveOriginalSourceFile({
+    const source: ExtractedResume['source'] = {
       name: file.name,
       mimeType:
         file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       format: 'docx',
       buffer: arrayBuffer,
-    });
+    };
     const result = await mammoth.extractRawText({ arrayBuffer: arrayBuffer.slice(0) });
     const rawText = result.value.trim();
     const layoutProfile = await extractLayoutFromDocxBuffer(arrayBuffer, file.name, rawText);
-    return { rawText, layoutProfile };
+    return { rawText, layoutProfile, source };
   }
 
   if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
@@ -607,27 +610,29 @@ export async function extractResumeFromFile(file: File): Promise<{
     ]);
     pdfjs.GlobalWorkerOptions.workerSrc = workerModule.default;
 
-    await saveOriginalSourceFile({
+    const source: ExtractedResume['source'] = {
       name: file.name,
       mimeType: file.type || 'application/pdf',
       format: 'pdf',
       buffer: arrayBuffer,
-    });
+    };
 
     const data = new Uint8Array(arrayBuffer.slice(0));
     const loadingTask = pdfjs.getDocument({ data });
-    const pdf = await loadingTask.promise;
-
-    const pageTexts: string[] = [];
-    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
-      const page = await pdf.getPage(pageNum);
-      const lines = await extractPdfPageLines(page);
-      pageTexts.push(lines.join('\n'));
+    try {
+      const pdf = await loadingTask.promise;
+      const pageTexts: string[] = [];
+      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
+        const page = await pdf.getPage(pageNum);
+        const lines = await extractPdfPageLines(page);
+        pageTexts.push(lines.join('\n'));
+      }
+      const rawText = pageTexts.join('\n\n').trim();
+      const layoutProfile = await extractLayoutFromPdfDocument(pdf, file.name, rawText);
+      return { rawText, layoutProfile, source };
+    } finally {
+      await loadingTask.destroy();
     }
-
-    const rawText = pageTexts.join('\n\n').trim();
-    const layoutProfile = await extractLayoutFromPdfDocument(pdf, file.name, rawText);
-    return { rawText, layoutProfile };
   }
 
   throw new Error('暂不支持该文件格式，请上传 .pdf、.docx、.md 或 .txt 简历文件。');
@@ -973,13 +978,7 @@ function parseProjectHeader(rawHeader: string): {
   role: string;
   period: string;
 } {
-  const cleaned = rawHeader
-    .trim()
-    .replace(/^#{2,5}\s+/, '')
-    .replace(/^(?:\d+[.、)）]|[一二三四五六七八九十]+、|项目\s*[一二三四五六七八九十\d]+\s*[：:]?)\s*/, '')
-    .replace(/^【([^】]+)】/, '$1')
-    .trim();
-
+  const cleaned = cleanProjectHeader(rawHeader);
   const { period, rest } = splitDateRangeParts(cleaned);
   const parts = rest
     .split(/[|｜\t]+|\s{2,}/)

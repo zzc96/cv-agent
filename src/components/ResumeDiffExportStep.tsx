@@ -17,7 +17,8 @@ import {
   Printer,
   Sparkles,
 } from 'lucide-react';
-import { normalizeLayoutProfile } from '../domain/layoutDefaults';
+import { needsVerification, projectBody, selectResumeContent } from '../domain/resumeContent';
+import { DEFAULT_SECTION_TITLES, normalizeLayoutProfile } from '../domain/layoutDefaults';
 import type {
   LayoutColumnMode,
   LayoutDensity,
@@ -34,17 +35,16 @@ import type {
   WorkspaceStep,
 } from '../domain/types';
 import { tailorSummaryAndSkillsWithLlm } from '../services/agentWorkflows';
-import { downloadBlobFile, exportPreservedDocx } from '../services/docxPreserver';
 import {
   buildProjectDiffSummary,
   downloadTextFile,
-  exportWorkspaceJson,
   renderResumeMarkdown,
 } from '../services/exportResume';
-import { loadOriginalSourceFile } from '../services/sourceFileStore';
+import { loadOriginalSourceFile, matchesSource } from '../services/sourceFileStore';
 
 interface ResumeDiffExportStepProps {
   state: WorkspaceState;
+  onExportWorkspace: () => void;
   onSetTailoredDiff: (diff: TailoredSummaryDiff | null) => void;
   onUpdateLayoutProfile: (patch: Partial<ResumeLayoutProfile>) => void;
   onNavigate: (step: WorkspaceStep) => void;
@@ -54,16 +54,6 @@ interface ResumeDiffExportStepProps {
 type ViewMode = 'diff' | 'preview';
 
 const ACCENT_SWATCHES = ['#171717', '#bdd6ee', '#0f766e', '#1d4ed8', '#334155', '#7c2d12'] as const;
-
-const SECTION_DEFAULT_LABELS: Record<ResumeSectionId, string> = {
-  target: '求职意向',
-  summary: '个人总结',
-  skills: '专业技能',
-  work: '工作经历',
-  projects: '核心项目经历',
-  education: '教育背景',
-  extra: '补充信息',
-};
 
 const BULLET_STRIP_REGEX = /^(?:[-•*·▪●○◆▸►]|\(\d+\)|（\d+）)\s*/;
 const EMAIL_TOKEN_REGEX = /([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
@@ -101,21 +91,8 @@ function renderBoldLeadLabel(text: string) {
   );
 }
 
-function renderNestedProjectLines(projectName: string, rawText: string) {
-  const rawLines = rawText
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .filter((l) => l.trim().length > 0);
-
-  // Drop duplicated project title line if it matches the rendered heading.
-  const firstClean = rawLines[0]?.trim().replace(/^#{2,5}\s+/, '') ?? '';
-  const bodyLines =
-    firstClean &&
-    projectName.trim() &&
-    (firstClean === projectName.trim() || firstClean.startsWith(`${projectName.trim()} `))
-      ? rawLines.slice(1)
-      : rawLines;
-
+function renderNestedProjectLines(rawText: string) {
+  const bodyLines = rawText.split(/\r?\n/).filter((line) => line.trim());
   if (bodyLines.length === 0) return null;
 
   return (
@@ -172,9 +149,11 @@ function renderMultilineOrBulletBlock(text: string) {
 
 function OriginalPdfReferencePane({
   fileName,
+  sourceId,
   onMissingPdf,
 }: {
   fileName: string;
+  sourceId?: string;
   onMissingPdf: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -195,7 +174,7 @@ function OriginalPdfReferencePane({
       try {
         const stored = await loadOriginalSourceFile();
         if (cancelled) return;
-        if (!stored || stored.format !== 'pdf') {
+        if (!matchesSource(stored, 'pdf', fileName, sourceId)) {
           setError('未找到原版 PDF 缓存，请返回第 1 步重新上传。');
           onMissingPdfRef.current();
           return;
@@ -277,7 +256,7 @@ function OriginalPdfReferencePane({
         containerRef.current.innerHTML = '';
       }
     };
-  }, [fileName]);
+  }, [fileName, sourceId]);
 
   return (
     <aside className="no-print rounded-xl border border-[#e5e5e0] bg-[#faf9f6] p-4">
@@ -317,6 +296,7 @@ function OriginalPdfReferencePane({
 
 export function ResumeDiffExportStep({
   state,
+  onExportWorkspace,
   onSetTailoredDiff,
   onUpdateLayoutProfile,
   onNavigate,
@@ -330,41 +310,37 @@ export function ResumeDiffExportStep({
   const resume = state.originalResume;
   const layout = normalizeLayoutProfile(state.layoutProfile);
   const activeJd = state.jds.find((jd) => jd.id === state.activeJdId) ?? null;
-  const keptProjects = state.projects.filter((p) => p.decision === 'keep');
+  const { keptProjects, summary: effectiveSummary, skills: effectiveSkills } = selectResumeContent(state);
   const pendingProjects = state.projects.filter((p) => p.decision === 'pending');
   const droppedProjects = state.projects.filter((p) => p.decision === 'drop');
 
-  const unverifiedCount = keptProjects.reduce((acc, project) => {
-    const draft = project.optimizedDraft;
-    if (!draft) return acc;
-    const text = [draft.background, draft.architecture, ...draft.challenges, ...draft.outcomes].join('\n');
-    const matches = text.match(/[\[【]\s*待(?:核实|确认)/g);
-    return acc + (matches?.length ?? 0);
-  }, 0);
+  const unverified = keptProjects.filter(needsVerification);
+  const incomplete = keptProjects.filter((project) => !buildProjectDiffSummary(project).after.trim());
 
-  const effectiveSummary =
-    state.tailoredDiff?.updatedSummary.trim() || resume?.profile.summary.trim() || '';
-  const effectiveSkills =
-    state.tailoredDiff && state.tailoredDiff.updatedSkills.length > 0
-      ? state.tailoredDiff.updatedSkills
-      : (resume?.skills ?? []);
+  const summaryRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => summaryRequest.current?.abort(), [state.targetTrack, activeJd]);
 
   async function handleTailorSummary() {
     if (!resume) {
       onNotify('请先在第 1 步导入原始简历。', 'error');
       return;
     }
+    const request = new AbortController();
+    summaryRequest.current = request;
     setTailoring(true);
     try {
       const diff = await tailorSummaryAndSkillsWithLlm(state.settings, {
         resume,
         keptProjects,
+        signal: request.signal,
         track: state.targetTrack,
         jd: activeJd,
       });
+      if (request.signal.aborted) return;
       onSetTailoredDiff(diff);
       onNotify('已结合保留项目与目标岗位完成个人摘要与技能重排。', 'success');
     } catch (err) {
+      if (request.signal.aborted) return;
       onNotify(err instanceof Error ? err.message : '优化个人摘要与技能失败。', 'error');
     } finally {
       setTailoring(false);
@@ -375,7 +351,7 @@ export function ResumeDiffExportStep({
     setExportingDocx(true);
     try {
       const stored = await loadOriginalSourceFile();
-      if (!stored || stored.format !== 'docx') {
+      if (!matchesSource(stored, 'docx', layout.sourceFileName, layout.sourceId)) {
         onUpdateLayoutProfile({ preservedDocxAvailable: false });
         onNotify(
           '未找到原始 .docx 文件缓存（可能已清理浏览器数据），请返回第 1 步重新上传原 Word 文件。',
@@ -384,6 +360,7 @@ export function ResumeDiffExportStep({
         return;
       }
 
+      const { downloadBlobFile, exportPreservedDocx } = await import('../services/docxPreserver');
       const result = await exportPreservedDocx(stored.buffer, state);
       const nameSlug = (resume?.profile.name || 'resume').replace(/\s+/g, '_');
       downloadBlobFile(`${nameSlug}_优化简历.docx`, result.blob);
@@ -392,7 +369,7 @@ export function ResumeDiffExportStep({
       const summaryParts: string[] = [];
       if (report.patchedSections.length > 0) {
         const labels = report.patchedSections.map(
-          (sec) => layout.sectionTitles[sec] || SECTION_DEFAULT_LABELS[sec],
+          (sec) => layout.sectionTitles[sec] || DEFAULT_SECTION_TITLES[sec],
         );
         summaryParts.push(`已原地更新板块：${labels.join('、')}`);
       }
@@ -439,13 +416,6 @@ export function ResumeDiffExportStep({
     } catch {
       onNotify('浏览器未授予剪贴板权限，请使用「下载 Markdown」。', 'error');
     }
-  }
-
-  function handleBackupJson() {
-    const json = exportWorkspaceJson(state, { includeApiKey: false });
-    const nameSlug = (resume?.profile.name || 'workspace').replace(/\s+/g, '_');
-    downloadTextFile(`${nameSlug}_backup.json`, json, 'application/json;charset=utf-8');
-    onNotify('工作台 JSON 备份已下载（已自动移除 API Key）。', 'success');
   }
 
   function handlePrintPdf() {
@@ -633,7 +603,7 @@ export function ResumeDiffExportStep({
   }
 
   function renderSectionById(sectionId: ResumeSectionId) {
-    const title = layout.sectionTitles[sectionId] || SECTION_DEFAULT_LABELS[sectionId];
+    const title = layout.sectionTitles[sectionId] || DEFAULT_SECTION_TITLES[sectionId];
 
     switch (sectionId) {
       case 'target': {
@@ -878,13 +848,10 @@ export function ResumeDiffExportStep({
                       </div>
                     )
                   ) : layout.projectStyle === 'bullets' ? (
-                    renderNestedProjectLines(
-                      project.name,
-                      project.originalText.trim() || project.userHint.trim(),
-                    )
+                    renderNestedProjectLines(projectBody(project))
                   ) : (
                     <p className="whitespace-pre-wrap text-[#292524]">
-                      {project.originalText.trim() || project.userHint.trim()}
+                      {projectBody(project)}
                     </p>
                   )}
                 </article>
@@ -1044,7 +1011,7 @@ export function ResumeDiffExportStep({
 
           <button
             type="button"
-            onClick={handleBackupJson}
+            onClick={onExportWorkspace}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-xs font-medium text-[#171717] hover:bg-[#faf9f6]"
           >
             <FileCode2 className="h-3.5 w-3.5 text-[#57534e]" />
@@ -1054,19 +1021,21 @@ export function ResumeDiffExportStep({
       </section>
 
       {/* Pre-export advisory alerts */}
-      {(pendingProjects.length > 0 || unverifiedCount > 0) && (
+      {(pendingProjects.length > 0 || unverified.length > 0 || incomplete.length > 0) && (
         <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-xs text-[#b45309]">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>
-              导出前提醒：
+            <div className="space-y-1">
               {pendingProjects.length > 0 && (
-                <span>仍有 {pendingProjects.length} 个项目待确认去留（当前导出仅包含已确认保留项目）；</span>
+                <p>有 {pendingProjects.length} 个项目待确认，当前仅导出已保留的项目。</p>
               )}
-              {unverifiedCount > 0 && (
-                <span>保留项目中还有 {unverifiedCount} 处 [待核实] 指标占位，建议替换后再投递。</span>
+              {incomplete.length > 0 && (
+                <p>请补充项目正文，重写提示仅供 AI 参考。涉及项目为 {incomplete.map((p) => p.name).join('、')}。</p>
               )}
-            </span>
+              {unverified.length > 0 && (
+                <p>请核对正文占位和指标清单，涉及项目为 {unverified.map((p) => p.name).join('、')}。</p>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -1088,6 +1057,7 @@ export function ResumeDiffExportStep({
               {state.tailoredDiff && (
                 <button
                   type="button"
+                  disabled={tailoring}
                   onClick={() => onSetTailoredDiff(null)}
                   className="text-xs text-[#57534e] hover:text-[#be123c]"
                 >
@@ -1119,10 +1089,10 @@ export function ResumeDiffExportStep({
                   <div className="rounded-lg border border-[#a7f3d0] bg-[#ecfdf5]/50 p-4">
                     <div className="mb-1.5 text-[11px] font-semibold text-[#047857]">修改后（定向优化）</div>
                     <p className="text-xs leading-relaxed text-[#171717]">
-                      {state.tailoredDiff.updatedSummary}
+                      {effectiveSummary}
                     </p>
                     <div className="mt-3 flex flex-wrap gap-1.5">
-                      {state.tailoredDiff.updatedSkills.map((s, idx) => (
+                      {effectiveSkills.map((s, idx) => (
                         <span
                           key={`${s}-${idx}`}
                           className="rounded border border-[#0f766e]/25 bg-white px-2 py-0.5 text-[11px] font-medium text-[#0f766e]"
@@ -1221,7 +1191,7 @@ export function ResumeDiffExportStep({
                             : 'bg-[#faf9f6] text-[#57534e]'
                         }`}
                       >
-                        {diff.changed ? '已深度重构' : '未改动'}
+                        {project.source === 'added_by_name' ? '新增项目' : diff.changed ? '已重构' : '未改动'}
                       </span>
                     </div>
                     <span className="text-xs text-[#57534e]">
@@ -1649,7 +1619,7 @@ export function ResumeDiffExportStep({
                       <ArrowLeft className="h-3 w-3" />
                     </button>
                     <span className="font-medium">
-                      {layout.sectionTitles[sectionId] || SECTION_DEFAULT_LABELS[sectionId]}
+                      {layout.sectionTitles[sectionId] || DEFAULT_SECTION_TITLES[sectionId]}
                     </span>
                     {layout.columnMode === 'two_column' && (
                       <button
@@ -1695,6 +1665,7 @@ export function ResumeDiffExportStep({
         {viewMode === 'preview' && compareOriginalPdf && layout.preservedPdfAvailable && (
           <OriginalPdfReferencePane
             fileName={layout.sourceFileName}
+            sourceId={layout.sourceId}
             onMissingPdf={() => {
               setCompareOriginalPdf(false);
               onUpdateLayoutProfile({ preservedPdfAvailable: false });

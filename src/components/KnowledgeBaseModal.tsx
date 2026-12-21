@@ -50,7 +50,7 @@ import {
   type DiscoveredGithubRepo,
   type RepoFileCategory,
 } from '../services/frameworkDocsFetcher';
-import { CoachMarkdown } from './CoachMarkdown';
+import { CoachMarkdown } from './LazyCoachMarkdown';
 
 interface KnowledgeBaseModalProps {
   open: boolean;

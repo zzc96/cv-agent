@@ -56,6 +56,70 @@ describe('workspaceStore', () => {
     expect(state.projects.find((p) => p.id === 'proj_old')?.decision).toBe('drop');
   });
 
+  it('keeps pending and confirmed decisions across repeat audits', () => {
+    const demo = createDemoState();
+    const pending = demo.projects[2];
+    const reviewed = workspaceReducer(demo, {
+      type: 'APPLY_PROJECT_AUDITS',
+      audits: { [pending.id]: demo.projects[0].audit! },
+    });
+    expect(reviewed.projects[2].decision).toBe('pending');
+    for (const decision of ['keep', 'drop'] as const) {
+      const decided = workspaceReducer(reviewed, {
+        type: 'SET_PROJECT_DECISION', projectId: pending.id, decision,
+      });
+      const repeated = workspaceReducer(decided, {
+        type: 'APPLY_PROJECT_AUDITS', audits: { [pending.id]: pending.audit! },
+      });
+      expect(repeated.projects[2].decision).toBe(decision);
+    }
+  });
+
+  it('retains old questions with a stale indicator after edits and target changes', () => {
+    const demo = createDemoState();
+    const project = demo.projects[0];
+    const edited = workspaceReducer(demo, {
+      type: 'UPDATE_PROJECT_DRAFT', projectId: project.id,
+      draft: { ...project.optimizedDraft!, background: '新的项目背景' },
+    });
+    expect(edited.projects[0].interviewQAsStale).toBe(true);
+    expect(edited.projects[0].interviewQAs).toEqual(project.interviewQAs);
+    const refreshed = workspaceReducer(edited, {
+      type: 'SET_PROJECT_INTERVIEW_QAS', projectId: project.id, qas: project.interviewQAs,
+    });
+    expect(refreshed.projects[0].interviewQAsStale).toBe(false);
+    const other = { ...demo.jds[0], id: 'other' };
+    const saved = workspaceReducer(refreshed, { type: 'ADD_JD', jd: other, select: false });
+    expect(saved.tailoredDiff).toEqual(demo.tailoredDiff);
+    const selected = workspaceReducer(saved, { type: 'SELECT_JD', id: other.id });
+    expect(selected.tailoredDiff).toBeNull();
+    expect(selected.projects[0].audit).toBeNull();
+    expect(selected.projects[0].interviewQAsStale).toBe(true);
+    expect(selected.projects[2].decision).toBe('pending');
+  });
+
+  it('removes old coach threads when importing a resume with reused project IDs', () => {
+    const demo = createDemoState();
+    demo.coachThreads = { __overall__: [], [demo.projects[0].id]: [] };
+    const next = workspaceReducer(demo, {
+      type: 'SET_ORIGINAL_RESUME', resume: demo.originalResume!, projects: demo.projects,
+    });
+    expect(next.coachThreads).toEqual({});
+    expect(next.tailoredDiff).toBeNull();
+  });
+
+  it('does not attach a legacy template or an unrelated local model key to an imported backup', () => {
+    const local = createInitialState();
+    local.settings.apiKey = 'local-key';
+    const backup = createDemoState();
+    backup.layoutProfile.preservedDocxAvailable = true;
+    backup.settings.apiBaseUrl = 'https://other.example/v1';
+    const restored = workspaceReducer(local, { type: 'IMPORT_WORKSPACE', state: backup });
+    expect(restored.layoutProfile.preservedDocxAvailable).toBe(false);
+    expect(restored.settings.apiKey).toBe('');
+    expect(restored.tailoredDiff).toEqual(backup.tailoredDiff);
+  });
+
   it('auto-lints project drafts on UPDATE_PROJECT_DRAFT', () => {
     let state = createInitialState();
     state = workspaceReducer(state, {

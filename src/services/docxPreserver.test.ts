@@ -16,10 +16,18 @@ import {
   type PdfPageLike,
 } from './layoutExtractor';
 import {
+  extractResumeFromFile,
   cleanPdfLineBullets,
   extractPdfPageLines,
   parseResumeHeuristically,
 } from './resumeParser';
+
+import {
+  clearOriginalSourceFile,
+  loadOriginalSourceFile,
+  matchesSource,
+  saveOriginalSourceFile,
+} from './sourceFileStore';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
@@ -210,6 +218,41 @@ describe('layoutExtractor & docxPreserver', () => {
     expect(layout.sectionTitles.skills).toBe('核心技能');
     expect(layout.sectionTitles.education).toBe('教育经历');
     expect(layout.detectedNotes.length).toBeGreaterThan(0);
+  });
+
+  it('omits pending projects from DOCX and stops if a required exclusion cannot be matched', async () => {
+    const { buffer } = await buildSyntheticDocxBuffer();
+    const state = createInitialState();
+    state.projects = parseResumeHeuristically('项目经历\n校园图书借阅管理系统').projects;
+    const project = state.projects[0];
+    project.decision = 'pending';
+    const result = await exportPreservedDocx(buffer, state);
+    const zip = await JSZip.loadAsync(result.uint8Array);
+    const xml = await zip.file('word/document.xml')!.async('string');
+    expect(xml).not.toContain(project.name);
+    expect(xml).not.toContain('校园图书增删改查接口');
+    expect(xml).toContain('企业知识库问答助手');
+    expect(project.decision).toBe('pending');
+    project.name = '其他经历';
+    project.originalText = '';
+    await expect(exportPreservedDocx(buffer, state)).rejects.toThrow('无法定位');
+  });
+
+  it('stages a new file without replacing the current template and checks identity', async () => {
+    const { buffer } = await buildSyntheticDocxBuffer();
+    await saveOriginalSourceFile({
+      name: 'cv.docx', format: 'docx', mimeType: '', sourceId: 'first', buffer,
+    });
+    try {
+      const staged = await extractResumeFromFile(new File(['新简历'], 'cv.txt'));
+      expect(staged.rawText).toBe('新简历');
+      await expect(extractResumeFromFile(new File(['broken'], 'cv.docx'))).rejects.toThrow();
+      const stored = await loadOriginalSourceFile();
+      expect(matchesSource(stored, 'docx', 'cv.docx', 'first')).toBe(true);
+      expect(matchesSource(stored, 'docx', 'cv.docx', 'second')).toBe(false);
+    } finally {
+      await clearOriginalSourceFile();
+    }
   });
 
   it('patches DOCX in-place preserving word/styles.xml byte-for-byte while updating, dropping, and adding projects', async () => {

@@ -3,6 +3,7 @@ import {
   BUILTIN_FRAMEWORK_SKILLS,
   retrieveFrameworkSkillContext,
 } from '../domain/frameworkSkills';
+import { projectBody, selectResumeContent } from '../domain/resumeContent';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   AuditRecommendation,
@@ -100,7 +101,7 @@ function buildTrackGuardrails(track: TargetTrackId): string {
     '3. 用户未提供的量化数字（提升幅度、P99 耗时、QPS、样本量等）严禁编造，正文一律使用简短 [待核实] 占位，并把具体核对口径写入 metricsToVerify。',
     '4. 杜绝“负责开发”“参与优化”“取得了良好效果”等空泛动词，也禁止只列“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”等抽象口号串烧，必须落到具体框架内部机制、数据结构或算法策略。',
     '5. 技术栈必须写具体工程组件名（如 Qdrant/Milvus、BGE-M3、bge-reranker-v2-m3、LangGraph、vLLM、Redis），禁止写“向量数据库”“大模型”“RAG”“Agent”等宽泛统称。',
-    '6. 所有表述必须经得起一线大厂资深技术面试官 3 轮底层深挖。',
+    '6. 只有候选人提供的经历可作为事实。JD、知识库和示例仅供参考，缺少依据的技术选型、职责和上线结果用 [待核实] 标记，禁止当作已完成的工作。',
   ].join('\n');
 }
 
@@ -123,7 +124,7 @@ function formatResumeContext(resume: ResumeDoc | null): string {
   if (!resume) return '暂无完整原简历上下文。';
   return [
     `候选人：${resume.profile.name || '未填'} | 意向：${resume.profile.targetTitle || '未填'} | 经验：${resume.profile.yearsOfExperience || '未填'}`,
-    resume.profile.summary ? `原个人总结：${resume.profile.summary}` : '',
+    resume.profile.summary ? `个人总结：${resume.profile.summary}` : '',
     resume.skills.length ? `技能栈：${resume.skills.join('、')}` : '',
     resume.workExperiences.length
       ? `工作经历：\n${resume.workExperiences
@@ -352,6 +353,7 @@ export async function auditProjectsWithLlm(
     source: p.source,
     userHint: p.userHint,
     originalText: p.originalText.slice(0, 1500),
+    optimizedDraft: p.optimizedDraft,
   }));
 
   const messages: ChatMessage[] = [
@@ -694,6 +696,7 @@ export async function tailorSummaryAndSkillsWithLlm(
   params: {
     resume: ResumeDoc;
     keptProjects: ProjectItem[];
+    signal?: AbortSignal;
     track: TargetTrackId;
     jd: JobDescription | null;
   },
@@ -704,7 +707,7 @@ export async function tailorSummaryAndSkillsWithLlm(
     techStack: p.optimizedDraft?.techStack ?? [],
     summary: p.optimizedDraft
       ? `${p.optimizedDraft.background}\n${p.optimizedDraft.architecture}`
-      : p.originalText.slice(0, 600),
+      : projectBody(p).slice(0, 600),
   }));
   const jdFrameworks = detectMentionedFrameworks(params.jd);
 
@@ -745,7 +748,7 @@ export async function tailorSummaryAndSkillsWithLlm(
     messages,
     isRawTailoredSummary,
     '个人总结与技能定制',
-    { temperature: 0.3 },
+    { temperature: 0.3, signal: params.signal },
   );
 
   return {
@@ -755,6 +758,14 @@ export async function tailorSummaryAndSkillsWithLlm(
     updatedSkills: asStringArray(parsed.updatedSkills),
     changeNotes: asStringArray(parsed.changeNotes),
   };
+}
+
+const INTERVIEW_FACTS = '以当前简历为准。待核实、待确认和 metricsToVerify 中的内容只用于追问验证方法。缺失的职责、技术和指标先向候选人核实，禁止写成已完成的工作。';
+
+function formatInterviewProject(project: ProjectItem): string {
+  const header = [project.name, project.companyOrContext, project.role, project.period].filter(Boolean);
+  const detail = project.optimizedDraft ? JSON.stringify(project.optimizedDraft) : projectBody(project);
+  return [header.join(' | '), detail || '仅有项目名称或基本信息，先询问实际职责与做法。'].join('\n');
 }
 
 interface RawInterviewQAsPayload {
@@ -772,6 +783,7 @@ export async function generateInterviewQAsWithLlm(
     track: TargetTrackId;
     jd: JobDescription | null;
     count?: number;
+    signal?: AbortSignal;
     skillContext?: FrameworkSkillContextInput;
   },
 ): Promise<InterviewQA[]> {
@@ -783,10 +795,6 @@ export async function generateInterviewQAsWithLlm(
     params.jd,
     params.project,
   );
-
-  const projectDetail = params.project.optimizedDraft
-    ? JSON.stringify(params.project.optimizedDraft, null, 2)
-    : params.project.originalText || params.project.userHint;
 
   const messages: ChatMessage[] = [
     {
@@ -804,6 +812,7 @@ export async function generateInterviewQAsWithLlm(
         '- engineering_production（线上稳定性、延迟/成本、降级与工程落地）',
         '- evaluation_badcase（评测口径、指标归因与典型 Badcase 排查）',
         '- algorithm_internals（核心算法/模型/检索/编排原理与源码级细节）',
+        INTERVIEW_FACTS,
         '出题与作答硬要求：',
         '1. 问题必须紧扣该项目实际用到的具体框架、源码公式/权重、数据结构、召回/重排/微调策略或边界条件，拒绝泛泛的八股文式提问。',
         '2. spokenAnswer 必须是自然、第一人称、面试现场 1.5-2 分钟就能讲清楚的中文口语示范，既讲清底层原理与真实取舍，又避免照念书面黑话。',
@@ -827,11 +836,8 @@ export async function generateInterviewQAsWithLlm(
     {
       role: 'user',
       content: [
-        `项目名称：${params.project.name}`,
-        params.project.role ? `角色：${params.project.role}` : '',
         formatJdContext(params.jd),
-        '',
-        `项目详细内容：\n${projectDetail}`,
+        `项目详细内容：\n${formatInterviewProject(params.project)}`,
       ]
         .filter(Boolean)
         .join('\n'),
@@ -843,17 +849,20 @@ export async function generateInterviewQAsWithLlm(
     messages,
     isRawInterviewQAsPayload,
     '项目面试深挖题生成',
-    { temperature: 0.4 },
+    { temperature: 0.4, signal: params.signal },
   );
 
-  const fallbackCategories: InterviewCategory[] = [
-    'architecture_tradeoff',
-    'engineering_production',
-    'evaluation_badcase',
-    'algorithm_internals',
-  ];
+  const fallbackCategories = [...VALID_INTERVIEW_CATEGORIES];
+  const seen = new Set<string>();
+  const valid = parsed.qas.filter(isRecord).filter((item) => {
+    const key = asString(item.question).replace(/\s+/g, '').toLowerCase();
+    if (!key || seen.has(key) || !asString(item.spokenAnswer)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (!valid.length) throw new Error('模型未返回有效的面试问答，请重试。原题库已保留。');
 
-  return parsed.qas.filter(isRecord).map((item, idx) => {
+  return valid.slice(0, count).map((item, idx) => {
     const rawCat = asString(item.category);
     const category: InterviewCategory = VALID_INTERVIEW_CATEGORIES.has(rawCat as InterviewCategory)
       ? (rawCat as InterviewCategory)
@@ -876,6 +885,8 @@ export async function askInterviewCoachWithLlm(
   settings: LlmSettings,
   params: {
     project: ProjectItem | null;
+    projects?: ProjectItem[];
+    tailoredDiff?: TailoredSummaryDiff | null;
     track: TargetTrackId;
     resume: ResumeDoc | null;
     jd: JobDescription | null;
@@ -895,14 +906,26 @@ export async function askInterviewCoachWithLlm(
     params.project,
     params.userMessage,
   );
+  const { summary, skills, keptProjects } = selectResumeContent({
+    originalResume: params.resume,
+    tailoredDiff: params.tailoredDiff ?? null,
+    projects: params.projects ?? [],
+  });
+  const resume = params.resume && {
+    ...params.resume,
+    profile: { ...params.resume.profile, summary },
+    skills,
+  };
   const projectBlock = params.project
-    ? [
-        `当前聚焦项目：${params.project.name}（${params.project.role || '核心研发'}）`,
-        params.project.optimizedDraft
-          ? JSON.stringify(params.project.optimizedDraft, null, 2)
-          : params.project.originalText || params.project.userHint,
-      ].join('\n')
-    : '当前未锁定单个项目，请结合候选人整体简历与目标岗位回答。';
+    ? `当前聚焦项目：${formatInterviewProject(params.project)}`
+    : [
+        '请结合整份简历与目标岗位回答。',
+        ...keptProjects.map(formatInterviewProject),
+        ...(resume?.education ?? []).map((e) =>
+          [e.school, e.major, e.degree, e.period, e.highlights].filter(Boolean).join(' | '),
+        ),
+        resume?.extraNotes,
+      ].filter(Boolean).join('\n\n');
 
   const rolePrompt =
     params.mode === 'explain'
@@ -921,13 +944,14 @@ export async function askInterviewCoachWithLlm(
 
   const systemContent = [
     rolePrompt,
+    INTERVIEW_FACTS,
     '',
     buildTrackGuardrails(params.track),
     '',
     depthGuidance.promptBlock,
     ...(skillPromptBlock ? ['', skillPromptBlock] : []),
     '',
-    formatResumeContext(params.resume),
+    formatResumeContext(resume),
     '',
     formatJdContext(params.jd),
     '',

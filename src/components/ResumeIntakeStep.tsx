@@ -24,7 +24,8 @@ import type {
 } from '../domain/types';
 import { parseResumeWithLlm } from '../services/agentWorkflows';
 import { extractLayoutFromText } from '../services/layoutExtractor';
-import { extractResumeFromFile, parseResumeHeuristically } from '../services/resumeParser';
+import { extractResumeFromFile, parseResumeHeuristically, type ExtractedResume } from '../services/resumeParser';
+import { clearOriginalSourceFile, saveOriginalSourceFile } from '../services/sourceFileStore';
 
 interface ResumeIntakeStepProps {
   resume: ResumeDoc | null;
@@ -36,7 +37,6 @@ interface ResumeIntakeStepProps {
     projects: ProjectItem[],
     layoutProfile?: ResumeLayoutProfile,
   ) => void;
-  onSetLayoutProfile: (layoutProfile: ResumeLayoutProfile) => void;
   onUpdateProfile: (patch: Partial<ResumeDoc['profile']>) => void;
   onUpdateResumeDoc: (patch: Partial<Omit<ResumeDoc, 'profile'>>) => void;
   onLoadDemo: () => void;
@@ -59,7 +59,6 @@ export function ResumeIntakeStep({
   layoutProfile,
   settings,
   onSetResume,
-  onSetLayoutProfile,
   onUpdateProfile,
   onUpdateResumeDoc,
   onLoadDemo,
@@ -68,7 +67,7 @@ export function ResumeIntakeStep({
   onNotify,
 }: ResumeIntakeStepProps) {
   const [rawText, setRawText] = useState(resume?.rawText ?? '');
-  const [extractedLayout, setExtractedLayout] = useState<ResumeLayoutProfile | null>(null);
+  const [pendingFile, setPendingFile] = useState<ExtractedResume | null>(null);
   const [showRawEditor, setShowRawEditor] = useState(!resume);
   const [dragging, setDragging] = useState(false);
   const [extractingFile, setExtractingFile] = useState(false);
@@ -76,57 +75,30 @@ export function ResumeIntakeStep({
   const [newSkill, setNewSkill] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const mounted = useRef(false);
   useEffect(() => {
-    setRawText(resume?.rawText ?? '');
-  }, [resume?.rawText]);
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  useEffect(() => {
-    if (layoutProfile.sourceFormat === 'unknown') {
-      setExtractedLayout(null);
-    }
-  }, [layoutProfile.sourceFormat]);
-
-  const activeDisplayLayout = extractedLayout ?? layoutProfile;
-
-  function resolveLayoutForParse(): ResumeLayoutProfile {
-    if (extractedLayout) {
-      return extractedLayout;
-    }
-    if (layoutProfile.sourceFormat === 'docx' || layoutProfile.sourceFormat === 'pdf') {
-      return layoutProfile;
-    }
-    return extractLayoutFromText(rawText, { format: 'text' });
-  }
+  const sameSource = rawText.trim() === resume?.rawText.trim();
+  const activeDisplayLayout = pendingFile?.layoutProfile ?? layoutProfile;
+  const busy = extractingFile || parsingLlm;
 
   async function processFile(file: File) {
+    if (busy) return;
     setExtractingFile(true);
     try {
       const extracted = await extractResumeFromFile(file);
+      if (!mounted.current) return;
       if (!extracted.rawText.trim()) {
         onNotify('未能从该文件中提取到文本内容，请尝试复制粘贴简历原文。', 'error');
         return;
       }
       setRawText(extracted.rawText);
-      setExtractedLayout(extracted.layoutProfile);
-      onSetLayoutProfile(extracted.layoutProfile);
+      setPendingFile(extracted);
       setShowRawEditor(true);
-
-      if (extracted.layoutProfile.sourceFormat === 'docx') {
-        onNotify(
-          `已提取「${file.name}」（${extracted.rawText.length} 字符）并保留原 Word 排版模板，导出时可直接原样生成 .docx。`,
-          'success',
-        );
-      } else if (extracted.layoutProfile.sourceFormat === 'pdf') {
-        onNotify(
-          `已提取「${file.name}」（${extracted.rawText.length} 字符）文本与原版式特征，导出时将按原版式还原 A4 排版。`,
-          'success',
-        );
-      } else {
-        onNotify(
-          `已提取「${file.name}」（${extracted.rawText.length} 字符）并识别原模块顺序与列表符号，请选择离线解析或 AI 精细解析。`,
-          'success',
-        );
-      }
+      onNotify(`已提取「${file.name}」，共 ${extracted.rawText.length} 字符。选择解析方式后应用。`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '文件解析失败。', 'error');
     } finally {
@@ -151,42 +123,33 @@ export function ResumeIntakeStep({
     }
   }
 
-  function handleHeuristicParse() {
-    if (!rawText.trim()) {
-      onNotify('请先上传简历文件或粘贴简历原文。', 'error');
-      return;
-    }
-    const parsed = parseResumeHeuristically(rawText);
-    const activeLayout = resolveLayoutForParse();
-    onSetResume(parsed.resume, parsed.projects, activeLayout);
-    setShowRawEditor(false);
-    onNotify(
-      `离线解析完成：识别到 ${parsed.projects.length} 个项目、${parsed.resume.skills.length} 项技能。`,
-      'success',
-    );
-  }
-
-  async function handleLlmParse() {
-    if (!rawText.trim()) {
-      onNotify('请先上传简历文件或粘贴简历原文。', 'error');
-      return;
-    }
-    setParsingLlm(true);
+  async function handleParse(withAi: boolean) {
+    if (busy || !rawText.trim()) return;
+    if ((resume || projects.length) && !window.confirm('重新解析会替换简历、项目草稿、题库和面试对话。继续吗？')) return;
+    setParsingLlm(withAi);
     try {
-      const parsed = await parseResumeWithLlm(settings, rawText);
-      const activeLayout = resolveLayoutForParse();
-      onSetResume(parsed.resume, parsed.projects, activeLayout);
-      setShowRawEditor(false);
-      onNotify(
-        `AI 精细解析完成：识别到 ${parsed.projects.length} 个项目、${parsed.resume.workExperiences.length} 段工作经历。`,
-        'success',
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'AI 解析失败。';
-      onNotify(message, 'error');
-      if (message.includes('API Key') || message.includes('模型设置')) {
-        onOpenSettings();
+      const parsed = withAi ? await parseResumeWithLlm(settings, rawText) : parseResumeHeuristically(rawText);
+      if (!mounted.current) return;
+      const layout = pendingFile
+        ? { ...pendingFile.layoutProfile }
+        : sameSource ? layoutProfile : extractLayoutFromText(rawText);
+      if (pendingFile?.source) {
+        const sourceId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+        layout.sourceId = sourceId;
+        void saveOriginalSourceFile({ ...pendingFile.source, sourceId });
+      } else if (!sameSource || pendingFile) {
+        void clearOriginalSourceFile();
       }
+      onSetResume(parsed.resume, parsed.projects, layout);
+      setPendingFile(null);
+      setRawText(parsed.resume.rawText);
+      setShowRawEditor(false);
+      onNotify(`解析完成，识别到 ${parsed.projects.length} 个项目和 ${parsed.resume.skills.length} 项技能。`, 'success');
+    } catch (err) {
+      if (!mounted.current) return;
+      const message = err instanceof Error ? err.message : '简历解析失败。';
+      onNotify(message, 'error');
+      if (message.includes('API Key') || message.includes('模型设置')) onOpenSettings();
     } finally {
       setParsingLlm(false);
     }
@@ -305,7 +268,7 @@ export function ResumeIntakeStep({
         )}
 
         <p className="mt-2 border-t border-[#e5e5e0]/80 pt-2 text-[11px] leading-relaxed text-[#57534e]">
-          {activeDisplayLayout.sourceFormat === 'docx'
+          {pendingFile ? '文件待解析。解析完成后会将此版式应用到简历。' : activeDisplayLayout.sourceFormat === 'docx'
             ? activeDisplayLayout.preservedDocxAvailable
               ? '导出保真：已缓存原始 .docx 模板，第 4 步支持直接执行 XML 原地补丁导出 .docx，完整保留原字体、页边距、表格与配图。'
               : '提示：浏览器中的原始 .docx 模板缓存已失效，如需无损导出原排版 Word，请重新上传原 .docx 文件。'
@@ -409,7 +372,7 @@ export function ResumeIntakeStep({
               </p>
               <button
                 type="button"
-                disabled={extractingFile}
+                disabled={busy}
                 onClick={() => fileInputRef.current?.click()}
                 className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-[#e5e5e0] bg-white px-3.5 py-1.5 text-xs font-medium text-[#171717] hover:bg-[#faf9f6] disabled:opacity-60"
               >
@@ -429,7 +392,7 @@ export function ResumeIntakeStep({
               />
             </div>
 
-            {activeDisplayLayout.sourceFormat !== 'unknown' && renderLayoutInfoCard()}
+            {(pendingFile || sameSource) && activeDisplayLayout.sourceFormat !== 'unknown' && renderLayoutInfoCard()}
 
             {/* Raw Textarea */}
             <div>
@@ -445,7 +408,15 @@ export function ResumeIntakeStep({
                 id="resume-raw-text"
                 rows={10}
                 value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
+                disabled={busy}
+                onChange={(e) => {
+                  setRawText(e.target.value);
+                  if (!e.target.value.trim()) setPendingFile(null);
+                }}
+                onPaste={(e) => {
+                  const input = e.currentTarget;
+                  if (input.selectionStart === 0 && input.selectionEnd === rawText.length) setPendingFile(null);
+                }}
                 placeholder="在此粘贴你的简历全文（支持 Markdown 或纯文本格式），或通过上方按钮导入 PDF / DOCX..."
                 className="w-full rounded-lg border border-[#e5e5e0] bg-white p-3 font-mono text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
               />
@@ -456,8 +427,8 @@ export function ResumeIntakeStep({
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={handleHeuristicParse}
-                  disabled={!rawText.trim() || parsingLlm}
+                  onClick={() => void handleParse(false)}
+                  disabled={!rawText.trim() || busy}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-white px-4 py-2 text-xs font-medium text-[#171717] transition-colors hover:bg-[#faf9f6] disabled:opacity-50"
                 >
                   <FileText className="h-3.5 w-3.5 text-[#57534e]" />
@@ -466,8 +437,8 @@ export function ResumeIntakeStep({
 
                 <button
                   type="button"
-                  onClick={handleLlmParse}
-                  disabled={!rawText.trim() || parsingLlm}
+                  onClick={() => void handleParse(true)}
+                  disabled={!rawText.trim() || busy}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#115e59] disabled:opacity-50"
                 >
                   {parsingLlm ? (

@@ -1,5 +1,6 @@
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
+import { projectBody, selectResumeContent } from '../domain/resumeContent';
 import type {
   ProjectItem,
   ProjectStructuredDraft,
@@ -471,7 +472,7 @@ export async function exportPreservedDocx(
   }
 
   // 1. Patch Summary section
-  const updatedSummary = state.tailoredDiff?.updatedSummary?.trim() ?? '';
+  const { summary: updatedSummary, skills: updatedSkills, keptProjects } = selectResumeContent(state);
   const summarySection = sections.get('summary');
   if (updatedSummary && summarySection) {
     const bodyPs = trimTrailingBlankParagraphs(summarySection.bodyPs);
@@ -504,7 +505,6 @@ export async function exportPreservedDocx(
   }
 
   // 2. Patch Skills section
-  const updatedSkills = (state.tailoredDiff?.updatedSkills ?? []).map((s) => s.trim()).filter(Boolean);
   const skillsSection = sections.get('skills');
   if (updatedSkills.length > 0 && skillsSection) {
     const bodyPs = trimTrailingBlankParagraphs(skillsSection.bodyPs);
@@ -545,6 +545,8 @@ export async function exportPreservedDocx(
   }
 
   // 3. Patch Projects section
+  const originalProjects = state.projects.filter((project) => project.source === 'original');
+  const excluded = new Set(originalProjects.filter((project) => project.decision !== 'keep'));
   const projectsSection = sections.get('projects');
   if (!projectsSection) {
     if (state.projects.length > 0) {
@@ -574,7 +576,7 @@ export async function exportPreservedDocx(
         BULLET_TEXT_PREFIX_REGEX.test(text) || DETAIL_LABEL_REGEX.test(text) || hasListNumbering(p);
 
       if (!isBulletOrLabel) {
-        const directMatch = findBestProjectMatch(text, state.projects, usedProjectIds);
+        const directMatch = findBestProjectMatch(text, originalProjects, usedProjectIds);
         if (directMatch) {
           usedProjectIds.add(directMatch.project.id);
           headerIndices.push({ index: i, matchedProject: directMatch.project });
@@ -601,7 +603,7 @@ export async function exportPreservedDocx(
       let matchedProject = headerIndices[b].matchedProject;
       if (!matchedProject) {
         const headerText = getParagraphText(slice[0]);
-        const secondary = findBestProjectMatch(headerText, state.projects, usedProjectIds);
+        const secondary = findBestProjectMatch(headerText, originalProjects, usedProjectIds);
         if (secondary) {
           matchedProject = secondary.project;
           usedProjectIds.add(secondary.project.id);
@@ -631,7 +633,8 @@ export async function exportPreservedDocx(
       if (!project) continue;
       matchedProjectIds.add(project.id);
 
-      if (project.decision === 'drop') {
+      if (project.decision !== 'keep') {
+        excluded.delete(project);
         for (const p of block.allPs) {
           removeParagraphSafely(doc, p);
         }
@@ -639,7 +642,7 @@ export async function exportPreservedDocx(
         continue;
       }
 
-      if (project.decision === 'keep' && project.optimizedDraft) {
+      if (project.optimizedDraft) {
         const blockBodyTemplate =
           block.allPs.slice(1).find((p) => Boolean(getParagraphText(p))) ?? bodyTemplateP;
 
@@ -683,9 +686,7 @@ export async function exportPreservedDocx(
     }
 
     // Insert newly added (or unmatched) kept projects right before insertionAnchor
-    const addedKeptProjects = state.projects.filter(
-      (project) => project.decision === 'keep' && !matchedProjectIds.has(project.id),
-    );
+    const addedKeptProjects = keptProjects.filter((project) => !matchedProjectIds.has(project.id));
 
     if (addedKeptProjects.length > 0 && insertionAnchor.parentNode) {
       const insertParent = insertionAnchor.parentNode;
@@ -706,8 +707,7 @@ export async function exportPreservedDocx(
             insertParent.insertBefore(dp, insertionAnchor);
           }
         } else {
-          const fallbackText = project.originalText.trim() || project.userHint.trim();
-          const lines = fallbackText
+          const lines = projectBody(project)
             .split('\n')
             .map((l) => l.trim())
             .filter(Boolean);
@@ -734,6 +734,11 @@ export async function exportPreservedDocx(
     ) {
       report.patchedSections.push('projects');
     }
+  }
+
+  if (excluded.size) {
+    const names = [...excluded].map((project) => project.name).join('、');
+    throw new Error(`原 Word 中无法定位需排除的项目「${names}」。请核对原项目名称，或改用 PDF / Markdown 导出。`);
   }
 
   let serializedXml = new XMLSerializer().serializeToString(doc);

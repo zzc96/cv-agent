@@ -1,5 +1,4 @@
 import { DOMParser } from '@xmldom/xmldom';
-import JSZip from 'jszip';
 import {
   DEFAULT_SECTION_ORDER,
   DEFAULT_SECTION_TITLES,
@@ -588,6 +587,7 @@ export async function extractLayoutFromDocxBuffer(
   const textFallback = extractLayoutFromText(rawText, { format: 'docx', fileName });
 
   try {
+    const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(buffer);
     const docXmlFile = zip.file('word/document.xml');
     if (!docXmlFile) {

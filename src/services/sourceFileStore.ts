@@ -2,6 +2,7 @@ import type { ResumeSourceFormat } from '../domain/types';
 
 export interface StoredSourceFile {
   name: string;
+  sourceId?: string;
   mimeType: string;
   format: ResumeSourceFormat;
   buffer: ArrayBuffer;
@@ -12,7 +13,16 @@ const DB_NAME = 'cv_agent_source_files_v1';
 const STORE_NAME = 'files';
 const ORIGINAL_RESUME_KEY = 'original_resume_binary';
 
-let memoryFallback: StoredSourceFile | null = null;
+let memoryFallback: StoredSourceFile | null | undefined;
+
+export function matchesSource(
+  file: StoredSourceFile | null,
+  format: ResumeSourceFormat,
+  name: string,
+  sourceId?: string,
+): file is StoredSourceFile {
+  return Boolean(file && file.format === format && file.name === name && file.sourceId === sourceId);
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -57,6 +67,7 @@ export async function saveOriginalSourceFile(
 }
 
 export async function loadOriginalSourceFile(): Promise<StoredSourceFile | null> {
+  if (memoryFallback === null) return null;
   if (memoryFallback) {
     return {
       ...memoryFallback,
@@ -72,6 +83,7 @@ export async function loadOriginalSourceFile(): Promise<StoredSourceFile | null>
       req.onerror = () => reject(req.error ?? new Error('Failed to read file from IndexedDB'));
     });
     db.close();
+    if (memoryFallback !== undefined) return loadOriginalSourceFile();
     if (record && record.buffer instanceof ArrayBuffer) {
       memoryFallback = record;
       return {

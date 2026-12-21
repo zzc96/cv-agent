@@ -151,6 +151,8 @@ export interface ProjectItem {
   optimizedDraft: ProjectStructuredDraft | null;
   realismFindings: RealismFinding[];
   interviewQAs: InterviewQA[];
+  interviewQAsStale?: boolean;
+  decisionConfirmed?: boolean;
 }
 
 export type CoachMode = 'explain' | 'mock_interview';
@@ -195,6 +197,7 @@ export type LayoutProjectStyle = 'labeled' | 'bullets';
 export interface ResumeLayoutProfile {
   sourceFormat: ResumeSourceFormat;
   sourceFileName: string;
+  sourceId?: string;
   sectionOrder: ResumeSectionId[];
   sectionTitles: Record<ResumeSectionId, string>;
   columnMode: LayoutColumnMode;

@@ -15,9 +15,10 @@ import {
   Swords,
   Trash2,
 } from 'lucide-react';
-import { CoachMarkdown } from './CoachMarkdown';
+import { CoachMarkdown } from './LazyCoachMarkdown';
 import { detectMentionedFrameworks } from '../domain/depthRubric';
 import { retrieveFrameworkSkillContext } from '../domain/frameworkSkills';
+import { needsVerification } from '../domain/resumeContent';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   CoachMessage,
@@ -28,6 +29,7 @@ import type {
   LlmSettings,
   ProjectItem,
   ResumeDoc,
+  TailoredSummaryDiff,
   TargetTrackId,
 } from '../domain/types';
 import {
@@ -41,6 +43,7 @@ interface InterviewCoachStepProps {
   selectedProjectId: string | null;
   onSelectProject: (id: string | null) => void;
   resume: ResumeDoc | null;
+  tailoredDiff: TailoredSummaryDiff | null;
   activeJd: JobDescription | null;
   targetTrack: TargetTrackId;
   settings: LlmSettings;
@@ -79,6 +82,12 @@ const CATEGORY_META: Record<
   },
 };
 
+const OVERALL_PROMPTS = [
+  '结合简历和目标岗位，帮我准备 1 分钟自我介绍',
+  '哪些岗位要求缺少项目证据？请逐项指出',
+  '从我的简历中选一个项目，开始模拟追问',
+];
+
 const QUICK_PROMPTS = [
   '用大白话讲透这个方案的核心原理',
   '帮我改写成 2 分钟口述版',
@@ -91,6 +100,7 @@ export function InterviewCoachStep({
   selectedProjectId,
   onSelectProject,
   resume,
+  tailoredDiff,
   activeJd,
   targetTrack,
   settings,
@@ -112,7 +122,8 @@ export function InterviewCoachStep({
   const [streamingContent, setStreamingContent] = useState('');
   const [streamingThreadKey, setStreamingThreadKey] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatRef = useRef<HTMLDivElement | null>(null);
+  const qaRequest = useRef<AbortController | null>(null);
 
   const keptProjects = projects.filter((p) => p.decision === 'keep');
   const activeProject =
@@ -153,34 +164,30 @@ export function InterviewCoachStep({
   }, [activeJd]);
 
   const quickPrompts = useMemo(() => {
-    if (!activeProject?.optimizedDraft) return QUICK_PROMPTS;
+    if (!activeProject) return OVERALL_PROMPTS;
     const extra: string[] = [];
     const draft = activeProject.optimizedDraft;
-    const hasVerifyPlaceholder = [
-      draft.background,
-      draft.architecture,
-      ...draft.challenges,
-      ...draft.outcomes,
-    ].some((text) => /[\[【]\s*待(?:核实|确认)/.test(text));
-    if (draft.techStack.length > 0) {
+    if (draft && draft.techStack.length > 0) {
       const topStack = draft.techStack.slice(0, 3).join(' / ');
       extra.push(`讲透本项目里 ${topStack} 的底层原理与常见深挖题`);
     }
-    if (hasVerifyPlaceholder || draft.metricsToVerify.length > 0) {
+    if (needsVerification(activeProject)) {
       extra.push('帮我梳理本项目 [待核实] 指标的合理评测口径与回答话术');
     }
     return [...extra, ...QUICK_PROMPTS];
   }, [activeProject]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: streamingContent ? 'auto' : 'smooth' });
-  }, [messages.length, sendingChat, streamingContent]);
+    const chat = chatRef.current;
+    if (chat) chat.scrollTop = chat.scrollHeight;
+  }, [threadKey, messages.length, streamingContent]);
 
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      qaRequest.current?.abort();
     };
-  }, []);
+  }, [targetTrack, activeJd]);
 
   const filteredQas = activeProject
     ? activeProject.interviewQAs.filter(
@@ -194,6 +201,8 @@ export function InterviewCoachStep({
 
   async function handleGenerateQAs() {
     if (!activeProject) return;
+    const request = new AbortController();
+    qaRequest.current = request;
     setGeneratingQas(true);
     try {
       const qas = await generateInterviewQAsWithLlm(settings, {
@@ -201,16 +210,21 @@ export function InterviewCoachStep({
         track: targetTrack,
         jd: activeJd,
         count: 5,
+        signal: request.signal,
         skillContext,
       });
+      if (request.signal.aborted) return;
       onSetProjectQAs(activeProject.id, qas);
+      setCategoryFilter('all');
       if (qas[0]) {
         setExpandedQaIds({ [qas[0].id]: true });
       }
       onNotify(`已为「${activeProject.name}」生成 ${qas.length} 道高频深挖面试题。`, 'success');
     } catch (err) {
+      if (request.signal.aborted) return;
       onNotify(err instanceof Error ? err.message : '生成面试题失败。', 'error');
     } finally {
+      qaRequest.current = null;
       setGeneratingQas(false);
     }
   }
@@ -251,6 +265,8 @@ export function InterviewCoachStep({
         project: activeProject,
         track: targetTrack,
         resume,
+        projects,
+        tailoredDiff,
         jd: activeJd,
         mode: effectiveMode,
         history: historySnapshot,
@@ -269,7 +285,7 @@ export function InterviewCoachStep({
           }
         },
       });
-      if (reply.trim()) {
+      if (!controller.signal.aborted && reply.trim()) {
         const assistantMsg: CoachMessage = {
           id: `msg_a_${Date.now().toString(36)}`,
           role: 'assistant',
@@ -280,7 +296,7 @@ export function InterviewCoachStep({
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : '发送私教问题失败。';
-      if (!message.includes('已取消')) {
+      if (!controller.signal.aborted) {
         onNotify(message, 'error');
       }
     } finally {
@@ -315,6 +331,7 @@ export function InterviewCoachStep({
           <div className="space-y-1.5">
             <button
               type="button"
+              disabled={generatingQas}
               onClick={() => onSelectProject(null)}
               className={`flex w-full items-center justify-between rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition-colors ${
                 activeProject === null
@@ -332,6 +349,7 @@ export function InterviewCoachStep({
                 <button
                   key={project.id}
                   type="button"
+                  disabled={generatingQas}
                   onClick={() => {
                     onSelectProject(project.id);
                     setCategoryFilter('all');
@@ -383,6 +401,12 @@ export function InterviewCoachStep({
                   <span>{generatingQas ? '正在生成深挖题...' : 'AI 生成专业面试题 (5道)'}</span>
                 </button>
               </div>
+
+              {activeProject.interviewQAsStale && (
+                <p className="rounded-lg bg-[#fffbeb] px-3 py-2 text-xs text-[#b45309]">
+                  项目内容或目标岗位已更新。以下题目基于旧版本，可重新生成。
+                </p>
+              )}
 
               {/* Category Filter Pills */}
               <div className="flex flex-wrap gap-1.5">
@@ -586,7 +610,7 @@ export function InterviewCoachStep({
                   整份简历综合备考（{trackSpec.label}）
                 </h2>
                 <p className="mt-0.5 text-xs text-[#57534e]">
-                  点击下方高频考察主题可直接发给右侧私教拆解或开启模拟拷打
+                  结合当前摘要、技能和 {keptProjects.length} 个保留项目练习面试。
                 </p>
               </div>
 
@@ -654,7 +678,10 @@ export function InterviewCoachStep({
             {messages.length > 0 && (
               <button
                 type="button"
-                onClick={() => onClearCoachThread(threadKey)}
+                onClick={() => {
+                  if (streamingThreadKey === threadKey) handleStopStreaming();
+                  onClearCoachThread(threadKey);
+                }}
                 className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#57534e] hover:bg-[#faf9f6] hover:text-[#be123c]"
                 title="清空当前对话记录"
               >
@@ -727,7 +754,7 @@ export function InterviewCoachStep({
         </div>
 
         {/* Scrollable Chat Thread */}
-        <div className="flex-1 space-y-3 overflow-y-auto bg-[#faf9f6]/60 p-4">
+        <div ref={chatRef} className="flex-1 space-y-3 overflow-y-auto bg-[#faf9f6]/60 p-4">
           {messages.length === 0 && (
             <div className="space-y-3 rounded-lg border border-dashed border-[#d6d3cd] bg-white p-4">
               <p className="text-xs leading-relaxed text-[#57534e]">
@@ -735,24 +762,6 @@ export function InterviewCoachStep({
                   ? '对项目里的架构原理、评测指标口径或口述方式有疑问？直接提问，私教会结合你的简历和目标岗位讲透。'
                   : '已切换为严格面试官模式：我将结合当前项目每次只追问 1 个尖锐问题，并对你的作答做直白点评。'}
               </p>
-              <div className="flex flex-wrap gap-1.5">
-                {quickPrompts.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    disabled={sendingChat}
-                    onClick={() =>
-                      void sendCoachPrompt(
-                        chip,
-                        chip.includes('模拟追问') ? 'mock_interview' : undefined,
-                      )
-                    }
-                    className="rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-2.5 py-1 text-left text-[11px] text-[#171717] hover:border-[#0f766e] hover:text-[#0f766e]"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
             </div>
           )}
 
@@ -797,31 +806,26 @@ export function InterviewCoachStep({
               )}
             </div>
           )}
-          <div ref={chatEndRef} />
         </div>
 
         {/* Quick Chips Strip when conversation active + Input */}
         <div className="space-y-2 border-t border-[#e5e5e0] bg-white p-3">
-          {messages.length > 0 && (
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-              {quickPrompts.map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  disabled={sendingChat}
-                  onClick={() =>
-                    void sendCoachPrompt(
-                      chip,
-                      chip.includes('模拟追问') ? 'mock_interview' : undefined,
-                    )
-                  }
-                  className="shrink-0 rounded border border-[#e5e5e0] bg-[#faf9f6] px-2 py-0.5 text-[10px] text-[#57534e] hover:border-[#0f766e] hover:text-[#0f766e]"
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            {quickPrompts.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={sendingChat}
+                onClick={() => void sendCoachPrompt(
+                  chip,
+                  chip.includes('模拟追问') ? 'mock_interview' : 'explain',
+                )}
+                className="shrink-0 rounded border border-[#e5e5e0] bg-[#faf9f6] px-2 py-1 text-[11px] text-[#57534e] hover:border-[#0f766e] hover:text-[#0f766e]"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
 
           <div className="flex items-end gap-2">
             <textarea

@@ -1,3 +1,5 @@
+import { needsVerification } from '../domain/resumeContent';
+import { parseResumeHeuristically } from './resumeParser';
 import { describe, expect, it } from 'vitest';
 import { createDemoState, workspaceReducer } from '../state/workspaceStore';
 import {
@@ -41,6 +43,40 @@ describe('exportResume', () => {
 
     const diffUntouched = buildProjectDiffSummary(untouched!);
     expect(diffUntouched.changed).toBe(false);
+  });
+
+  it('renders offline titles once, preserving real content that starts with the title', () => {
+    const state = createDemoState();
+    state.projects = parseResumeHeuristically('林一\n项目经历\n1. 检索优化 | 2023-2024\n检索优化 采用双路召回。').projects;
+    expect(state.projects).toHaveLength(1);
+    const md = renderResumeMarkdown(state);
+    expect(md.match(/2023-2024/g)).toHaveLength(1);
+    expect(md).toContain('检索优化 采用双路召回。');
+  });
+
+  it('keeps private writing instructions out of a name-only project and its diff', () => {
+    const next = workspaceReducer(createDemoState(), {
+      type: 'ADD_PROJECT_BY_NAME', name: '检索测试', userHint: '内部改写提示',
+    });
+    const md = renderResumeMarkdown(next);
+    expect(md).toContain('检索测试');
+    expect(md).not.toContain('内部改写提示');
+    expect(buildProjectDiffSummary(next.projects.at(-1)!)).toMatchObject({ after: '', changed: true });
+  });
+
+  it('checks unstructured text and nonempty verification notes without publishing notes', () => {
+    const demo = createDemoState();
+    const project = demo.projects[1];
+    project.originalText = '覆盖范围【待确认】';
+    expect(needsVerification(project)).toBe(true);
+    project.optimizedDraft = {
+      background: '线上检索', architecture: '', challenges: [], outcomes: [], techStack: [],
+      metricsToVerify: ['  '],
+    };
+    expect(needsVerification(project)).toBe(false);
+    project.optimizedDraft.metricsToVerify = ['核对离线测试样本'];
+    expect(needsVerification(project)).toBe(true);
+    expect(renderResumeMarkdown(demo)).not.toContain('核对离线测试样本');
   });
 
   it('redacts settings.apiKey in JSON backup by default and allows opt-in inclusion', () => {

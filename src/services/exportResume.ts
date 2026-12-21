@@ -1,3 +1,4 @@
+import { projectBody, selectResumeContent } from '../domain/resumeContent';
 import { normalizeLayoutProfile } from '../domain/layoutDefaults';
 import type {
   ProjectItem,
@@ -52,9 +53,9 @@ export function buildProjectDiffSummary(project: ProjectItem): {
 
   const after = project.optimizedDraft
     ? formatStructuredDraftToMarkdown(project.optimizedDraft)
-    : project.originalText.trim() || project.userHint.trim();
+    : projectBody(project);
 
-  const changed = Boolean(project.optimizedDraft) && before !== after;
+  const changed = project.source === 'added_by_name' || (Boolean(project.optimizedDraft) && before !== after);
   return { before, after, changed };
 }
 
@@ -73,6 +74,7 @@ function formatSectionHeading(title: string, prefix: string): string {
 
 export function renderResumeMarkdown(state: WorkspaceState): string {
   const resume = state.originalResume;
+  const { summary, skills, keptProjects } = selectResumeContent(state);
   const layout = normalizeLayoutProfile(state.layoutProfile);
   const bullet = layout.bulletSymbol.trim() || '-';
   const headingPrefix = layout.markdownHeadingPrefix;
@@ -105,17 +107,11 @@ export function renderResumeMarkdown(state: WorkspaceState): string {
       }
 
       case 'summary': {
-        const summary =
-          state.tailoredDiff?.updatedSummary.trim() || resume?.profile.summary.trim() || '';
         if (!summary) return null;
         return `${formatSectionHeading(titles.summary, headingPrefix)}\n\n${summary}`;
       }
 
       case 'skills': {
-        const skills =
-          state.tailoredDiff && state.tailoredDiff.updatedSkills.length > 0
-            ? state.tailoredDiff.updatedSkills
-            : resume?.skills ?? [];
         if (skills.length === 0) return null;
         const body =
           layout.skillsDisplayStyle === 'list'
@@ -137,7 +133,6 @@ export function renderResumeMarkdown(state: WorkspaceState): string {
       }
 
       case 'projects': {
-        const keptProjects = state.projects.filter((project) => project.decision === 'keep');
         if (keptProjects.length === 0) return null;
         const projectBlocks = keptProjects.map((project) => {
           const meta = [project.companyOrContext, project.role, project.period]
@@ -147,7 +142,7 @@ export function renderResumeMarkdown(state: WorkspaceState): string {
             meta.length > 0 ? `### ${project.name}（${meta.join(' | ')}）` : `### ${project.name}`;
           const body = project.optimizedDraft
             ? formatStructuredDraftToMarkdown(project.optimizedDraft, bullet)
-            : project.originalText.trim() || project.userHint.trim();
+            : projectBody(project);
           return body ? `${heading}\n\n${body}` : heading;
         });
         return `${formatSectionHeading(titles.projects, headingPrefix)}\n\n${projectBlocks.join('\n\n')}`;

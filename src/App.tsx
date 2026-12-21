@@ -12,7 +12,7 @@ import { mergeFrameworkSkills } from './domain/frameworkSkills';
 import type { WorkspaceState } from './domain/types';
 import { downloadTextFile, exportWorkspaceJson } from './services/exportResume';
 import { checkCompanionHealth, type CompanionHealth } from './services/jdExtractor';
-import { clearOriginalSourceFile, loadOriginalSourceFile } from './services/sourceFileStore';
+import { clearOriginalSourceFile, loadOriginalSourceFile, matchesSource } from './services/sourceFileStore';
 import {
   loadWorkspaceState,
   saveWorkspaceState,
@@ -34,6 +34,7 @@ const DEFAULT_COMPANION_HEALTH: CompanionHealth = {
 
 export default function App() {
   const [state, dispatch] = useReducer(workspaceReducer, undefined, loadWorkspaceState);
+  const [workspaceKey, setWorkspaceKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [kbOpen, setKbOpen] = useState(false);
   const [projectSelectedId, setProjectSelectedId] = useState<string | null>(
@@ -68,30 +69,22 @@ export default function App() {
   }, [state]);
 
   useEffect(() => {
+    const layout = state.layoutProfile;
+    if (!layout.preservedDocxAvailable && !layout.preservedPdfAvailable) return;
     let cancelled = false;
     void loadOriginalSourceFile().then((stored) => {
       if (cancelled) return;
-      const hasDocx = stored?.format === 'docx';
-      const hasPdf = stored?.format === 'pdf';
-      if (
-        state.layoutProfile.preservedDocxAvailable !== hasDocx ||
-        state.layoutProfile.preservedPdfAvailable !== hasPdf
-      ) {
+      if (!matchesSource(stored, layout.sourceFormat, layout.sourceFileName, layout.sourceId)) {
         dispatch({
           type: 'UPDATE_LAYOUT_PROFILE',
-          patch: {
-            preservedDocxAvailable: hasDocx,
-            preservedPdfAvailable: hasPdf,
-          },
+          patch: { preservedDocxAvailable: false, preservedPdfAvailable: false },
         });
       }
     });
     return () => {
       cancelled = true;
     };
-    // Reconcile persisted layoutProfile binary flags with IndexedDB once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [state.layoutProfile]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -133,6 +126,9 @@ export default function App() {
   );
 
   function handleLoadDemo() {
+    const hasWork = state.originalResume || state.projects.length || state.jds.length || Object.keys(state.coachThreads).length;
+    if (hasWork && !window.confirm('加载示例会替换当前简历、项目、岗位和面试记录。继续吗？')) return;
+    setWorkspaceKey((key) => key + 1);
     void clearOriginalSourceFile();
     dispatch({ type: 'LOAD_DEMO' });
     setProjectSelectedId('demo_proj_rag');
@@ -148,6 +144,7 @@ export default function App() {
   }
 
   function handleImportWorkspace(imported: WorkspaceState) {
+    setWorkspaceKey((key) => key + 1);
     dispatch({ type: 'IMPORT_WORKSPACE', state: imported });
     setProjectSelectedId(imported.projects[0]?.id ?? null);
     setInterviewSelectedId(imported.projects.find((p) => p.decision === 'keep')?.id ?? null);
@@ -214,7 +211,7 @@ export default function App() {
       )}
 
       {/* Main Step Workspace */}
-      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+      <main key={workspaceKey} className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
         {state.activeStep === 'intake' && (
           <ResumeIntakeStep
             resume={state.originalResume}
@@ -226,9 +223,6 @@ export default function App() {
               setProjectSelectedId(projects[0]?.id ?? null);
               setInterviewSelectedId(projects[0]?.id ?? null);
             }}
-            onSetLayoutProfile={(layoutProfile) =>
-              dispatch({ type: 'SET_LAYOUT_PROFILE', layoutProfile })
-            }
             onUpdateProfile={(patch) => dispatch({ type: 'UPDATE_RESUME_PROFILE', patch })}
             onUpdateResumeDoc={(patch) => dispatch({ type: 'UPDATE_RESUME_DOC', patch })}
             onLoadDemo={handleLoadDemo}
@@ -288,6 +282,7 @@ export default function App() {
         {state.activeStep === 'export' && (
           <ResumeDiffExportStep
             state={state}
+            onExportWorkspace={handleExportWorkspace}
             onSetTailoredDiff={(diff) => dispatch({ type: 'SET_TAILORED_DIFF', diff })}
             onUpdateLayoutProfile={(patch) => dispatch({ type: 'UPDATE_LAYOUT_PROFILE', patch })}
             onNavigate={(step) => dispatch({ type: 'SET_STEP', step })}
@@ -298,6 +293,7 @@ export default function App() {
         {state.activeStep === 'interview' && (
           <InterviewCoachStep
             projects={state.projects}
+            tailoredDiff={state.tailoredDiff}
             selectedProjectId={interviewSelectedId}
             onSelectProject={setInterviewSelectedId}
             resume={state.originalResume}
@@ -355,6 +351,7 @@ export default function App() {
         onImportWorkspace={handleImportWorkspace}
         onResetWorkspace={() => {
           void clearOriginalSourceFile();
+          setWorkspaceKey((key) => key + 1);
           dispatch({ type: 'RESET_WORKSPACE' });
           setProjectSelectedId(null);
           setInterviewSelectedId(null);

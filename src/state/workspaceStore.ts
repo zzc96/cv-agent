@@ -32,7 +32,6 @@ export type WorkspaceAction =
       projects: ProjectItem[];
       layoutProfile?: ResumeLayoutProfile;
     }
-  | { type: 'SET_LAYOUT_PROFILE'; layoutProfile: ResumeLayoutProfile }
   | { type: 'UPDATE_LAYOUT_PROFILE'; patch: Partial<ResumeLayoutProfile> }
   | { type: 'UPDATE_RESUME_PROFILE'; patch: Partial<ResumeDoc['profile']> }
   | { type: 'UPDATE_RESUME_DOC'; patch: Partial<Omit<ResumeDoc, 'profile'>> }
@@ -362,6 +361,25 @@ export function workspaceReducer(
   state: WorkspaceState,
   action: WorkspaceAction,
 ): WorkspaceState {
+  const next = reduceWorkspace(state, action);
+  if (action.type === 'IMPORT_WORKSPACE' || action.type === 'LOAD_DEMO' || action.type === 'RESET_WORKSPACE') {
+    return next;
+  }
+  const activeJd = (workspace: WorkspaceState) => workspace.jds.find((jd) => jd.id === workspace.activeJdId);
+  if (state.targetTrack === next.targetTrack && activeJd(state) === activeJd(next)) return next;
+
+  return {
+    ...next,
+    tailoredDiff: null,
+    projects: next.projects.map((project) => ({
+      ...project,
+      audit: null,
+      interviewQAsStale: project.interviewQAs.length > 0,
+    })),
+  };
+}
+
+function reduceWorkspace(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
     case 'UPDATE_SETTINGS':
       return {
@@ -387,23 +405,16 @@ export function workspaceReducer(
     case 'SET_ORIGINAL_RESUME': {
       const nextLayoutProfile = action.layoutProfile
         ? normalizeLayoutProfile(action.layoutProfile)
-        : state.layoutProfile.sourceFormat === 'unknown'
-          ? extractLayoutFromText(action.resume.rawText)
-          : state.layoutProfile;
+        : extractLayoutFromText(action.resume.rawText);
       return {
         ...state,
         originalResume: action.resume,
         layoutProfile: nextLayoutProfile,
         projects: action.projects,
+        coachThreads: {},
         tailoredDiff: null,
       };
     }
-
-    case 'SET_LAYOUT_PROFILE':
-      return {
-        ...state,
-        layoutProfile: normalizeLayoutProfile(action.layoutProfile),
-      };
 
     case 'UPDATE_LAYOUT_PROFILE':
       return {
@@ -422,6 +433,7 @@ export function workspaceReducer(
       if (!state.originalResume) return state;
       return {
         ...state,
+        tailoredDiff: action.patch.summary === undefined ? state.tailoredDiff : null,
         originalResume: {
           ...state.originalResume,
           profile: {
@@ -435,6 +447,7 @@ export function workspaceReducer(
       if (!state.originalResume) return state;
       return {
         ...state,
+        tailoredDiff: action.patch.skills === undefined ? state.tailoredDiff : null,
         originalResume: {
           ...state.originalResume,
           ...action.patch,
@@ -505,15 +518,21 @@ export function workspaceReducer(
       return {
         ...state,
         projects: state.projects.map((project) =>
-          project.id === action.projectId ? { ...project, ...action.patch } : project,
+          project.id === action.projectId
+            ? { ...project, ...action.patch, interviewQAsStale: project.interviewQAs.length > 0 }
+            : project,
         ),
       };
 
-    case 'REMOVE_PROJECT':
+    case 'REMOVE_PROJECT': {
+      const coachThreads = { ...state.coachThreads };
+      delete coachThreads[action.projectId];
       return {
         ...state,
+        coachThreads,
         projects: state.projects.filter((project) => project.id !== action.projectId),
       };
+    }
 
     case 'APPLY_PROJECT_AUDITS':
       return {
@@ -521,16 +540,13 @@ export function workspaceReducer(
         projects: state.projects.map((project) => {
           const audit = action.audits[project.id];
           if (!audit) return project;
-          const nextDecision =
-            audit.recommendation === 'drop_candidate'
-              ? 'pending'
-              : project.decision === 'pending'
-                ? 'keep'
-                : project.decision;
+          // A second audit may update its advice, but only the user resolves pending decisions.
+          const suggestDrop = audit.recommendation === 'drop_candidate' &&
+            project.decision === 'keep' && !project.decisionConfirmed;
           return {
             ...project,
             audit,
-            decision: nextDecision,
+            decision: suggestDrop ? 'pending' : project.decision,
           };
         }),
       };
@@ -539,7 +555,7 @@ export function workspaceReducer(
       return {
         ...state,
         projects: state.projects.map((project) =>
-          project.id === action.projectId ? { ...project, decision: action.decision } : project,
+          project.id === action.projectId ? { ...project, decision: action.decision, decisionConfirmed: true } : project,
         ),
       };
 
@@ -551,6 +567,7 @@ export function workspaceReducer(
             ? {
                 ...project,
                 optimizedDraft: action.draft,
+                interviewQAsStale: project.interviewQAs.length > 0,
                 realismFindings: lintProjectDraft(action.draft, project.name),
               }
             : project,
@@ -561,7 +578,7 @@ export function workspaceReducer(
       return {
         ...state,
         projects: state.projects.map((project) =>
-          project.id === action.projectId ? { ...project, interviewQAs: action.qas } : project,
+          project.id === action.projectId ? { ...project, interviewQAs: action.qas, interviewQAsStale: false } : project,
         ),
       };
 
@@ -711,7 +728,14 @@ export function workspaceReducer(
       return {
         ...base,
         ...action.state,
-        layoutProfile: normalizeLayoutProfile(action.state.layoutProfile),
+        layoutProfile: normalizeLayoutProfile({
+          ...action.state.layoutProfile,
+          // Legacy backups carry no binary identity, even if a local file has the same name.
+          ...(!action.state.layoutProfile?.sourceId && {
+            preservedDocxAvailable: false,
+            preservedPdfAvailable: false,
+          }),
+        }),
         customSkills: Array.isArray(action.state.customSkills) ? action.state.customSkills : [],
         pinnedSkillIds: Array.isArray(action.state.pinnedSkillIds) ? action.state.pinnedSkillIds : [],
         disabledSkillIds: Array.isArray(action.state.disabledSkillIds)
@@ -720,7 +744,12 @@ export function workspaceReducer(
         settings: {
           ...base.settings,
           ...action.state.settings,
-          apiKey: action.state.settings.apiKey || state.settings.apiKey,
+          apiKey: action.state.settings?.apiKey || (
+            action.state.settings?.apiBaseUrl === state.settings.apiBaseUrl &&
+            action.state.settings?.companionUrl === state.settings.companionUrl &&
+            action.state.settings?.useCompanionProxy === state.settings.useCompanionProxy
+              ? state.settings.apiKey : ''
+          ),
         },
       };
     }
