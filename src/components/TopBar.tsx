@@ -202,7 +202,7 @@ export function TopBar({
 
         {/* Row 2: 5 numbered workflow step tabs + compact mobile track selector */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#f0efea] py-2">
-          <nav className="flex flex-1 items-center gap-1 overflow-x-auto" aria-label="工作台步骤">
+          <nav className="flex flex-wrap items-center gap-1" aria-label="工作台步骤">
             {STEP_ITEMS.map((step) => {
               const Icon = step.icon;
               const isActive = activeStep === step.id;

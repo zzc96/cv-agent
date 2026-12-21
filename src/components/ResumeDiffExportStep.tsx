@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCopy,
   Columns2,
   Download,
@@ -306,6 +308,7 @@ export function ResumeDiffExportStep({
   const [tailoring, setTailoring] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);
   const [compareOriginalPdf, setCompareOriginalPdf] = useState(false);
+  const [showLayoutControls, setShowLayoutControls] = useState(false);
 
   const resume = state.originalResume;
   const layout = normalizeLayoutProfile(state.layoutProfile);
@@ -1269,33 +1272,60 @@ export function ResumeDiffExportStep({
         </div>
       )}
 
-      {/* Layout Fidelity & Customization Bar (visible in preview mode only) */}
+      {/* Layout Fidelity & Customization Bar (visible in preview mode only; collapsed by default so A4 sheet stays above the fold) */}
       {viewMode === 'preview' && (
-        <section className="no-print space-y-3.5 rounded-xl border border-[#e5e5e0] bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0efea] pb-3">
+        <section className="no-print rounded-xl border border-[#e5e5e0] bg-white p-3.5">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 ${
+              showLayoutControls ? 'border-b border-[#f0efea] pb-3' : ''
+            }`}
+          >
             <div className="flex flex-wrap items-center gap-2">
               <LayoutTemplate className="h-4 w-4 text-[#0f766e]" />
               <h3 className="text-xs font-semibold text-[#171717]">原简历排版还原</h3>
               <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] font-medium text-[#57534e] ring-1 ring-[#e5e5e0]">
                 {sourceBadgeText}
               </span>
+              <span className="hidden text-[11px] text-[#57534e] sm:inline">
+                {layout.columnMode === 'two_column' ? '双栏' : '单栏'} ·{' '}
+                {layout.fontFamily === 'serif' ? '衬线' : '无衬线'} ·{' '}
+                {layout.density === 'compact' ? '紧凑' : layout.density === 'spacious' ? '舒展' : '标准'}
+              </span>
             </div>
 
-            {layout.preservedPdfAvailable && (
+            <div className="flex flex-wrap items-center gap-2">
+              {layout.preservedPdfAvailable && (
+                <button
+                  type="button"
+                  onClick={() => setCompareOriginalPdf((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    compareOriginalPdf
+                      ? 'border-[#0f766e] bg-[#0f766e] text-white'
+                      : 'border-[#e5e5e0] bg-[#faf9f6] text-[#171717] hover:bg-white'
+                  }`}
+                >
+                  <Columns2 className="h-3.5 w-3.5" />
+                  <span>{compareOriginalPdf ? '关闭原版 PDF 对照' : '对照原版 PDF'}</span>
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => setCompareOriginalPdf((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  compareOriginalPdf
-                    ? 'border-[#0f766e] bg-[#0f766e] text-white'
-                    : 'border-[#e5e5e0] bg-[#faf9f6] text-[#171717] hover:bg-white'
-                }`}
+                onClick={() => setShowLayoutControls((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-1.5 text-xs font-medium text-[#171717] transition-colors hover:bg-white"
               >
-                <Columns2 className="h-3.5 w-3.5" />
-                <span>{compareOriginalPdf ? '关闭原版 PDF 对照' : '对照原版 PDF'}</span>
+                <span>{showLayoutControls ? '收起排版设置' : '微调排版'}</span>
+                {showLayoutControls ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-[#57534e]" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-[#57534e]" />
+                )}
               </button>
-            )}
+            </div>
           </div>
+
+          {showLayoutControls && (
+            <div className="mt-3.5 space-y-3.5">
 
           {layout.detectedNotes.length > 0 && (
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#57534e]">
@@ -1649,6 +1679,8 @@ export function ResumeDiffExportStep({
               })}
             </div>
           </div>
+            </div>
+          )}
         </section>
       )}
 

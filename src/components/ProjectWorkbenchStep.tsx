@@ -162,7 +162,7 @@ export function ProjectWorkbenchStep({
   const [expandPhase, setExpandPhase] = useState<'blueprint' | 'draft' | null>(null);
   const [condensingId, setCondensingId] = useState<string | null>(null);
   const [deepeningId, setDeepeningId] = useState<string | null>(null);
-  const [showBlueprint, setShowBlueprint] = useState(true);
+  const [detailTab, setDetailTab] = useState<'draft' | 'blueprint'>('draft');
   const [showOriginalCompare, setShowOriginalCompare] = useState(false);
   const [showDroppedList, setShowDroppedList] = useState(true);
   const [newTechTag, setNewTechTag] = useState('');
@@ -200,6 +200,9 @@ export function ProjectWorkbenchStep({
     activeListProjects[0] ??
     projects[0] ??
     null;
+
+  const activeDetailTab: 'draft' | 'blueprint' =
+    detailTab === 'blueprint' && selectedProject?.blueprint ? 'blueprint' : 'draft';
 
   const matchedSkillContext = useMemo(
     () =>
@@ -367,7 +370,7 @@ export function ProjectWorkbenchStep({
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, draft, blueprint);
-      setShowBlueprint(true);
+      setDetailTab('draft');
       onNotify(
         `已完成「${project.name}」双层生成：可复现演进蓝图（${blueprint.evolutionStages.length} 阶段）+ ${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
@@ -398,6 +401,7 @@ export function ProjectWorkbenchStep({
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, draft);
+      setDetailTab('draft');
       onNotify(
         `已按当前演进蓝图重炼「${project.name}」的${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
@@ -805,7 +809,7 @@ export function ProjectWorkbenchStep({
       {/* Main Two-Pane Workbench */}
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left List (4 cols) */}
-        <aside className="space-y-4 lg:col-span-4">
+        <aside className="min-w-0 space-y-4 lg:col-span-4">
           <div className="rounded-xl border border-[#e5e5e0] bg-white p-4">
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-xs font-semibold tracking-wide text-[#57534e] uppercase">
@@ -964,7 +968,7 @@ export function ProjectWorkbenchStep({
         </aside>
 
         {/* Right Detail Editor (8 cols) */}
-        <section className="lg:col-span-8">
+        <section className="min-w-0 lg:col-span-8">
           {!selectedProject ? (
             <div className="flex min-h-[360px] flex-col items-center justify-center rounded-xl border border-dashed border-[#d6d3cd] bg-white p-8 text-center">
               <p className="text-sm font-medium text-[#171717]">请选择左侧项目或在上方新增项目</p>
@@ -1243,52 +1247,128 @@ export function ProjectWorkbenchStep({
                 </div>
               )}
 
-              {/* Realism Linter Panel */}
-              {selectedProject.optimizedDraft && (
-                <RealismLinterPanel findings={selectedProject.realismFindings} />
+              {/* Dual-Layer Content Switcher: Deep Resume Draft vs. Reproducible Blueprint */}
+              {(selectedProject.optimizedDraft || selectedProject.blueprint) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e5e5e0] bg-[#faf9f6] p-1.5">
+                  <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="项目内容视图切换">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeDetailTab === 'draft'}
+                      onClick={() => setDetailTab('draft')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        activeDetailTab === 'draft'
+                          ? 'bg-white text-[#0f766e] shadow-xs ring-1 ring-[#0f766e]/25'
+                          : 'text-[#57534e] hover:text-[#171717]'
+                      }`}
+                    >
+                      <span>深度简历正文</span>
+                      <span className="rounded bg-[#0f766e]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#0f766e]">
+                        {selectedProject.optimizedDraft
+                          ? `将导出 · ${countDraftCharacters(selectedProject.optimizedDraft)}字`
+                          : '未生成'}
+                      </span>
+                    </button>
+
+                    {selectedProject.blueprint && (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeDetailTab === 'blueprint'}
+                        onClick={() => setDetailTab('blueprint')}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          activeDetailTab === 'blueprint'
+                            ? 'bg-white text-[#0f766e] shadow-xs ring-1 ring-[#0f766e]/25'
+                            : 'text-[#57534e] hover:text-[#171717]'
+                        }`}
+                      >
+                        <Compass className="h-3.5 w-3.5" />
+                        <span>可复现演进蓝图</span>
+                        <span className="rounded bg-[#f0efea] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#57534e]">
+                          {selectedProject.blueprint.evolutionStages.length}阶段 · 不导出
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('export')}
+                    className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-[#0f766e] transition-colors hover:bg-white"
+                  >
+                    <span>去第 4 步预览整份简历</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
               )}
 
-              {/* Dual-Layer Reproducible Engineering Blueprint Panel (study & interview layer, never exported) */}
-              {selectedProject.blueprint && (
+              {/* Tab 2: Full Reproducible Engineering Blueprint Panel */}
+              {activeDetailTab === 'blueprint' && selectedProject.blueprint ? (
                 <ProjectBlueprintPanel
                   blueprint={selectedProject.blueprint}
-                  expanded={showBlueprint}
                   busy={
                     expandingId === selectedProject.id ||
                     deepeningId === selectedProject.id ||
                     condensingId === selectedProject.id
                   }
                   conciseness={conciseness}
-                  onToggleExpanded={() => setShowBlueprint((prev) => !prev)}
+                  onBackToDraft={() => setDetailTab('draft')}
                   onRedistill={() => void handleDistillFromBlueprint(selectedProject)}
                   onRebuild={() => void handleExpandSelected(selectedProject)}
                   onClear={() => {
                     onUpdateBlueprint(selectedProject.id, null);
+                    setDetailTab('draft');
                     onNotify('已清除该项目的演进蓝图（保留当前简历正文）。', 'info');
                   }}
                 />
-              )}
+              ) : (
+                <>
+                  {/* Compact Story-Arc Companion Strip when Blueprint is ready */}
+                  {selectedProject.blueprint && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#0f766e]/20 bg-[#0f766e]/[0.04] px-3.5 py-2 text-xs">
+                      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                        <Compass className="h-3.5 w-3.5 shrink-0 text-[#0f766e]" />
+                        <span className="line-clamp-1 text-[11px] text-[#292524]" title={selectedProject.blueprint.storyArc}>
+                          <strong className="font-semibold text-[#0f766e]">已同步生成演进蓝图：</strong>
+                          {selectedProject.blueprint.storyArc}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDetailTab('blueprint')}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#0f766e]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] hover:bg-[#0f766e]/8"
+                      >
+                        <span>查看故事与复现步骤</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
 
-              {/* Original Text Comparison Drawer */}
-              {selectedProject.optimizedDraft && showOriginalCompare && (
-                <div className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-4">
-                  <div className="mb-1.5 text-xs font-semibold text-[#57534e]">原简历项目文本</div>
-                  <textarea
-                    rows={4}
-                    value={selectedProject.originalText}
-                    onChange={(e) =>
-                      onUpdateProjectMeta(selectedProject.id, { originalText: e.target.value })
-                    }
-                    placeholder="（该项目为按名称新增，原简历无原文；你可以在此补充原始笔记）"
-                    className="w-full rounded-md border border-[#e5e5e0] bg-white p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
-                  />
-                </div>
-              )}
+                  {/* Realism Linter Panel */}
+                  {selectedProject.optimizedDraft && (
+                    <RealismLinterPanel findings={selectedProject.realismFindings} />
+                  )}
 
-              {/* Structured Editable Draft OR Empty Draft Prompt */}
-              {selectedProject.optimizedDraft ? (
-                <div className="space-y-5">
-                  {/* Background */}
+                  {/* Original Text Comparison Drawer */}
+                  {selectedProject.optimizedDraft && showOriginalCompare && (
+                    <div className="rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-4">
+                      <div className="mb-1.5 text-xs font-semibold text-[#57534e]">原简历项目文本</div>
+                      <textarea
+                        rows={4}
+                        value={selectedProject.originalText}
+                        onChange={(e) =>
+                          onUpdateProjectMeta(selectedProject.id, { originalText: e.target.value })
+                        }
+                        placeholder="（该项目为按名称新增，原简历无原文；你可以在此补充原始笔记）"
+                        className="w-full rounded-md border border-[#e5e5e0] bg-white p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  {/* Structured Editable Draft OR Empty Draft Prompt */}
+                  {selectedProject.optimizedDraft ? (
+                    <div className="space-y-5">
+                      {/* Background */}
                   <div>
                     <label
                       htmlFor="draft-background"
@@ -1348,7 +1428,7 @@ export function ProjectWorkbenchStep({
                           <div key={`ch-${idx}`} className="space-y-1">
                             <div className="flex items-start gap-2">
                               <textarea
-                                rows={2}
+                                rows={3}
                                 value={item}
                                 onChange={(e) =>
                                   updateListField(selectedProject, 'challenges', idx, e.target.value)
@@ -1406,7 +1486,7 @@ export function ProjectWorkbenchStep({
                           <div key={`out-${idx}`} className="space-y-1">
                             <div className="flex items-start gap-2">
                               <textarea
-                                rows={2}
+                                rows={3}
                                 value={item}
                                 onChange={(e) =>
                                   updateListField(selectedProject, 'outcomes', idx, e.target.value)
@@ -1564,6 +1644,8 @@ export function ProjectWorkbenchStep({
                     </button>
                   </div>
                 </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1649,19 +1731,17 @@ function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindin
 
 function ProjectBlueprintPanel({
   blueprint,
-  expanded,
   busy,
   conciseness,
-  onToggleExpanded,
+  onBackToDraft,
   onRedistill,
   onRebuild,
   onClear,
 }: {
   blueprint: ProjectBlueprint;
-  expanded: boolean;
   busy: boolean;
   conciseness: ProjectConcisenessMode;
-  onToggleExpanded: () => void;
+  onBackToDraft: () => void;
   onRedistill: () => void;
   onRebuild: () => void;
   onClear: () => void;
@@ -1669,28 +1749,24 @@ function ProjectBlueprintPanel({
   return (
     <section className="rounded-xl border border-[#0f766e]/25 bg-[#faf9f6] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onToggleExpanded}
-          className="flex flex-1 items-center gap-2 text-left"
-        >
+        <div className="flex flex-wrap items-center gap-2">
           <Compass className="h-4 w-4 shrink-0 text-[#0f766e]" />
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-[#171717]">
-              可复现项目演进蓝图（故事主线与复现步骤）
-            </span>
-            <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
-              仅用于复现与面试备考 · 不导出到简历
-            </span>
-          </div>
-          {expanded ? (
-            <ChevronUp className="ml-auto h-4 w-4 shrink-0 text-[#57534e]" />
-          ) : (
-            <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-[#57534e]" />
-          )}
-        </button>
+          <span className="text-xs font-semibold text-[#171717]">
+            可复现项目演进蓝图（故事主线与复现步骤）
+          </span>
+          <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+            仅用于复现与面试备考 · 不导出到简历
+          </span>
+        </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onBackToDraft}
+            className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#171717] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e]"
+          >
+            <span>查看深度简历正文</span>
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -1724,14 +1800,7 @@ function ProjectBlueprintPanel({
         </div>
       </div>
 
-      {!expanded && blueprint.storyArc && (
-        <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#57534e]">
-          {blueprint.storyArc}
-        </p>
-      )}
-
-      {expanded && (
-        <div className="mt-3.5 space-y-4 border-t border-[#e5e5e0] pt-3.5 text-xs">
+      <div className="mt-3.5 space-y-4 border-t border-[#e5e5e0] pt-3.5 text-xs">
           {/* 1. Story Arc & Real Constraints */}
           <div className="space-y-2 rounded-lg border-l-2 border-[#0f766e] bg-white p-3.5">
             <div className="text-[11px] font-semibold tracking-wide text-[#0f766e]">
@@ -1874,8 +1943,7 @@ function ProjectBlueprintPanel({
               </div>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </section>
   );
 }
