@@ -287,43 +287,71 @@ export function retrieveFrameworkSkillContext(params: {
   const pinnedSet = new Set(params.pinnedSkillIds);
   const disabledSet = new Set(params.disabledSkillIds);
   const corpusLower = buildSearchCorpus(params.jd, params.project, params.queryText ?? '');
-  const maxPerSkill = params.maxTopicsPerSkill ?? 3;
-  const maxTotal = params.maxTotalTopics ?? 4;
+  const maxPerSkill = Math.max(1, params.maxTopicsPerSkill ?? 3);
+  const maxTotal = Math.max(1, params.maxTotalTopics ?? 4);
 
-  const activeEntries: Array<{ skill: FrameworkSkill; reason: 'pinned' | 'auto_matched' }> = [];
+  const pinnedEntries: Array<{ skill: FrameworkSkill; reason: 'pinned' }> = [];
+  const autoEntries: Array<{ skill: FrameworkSkill; reason: 'auto_matched' }> = [];
   for (const skill of params.skills) {
     if (disabledSet.has(skill.id) || skill.topics.length === 0) continue;
     if (pinnedSet.has(skill.id)) {
-      activeEntries.push({ skill, reason: 'pinned' });
+      pinnedEntries.push({ skill, reason: 'pinned' });
     } else if (skillMatchesCorpus(skill, corpusLower)) {
-      activeEntries.push({ skill, reason: 'auto_matched' });
+      autoEntries.push({ skill, reason: 'auto_matched' });
     }
   }
 
-  if (activeEntries.length === 0) {
+  if (pinnedEntries.length === 0 && autoEntries.length === 0) {
     return { matches: [], promptBlock: '' };
   }
 
-  const matches: RetrievedSkillMatch[] = [];
-  let remainingBudget = maxTotal;
-
-  for (const entry of activeEntries) {
-    if (remainingBudget <= 0) break;
-    const ranked = entry.skill.topics
+  const rankEntryTopics = (skill: FrameworkSkill): FrameworkKnowledgeTopic[] =>
+    skill.topics
       .map((topic, index) => ({ topic, score: scoreTopic(topic, corpusLower, index) }))
       .sort((a, b) => b.score - a.score)
-      .slice(0, Math.min(maxPerSkill, remainingBudget))
+      .slice(0, maxPerSkill)
       .map((item) => item.topic);
 
-    if (ranked.length > 0) {
-      matches.push({
-        skill: entry.skill,
-        reason: entry.reason,
-        topics: ranked,
-      });
-      remainingBudget -= ranked.length;
+  // Guarantee at least 1 topic for every pinned skill, even when many skills are pinned.
+  let remainingBudget = Math.max(maxTotal, pinnedEntries.length);
+
+  const allocateRoundRobin = (
+    entries: Array<{ skill: FrameworkSkill; reason: 'pinned' | 'auto_matched' }>,
+  ): RetrievedSkillMatch[] => {
+    if (entries.length === 0 || remainingBudget <= 0) return [];
+    const prepared = entries.map((entry) => ({
+      ...entry,
+      ranked: rankEntryTopics(entry.skill),
+      picked: [] as FrameworkKnowledgeTopic[],
+    }));
+
+    for (let round = 0; round < maxPerSkill && remainingBudget > 0; round += 1) {
+      let progressed = false;
+      for (const item of prepared) {
+        if (remainingBudget <= 0) break;
+        const topic = item.ranked[round];
+        if (!topic) continue;
+        item.picked.push(topic);
+        remainingBudget -= 1;
+        progressed = true;
+      }
+      if (!progressed) break;
     }
-  }
+
+    return prepared
+      .filter((item) => item.picked.length > 0)
+      .map((item) => ({
+        skill: item.skill,
+        reason: item.reason,
+        topics: item.picked,
+      }));
+  };
+
+  // Pinned skills always take precedence over auto-matched skills.
+  const matches: RetrievedSkillMatch[] = [
+    ...allocateRoundRobin(pinnedEntries),
+    ...allocateRoundRobin(autoEntries),
+  ];
 
   if (matches.length === 0) {
     return { matches: [], promptBlock: '' };

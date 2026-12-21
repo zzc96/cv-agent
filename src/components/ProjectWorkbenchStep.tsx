@@ -198,19 +198,37 @@ export function ProjectWorkbenchStep({
     [skillContext, activeJd, selectedProject, quickName, quickHint],
   );
 
-  const builtinSummaries = useMemo(
-    () =>
-      BUILTIN_FRAMEWORK_SKILLS.map((builtin) => {
-        const merged = skillContext.skills.find((s) => s.id === builtin.id) ?? builtin;
-        return {
-          id: merged.id,
-          name: merged.name,
-          topicCount: merged.topics.length,
-          pinned: skillContext.pinnedSkillIds.includes(merged.id),
-        };
-      }),
-    [skillContext.skills, skillContext.pinnedSkillIds],
-  );
+  const availableSkillSummaries = useMemo(() => {
+    const builtinIds = new Set(BUILTIN_FRAMEWORK_SKILLS.map((s) => s.id));
+    const disabledIds = new Set(skillContext.disabledSkillIds);
+    const pinnedIds = new Set(skillContext.pinnedSkillIds);
+    return skillContext.skills
+      .filter((skill) => !disabledIds.has(skill.id) && skill.topics.length > 0)
+      .map((skill) => ({
+        id: skill.id,
+        name: skill.name,
+        topicCount: skill.topics.length,
+        pinned: pinnedIds.has(skill.id),
+        isCustom: !builtinIds.has(skill.id),
+      }));
+  }, [skillContext.skills, skillContext.pinnedSkillIds, skillContext.disabledSkillIds]);
+
+  const previewMatchedTopics = useMemo(() => {
+    const picked: Array<{ id: string; title: string; skillName: string }> = [];
+    const maxPreview = Math.max(3, matchedSkillContext.matches.length);
+    for (let round = 0; picked.length < maxPreview; round += 1) {
+      let progressed = false;
+      for (const match of matchedSkillContext.matches) {
+        const topic = match.topics[round];
+        if (!topic) continue;
+        picked.push({ id: `${match.skill.id}:${topic.id}`, title: topic.title, skillName: match.skill.name });
+        progressed = true;
+        if (picked.length >= maxPreview) break;
+      }
+      if (!progressed) break;
+    }
+    return picked;
+  }, [matchedSkillContext.matches]);
 
   const jdAnchorChips = useMemo(() => {
     if (!activeJd) return [];
@@ -568,7 +586,7 @@ export function ProjectWorkbenchStep({
                 {matchedSkillContext.matches.length > 0 ? (
                   <>
                     <span className="font-semibold text-[#0f766e]">
-                      已挂载源码级知识库 Skill：
+                      已挂载技术知识库 Skill：
                       {matchedSkillContext.matches
                         .map(
                           (m) =>
@@ -576,36 +594,38 @@ export function ProjectWorkbenchStep({
                         )
                         .join(' / ')}
                     </span>
-                    {matchedSkillContext.matches
-                      .flatMap((m) => m.topics)
-                      .slice(0, 3)
-                      .map((topic) => (
-                        <span
-                          key={topic.id}
-                          className="max-w-[210px] truncate rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] text-[#115e59]"
-                          title={topic.title}
-                        >
-                          {topic.title}
-                        </span>
-                      ))}
+                    {previewMatchedTopics.map((topic) => (
+                      <span
+                        key={topic.id}
+                        className="max-w-[210px] truncate rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] text-[#115e59]"
+                        title={`${topic.skillName} · ${topic.title}`}
+                      >
+                        {topic.title}
+                      </span>
+                    ))}
                   </>
-                ) : (
+                ) : availableSkillSummaries.length > 0 ? (
                   <span className="text-[#57534e]">
-                    内置源码级知识库：
+                    可用技术知识库：
                     <strong className="font-medium text-[#171717]">
-                      {builtinSummaries.map((s) => `${s.name}(${s.topicCount}篇)`).join(' · ')}
+                      {availableSkillSummaries.map((s) => `${s.name}(${s.topicCount}篇)`).join(' · ')}
                     </strong>
                     ，检测到 JD/项目提及对应框架时自动注入，也可手动固定挂载。
+                  </span>
+                ) : (
+                  <span className="text-[#57534e]">
+                    当前没有启用中的技术知识库，可在右侧「管理 / 扫描仓库 Docs」中启用或新建。
                   </span>
                 )}
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                {builtinSummaries.map((item) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {availableSkillSummaries.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => onTogglePinSkill(item.id)}
+                    title={`${item.name}（${item.topicCount} 章原理${item.isCustom ? ' · 自定义导入' : ' · 内置'}）`}
                     className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                       item.pinned
                         ? 'border-[#0f766e] bg-[#0f766e] text-white hover:bg-[#115e59]'

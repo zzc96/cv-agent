@@ -63,6 +63,18 @@ export default function App() {
     () => mergedSkills.reduce((acc, s) => acc + s.topics.length, 0),
     [mergedSkills],
   );
+  const activePinnedSkillNames = useMemo(
+    () =>
+      mergedSkills
+        .filter(
+          (skill) =>
+            state.pinnedSkillIds.includes(skill.id) &&
+            !state.disabledSkillIds.includes(skill.id) &&
+            skill.topics.length > 0,
+        )
+        .map((skill) => skill.name),
+    [mergedSkills, state.pinnedSkillIds, state.disabledSkillIds],
+  );
 
   useEffect(() => {
     saveWorkspaceState(state);
@@ -170,7 +182,8 @@ export default function App() {
         onRefreshCompanion={() => void refreshCompanionHealth()}
         onLoadDemo={handleLoadDemo}
         onOpenKnowledgeBase={() => setKbOpen(true)}
-        pinnedSkillCount={state.pinnedSkillIds.length}
+        pinnedSkillCount={activePinnedSkillNames.length}
+        pinnedSkillNames={activePinnedSkillNames}
         totalSkillTopicsCount={totalSkillTopicsCount}
         onOpenSettings={() => setSettingsOpen(true)}
         llmConfigured={llmConfigured}

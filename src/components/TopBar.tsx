@@ -28,6 +28,7 @@ interface TopBarProps {
   onLoadDemo: () => void;
   onOpenKnowledgeBase: () => void;
   pinnedSkillCount: number;
+  pinnedSkillNames?: string[];
   totalSkillTopicsCount: number;
   onOpenSettings: () => void;
   llmConfigured: boolean;
@@ -61,6 +62,7 @@ export function TopBar({
   onLoadDemo,
   onOpenKnowledgeBase,
   pinnedSkillCount,
+  pinnedSkillNames = [],
   totalSkillTopicsCount,
   onOpenSettings,
   llmConfigured,
@@ -159,7 +161,11 @@ export function TopBar({
                   ? 'border-[#0f766e] bg-[#0f766e]/10 text-[#0f766e]'
                   : 'border-[#e5e5e0] bg-white text-[#171717] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
               }`}
-              title={`管理官方框架技术知识库 Skills（当前共 ${totalSkillTopicsCount} 篇源码/文档原理，已固定挂载 ${pinnedSkillCount} 个）`}
+              title={
+                pinnedSkillNames.length > 0
+                  ? `管理官方框架技术知识库 Skills（当前共 ${totalSkillTopicsCount} 篇源码/文档原理，已固定挂载：${pinnedSkillNames.join('、')}）`
+                  : `管理官方框架技术知识库 Skills（当前共 ${totalSkillTopicsCount} 篇源码/文档原理，已固定挂载 ${pinnedSkillCount} 个）`
+              }
             >
               <BookOpen className="h-3.5 w-3.5 text-[#0f766e]" />
               <span>技术知识库</span>

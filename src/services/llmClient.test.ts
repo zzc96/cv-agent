@@ -1643,6 +1643,116 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(topics3[0].title).toBe('OPSD 自蒸馏机制');
     expect(topics3[0].internalsSummary).toContain('step-0 Teacher');
   });
+
+  it('prioritizes pinned custom skills over auto-matched built-ins and guarantees every pinned skill is included', () => {
+    const customSkillA = {
+      id: 'agentic_rl_lab',
+      name: 'Agentic RL Lab',
+      source: 'custom' as const,
+      versionNote: 'custom',
+      docsHomeUrl: 'https://datawhalechina.github.io/agentic-rl-lab/',
+      repoUrl: 'https://github.com/datawhalechina/agentic-rl-lab',
+      aliases: ['agentic-rl-lab', 'grpo'],
+      description: 'RL post-training algorithms',
+      lastSyncedAt: '2026-12-21',
+      topics: [
+        {
+          id: 'rl_grpo',
+          title: 'GRPO 组内相对优势归一化',
+          keywords: ['grpo', 'advantage'],
+          sourceUrl: 'https://github.com/datawhalechina/agentic-rl-lab',
+          internalsSummary: '无 Critic 组内相对奖励归一化公式。',
+          codeOrConfigAnchors: ['GRPO 组采样'],
+          resumeAngles: ['基于 GRPO 完成推理链后训练'],
+          interviewProbes: ['GRPO 去掉 Critic 带来的方差权衡是什么？'],
+        },
+        {
+          id: 'rl_dapo',
+          title: 'DAPO Clip-Higher 与动态采样',
+          keywords: ['dapo', 'clip'],
+          sourceUrl: 'https://github.com/datawhalechina/agentic-rl-lab',
+          internalsSummary: '非对称裁剪上界防止熵坍缩。',
+          codeOrConfigAnchors: ['Clip-Higher'],
+          resumeAngles: ['使用 DAPO 动态采样缓解零梯度'],
+          interviewProbes: ['为什么 DAPO 需要解耦裁剪上下界？'],
+        },
+      ],
+    };
+
+    const customSkillB = {
+      id: 'my_custom_eino',
+      name: 'CloudWeGo Eino',
+      source: 'custom' as const,
+      versionNote: 'custom',
+      docsHomeUrl: 'https://www.cloudwego.io/docs/eino/',
+      repoUrl: 'https://github.com/cloudwego/eino',
+      aliases: ['eino'],
+      description: 'Go agent orchestration framework',
+      lastSyncedAt: '2026-12-21',
+      topics: [
+        {
+          id: 'eino_graph',
+          title: 'Eino 强类型 Graph 编排与流式转发',
+          keywords: ['eino', 'graph', 'stream'],
+          sourceUrl: 'https://github.com/cloudwego/eino',
+          internalsSummary: '编译期强类型图节点编排与自动流拼接。',
+          codeOrConfigAnchors: ['compose.Graph'],
+          resumeAngles: ['基于 Eino 强类型图实现流式 Agent 编排'],
+          interviewProbes: ['Eino 的四类流式签名如何自动桥接？'],
+        },
+      ],
+    };
+
+    const merged = mergeFrameworkSkills([customSkillA, customSkillB]);
+
+    // 1. Pinned custom skill must beat two auto-matched built-ins (RAGFlow + WeKnora)
+    const pinnedOverAuto = retrieveFrameworkSkillContext({
+      skills: merged,
+      pinnedSkillIds: ['agentic_rl_lab'],
+      disabledSkillIds: [],
+      jd: null,
+      queryText: 'RAGFlow WeKnora 混合检索 RRF 重排',
+    });
+    expect(pinnedOverAuto.matches[0]?.skill.id).toBe('agentic_rl_lab');
+    expect(pinnedOverAuto.matches[0]?.reason).toBe('pinned');
+    expect(pinnedOverAuto.matches[0]?.topics).toHaveLength(2);
+    expect(pinnedOverAuto.promptBlock).toContain('Agentic RL Lab');
+    expect(pinnedOverAuto.promptBlock).toContain('GRPO');
+
+    // 2. Multiple pinned built-ins + pinned custom skill share budget round-robin (custom is never starved)
+    const threePinned = retrieveFrameworkSkillContext({
+      skills: merged,
+      pinnedSkillIds: ['ragflow', 'weknora', 'agentic_rl_lab'],
+      disabledSkillIds: [],
+      jd: null,
+      queryText: '通用企业系统',
+    });
+    expect(threePinned.matches.map((m) => m.skill.id)).toEqual([
+      'ragflow',
+      'weknora',
+      'agentic_rl_lab',
+    ]);
+    expect(threePinned.matches.reduce((sum, m) => sum + m.topics.length, 0)).toBe(4);
+    expect(threePinned.promptBlock).toContain('Agentic RL Lab');
+
+    // 3. Pinning more skills than default maxTotalTopics (5 > 4) still includes every pinned skill
+    const fivePinned = retrieveFrameworkSkillContext({
+      skills: merged,
+      pinnedSkillIds: ['ragflow', 'weknora', 'deerflow', 'agentic_rl_lab', 'my_custom_eino'],
+      disabledSkillIds: [],
+      jd: null,
+      queryText: '',
+    });
+    expect(fivePinned.matches.map((m) => m.skill.id)).toEqual([
+      'ragflow',
+      'weknora',
+      'deerflow',
+      'agentic_rl_lab',
+      'my_custom_eino',
+    ]);
+    expect(fivePinned.matches.every((m) => m.topics.length >= 1)).toBe(true);
+    expect(fivePinned.promptBlock).toContain('CloudWeGo Eino');
+  });
 });
 
 
