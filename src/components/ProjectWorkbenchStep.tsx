@@ -7,10 +7,12 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardCopy,
   Columns2,
   Compass,
   Database,
   EyeOff,
+  FileText,
   GitBranch,
   Layers,
   ListChecks,
@@ -58,6 +60,7 @@ import {
   type FrameworkSkillContextInput,
   type ProjectConcisenessMode,
 } from '../services/agentWorkflows';
+import { CoachMarkdown } from './LazyCoachMarkdown';
 
 interface ProjectWorkbenchStepProps {
   projects: ProjectItem[];
@@ -1320,6 +1323,12 @@ export function ProjectWorkbenchStep({
                     setDetailTab('draft');
                     onNotify('已清除该项目的演进蓝图（保留当前简历正文）。', 'info');
                   }}
+                  onCopyGuide={(text) => {
+                    void navigator.clipboard
+                      .writeText(text)
+                      .then(() => onNotify('已复制项目可复现手册（Markdown）到剪贴板。', 'success'))
+                      .catch(() => onNotify('复制失败，请手动选中文本复制。', 'error'));
+                  }}
                 />
               ) : (
                 <>
@@ -1729,6 +1738,36 @@ function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindin
   );
 }
 
+function buildBlueprintMarkdownExport(blueprint: ProjectBlueprint): string {
+  const parts: string[] = [
+    `## 讲故事主线\n\n${blueprint.storyArc}`,
+    blueprint.problemAndConstraints ? `## 现实约束与职责边界\n\n${blueprint.problemAndConstraints}` : '',
+    blueprint.reproducibleGuideMarkdown
+      ? `## 完整工程复现手册\n\n${blueprint.reproducibleGuideMarkdown}`
+      : [
+          '## 数据与冷启动',
+          blueprint.dataGrounding.rawDataSources.length
+            ? `- 原始数据源：${blueprint.dataGrounding.rawDataSources.join('；')}`
+            : '',
+          blueprint.dataGrounding.labelOrEvalStrategy
+            ? `- 标签/真值策略：${blueprint.dataGrounding.labelOrEvalStrategy}`
+            : '',
+          blueprint.dataGrounding.coldStartPath
+            ? `- Day-1 冷启动：${blueprint.dataGrounding.coldStartPath}`
+            : '',
+          blueprint.reproducibility.inputOutputContract
+            ? `## 输入输出契约\n\n${blueprint.reproducibility.inputOutputContract}`
+            : '',
+          blueprint.reproducibility.keySteps.length
+            ? `## 复现步骤\n\n${blueprint.reproducibility.keySteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+  ];
+  return parts.filter(Boolean).join('\n\n');
+}
+
 function ProjectBlueprintPanel({
   blueprint,
   busy,
@@ -1737,6 +1776,7 @@ function ProjectBlueprintPanel({
   onRedistill,
   onRebuild,
   onClear,
+  onCopyGuide,
 }: {
   blueprint: ProjectBlueprint;
   busy: boolean;
@@ -1745,6 +1785,7 @@ function ProjectBlueprintPanel({
   onRedistill: () => void;
   onRebuild: () => void;
   onClear: () => void;
+  onCopyGuide: (markdown: string) => void;
 }) {
   return (
     <section className="rounded-xl border border-[#0f766e]/25 bg-[#faf9f6] p-4">
@@ -1752,7 +1793,7 @@ function ProjectBlueprintPanel({
         <div className="flex flex-wrap items-center gap-2">
           <Compass className="h-4 w-4 shrink-0 text-[#0f766e]" />
           <span className="text-xs font-semibold text-[#171717]">
-            可复现项目演进蓝图（故事主线与复现步骤）
+            可复现项目演进蓝图（故事主线与复现手册）
           </span>
           <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
             仅用于复现与面试备考 · 不导出到简历
@@ -1760,6 +1801,15 @@ function ProjectBlueprintPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onCopyGuide(buildBlueprintMarkdownExport(blueprint))}
+            className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-white px-2 py-1 text-[11px] font-medium text-[#57534e] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e]"
+            title="复制整份可复现演进蓝图与手册（Markdown）"
+          >
+            <ClipboardCopy className="h-3 w-3" />
+            <span>复制手册</span>
+          </button>
           <button
             type="button"
             onClick={onBackToDraft}
@@ -1917,6 +1967,19 @@ function ProjectBlueprintPanel({
               </p>
             )}
           </div>
+
+          {/* 4.5 Full Reproducible Markdown Handbook */}
+          {blueprint.reproducibleGuideMarkdown && (
+            <div className="space-y-2.5 rounded-lg border border-[#0f766e]/25 bg-white p-4">
+              <div className="flex items-center justify-between gap-2 border-b border-[#f0efea] pb-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0f766e]">
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>完整工程复现手册（输入输出样例 · 样本构造 · 分步搭建 · 离线评测）</span>
+                </div>
+              </div>
+              <CoachMarkdown content={blueprint.reproducibleGuideMarkdown} />
+            </div>
+          )}
 
           {/* 5. Red-Team Plausibility Sanity Checks */}
           {blueprint.sanityChecks.length > 0 && (

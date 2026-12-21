@@ -1805,6 +1805,8 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
           mitigation: '以历史自然续约/流失结案结果作客观真值，仅对边界难例小比例抽检校准。',
         },
       ],
+      reproducibleGuideMarkdown:
+        '### 1. 业务流与输入输出样例\n输入客户快照与近 30 天活跃日志，输出续约风险概率与 Top-3 SHAP 归因。\n### 2. 数据与标签构建实操\n按合同到期前 60 天截断观察期特征，取自然到期结案结果作客观标签。',
     };
 
     const sampleDraftJson = {
@@ -1893,9 +1895,10 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(blueprint.evolutionStages).toHaveLength(3);
     expect(blueprint.sanityChecks).toHaveLength(1);
     expect(blueprint.dataGrounding.rawDataSources).toHaveLength(2);
+    expect(blueprint.reproducibleGuideMarkdown).toContain('业务流与输入输出样例');
     expect(computeRealismScore(lintProjectDraft(draft, nameOnlyProject.name))).toBe(100);
 
-    // Stage 1 prompt enforces realistic label grounding; Stage 2 prompt strictly receives the blueprint
+    // Stage 1 prompt enforces realistic label grounding & reproducible handbook; Stage 2 enforces fluent story prose without [待核实] spam
     const stage1Body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
       messages: Array<{ role: string; content: string }>;
     };
@@ -1903,6 +1906,8 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       messages: Array<{ role: string; content: string }>;
     };
     expect(stage1Body.messages[0].content).toContain('严禁凭空假设“天然拥有大规模专家精标样本”');
+    expect(stage1Body.messages[0].content).toContain('reproducibleGuideMarkdown');
+    expect(stage2Body.messages[0].content).toContain('严禁把 [待核实] 贴在普通职责、架构方案或每句话末尾');
     expect(stage2Body.messages[1].content).toContain('项目可复现演进蓝图');
     expect(stage2Body.messages[1].content).toContain('v0 零标注规则基线');
 

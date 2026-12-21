@@ -384,6 +384,18 @@ export function lintProjectDraft(
     });
   }
 
+  const allVerifyMatches = proseForPremise.match(/[\[【]\s*待(?:核实|确认)[^\]】]*[\]】]/g) ?? [];
+  if (allVerifyMatches.length >= 6) {
+    findings.push({
+      ruleId: 'missing_grounding',
+      severity: 'warn',
+      message: `正文中出现了 ${allVerifyMatches.length} 处 [待核实] 占位，读起来像半成品模板。`,
+      excerpt: allVerifyMatches.slice(0, 6).join(' '),
+      suggestion:
+        '[待核实] 仅应保留在缺失的具体量化数字处（建议单个项目 2-4 处），请删除贴在职责、架构方案或每句话末尾的多余占位，把核对事项移至下方「面试前待核实指标清单」。',
+    });
+  }
+
   return findings;
 }
 

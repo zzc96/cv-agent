@@ -192,6 +192,19 @@ describe('realismCheck', () => {
         (f) => f.ruleId === 'implausible_premise' && f.message.includes('逻辑跳步'),
       ),
     ).toBe(true);
+
+    const placeholderSpamDraft = makeGroundedDraft({
+      background: '面向设备告警降噪场景，负责预测建模[待核实]。',
+      architecture: '先用规则兜底[待核实]，再按日志造样本训练LightGBM[待核实]，异常回退规则[待核实]。',
+      challenges: ['右删失校准[待核实]。', '超时降级处理[待核实]。'],
+      outcomes: ['PR-AUC 提升[待核实]。'],
+      techStack: ['Python', 'LightGBM', 'SQL', 'FastAPI'],
+    });
+    expect(
+      lintProjectDraft(placeholderSpamDraft).some(
+        (f) => f.ruleId === 'missing_grounding' && f.message.includes('[待核实]'),
+      ),
+    ).toBe(true);
   });
 });
 

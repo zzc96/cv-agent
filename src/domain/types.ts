@@ -134,6 +134,7 @@ export interface ProjectBlueprint {
   evolutionStages: BlueprintEvolutionStage[];
   reproducibility: BlueprintReproSpec;
   sanityChecks: BlueprintSanityCheck[];
+  reproducibleGuideMarkdown?: string;
   generatedAt?: string;
 }
 
