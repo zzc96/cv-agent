@@ -7,6 +7,8 @@ import { projectBody, selectResumeContent } from '../domain/resumeContent';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
   AuditRecommendation,
+  BlueprintEvolutionStage,
+  BlueprintSanityCheck,
   CoachMessage,
   CoachMode,
   EducationEntry,
@@ -17,6 +19,7 @@ import type {
   JobDescription,
   LlmSettings,
   ProjectAudit,
+  ProjectBlueprint,
   ProjectItem,
   ProjectStructuredDraft,
   ResumeDoc,
@@ -451,34 +454,266 @@ export function countDraftCharacters(draft: ProjectStructuredDraft): number {
 }
 
 const DEPTH_CONTRAST_EXAMPLE = [
-  '写法深浅对比（务必对齐右侧“深度简历写法”，严禁写成左侧“浅层口号串烧”）：',
-  '- 浅写反例（禁止）：采用关键词与向量混合检索及重排；显式状态机编排，工具调用通过 Schema 校验、幂等键、限时重试兜底；按告警类型统计任务完成率与 P95 延迟 [待核实]。技术栈：RAG / 向量数据库 / 大模型',
-  '- 深度正例（目标）：按 Markdown AST 标题树切分并独立抽取表格索引，采用父子块回溯（小块检索、父块回填）；BGE-M3 + BM25 双路召回后以动态 α 加权 RRF 融合，经 bge-reranker-v2-m3（ONNX 批推理）精排 Top-5 并设分数阈值拒答。基于 LangGraph 定制 TypedDict State + Checkpointer 持久化与 interrupt_before 高危操作断点审批，前置意图路由动态裁剪绑定工具（Dynamic Tool Binding），将 Pydantic 字段级校验错误回注模型限次自纠。成果：离线评测集 Recall@5 较纯向量基线提升 [待核实]，工具参数一次通过率提升至 [待核实]，P95 延迟压降至 [待核实]。技术栈：Python / LangGraph / Qdrant / BGE-M3 / bge-reranker-v2-m3 / FastAPI / Redis',
+  '写法深浅与叙事逻辑对比（务必对齐右侧“讲故事式因果演进 + 可复现底层写法”，严禁写成左侧“假大空前提或浅层口号串烧”）：',
+  '- 反例 1（假前提、无冷启动）：收集大量专家标注样本，使用 LR 和 LightGBM 进行预测并调参对比特征重要性，最终提升了预测准确率 [待核实]。',
+  '- 反例 2（浅层口号串烧）：采用关键词与向量混合检索及重排；显式状态机编排，工具调用通过 Schema 校验、幂等键、限时重试兜底；按告警类型统计任务完成率与 P95 延迟 [待核实]。技术栈：RAG / 向量数据库 / 大模型',
+  '- 正例（目标：现实前提 + v0→v1→v2 因果递进 + 看完能复现）：冷启动阶段无大规模专家标注，v0 先按历史结案工单/自然业务回流构建弱监督银标与规则基线跑通；针对规则在长尾组合条件误杀高的问题，v1 按观察期/表现期防穿越切分样本，引入 LightGBM（仅对边界不确定样本做少量专家抽检校准）与 WOE/PSI 特征筛选；v2 补齐离线/在线特征一致性与低置信降级规则兜底。成果：跨期 OOT 验证 KS 较规则基线提升 [待核实]，人工复核量压降 [待核实]。技术栈：Python / LightGBM / SQL / Redis / FastAPI',
 ].join('\n');
+
+const PLAUSIBILITY_AND_STORY_RULES = [
+  '真实前提、因果演进与可复现硬红线（必须严格遵守）：',
+  '1. 【杜绝假大空数据/标注前提】严禁凭空假设“天然拥有大规模专家精标样本”或“完美黄金数据集”。凡涉及预测/分类/排序/微调/RL/评测，必须先讲清现实可落地的样本与标签来源（如：业务自然闭环结果如违约/流失/结案/点击转化日志、规则/弱监督银标冷启动、主动学习仅让专家抽检 Top 1%-5% 高不确定性边界样本、或合成数据+抽样校准），并处理标注延迟、类别失衡与防数据穿越。',
+  '2. 【讲故事式层层递进（因果链）】拒绝静态名词拼盘！必须按「业务现场与硬约束 → 先做最务实可落地的 v0 基线 → 上线/验证暴露具体瓶颈或 Badcase → 倒逼引入 v1 核心机制/数据飞轮 → v2 工程收口（延迟/成本/异常降级/防漂移）」递进展开，每一项模型、框架或算法都必须由前一步的痛点“逼出来”。',
+  '3. 【看完能复现】交代清楚输入数据形态、关键处理/特征/检索/编排步骤、输出给谁消费，以及相对基线的验证口径；缺少真实数据的数值用简短 [待核实] 占位并把核对口径放入 metricsToVerify。',
+].join('\n');
+
+function isRawProjectBlueprint(val: unknown): val is Record<string, unknown> {
+  return (
+    isRecord(val) &&
+    typeof val.storyArc === 'string' &&
+    isRecord(val.dataGrounding) &&
+    Array.isArray(val.evolutionStages) &&
+    val.evolutionStages.length > 0 &&
+    isRecord(val.reproducibility)
+  );
+}
+
+function normalizeProjectBlueprint(raw: Record<string, unknown>): ProjectBlueprint {
+  const rawData = isRecord(raw.dataGrounding) ? raw.dataGrounding : {};
+  const rawRepro = isRecord(raw.reproducibility) ? raw.reproducibility : {};
+
+  const evolutionStages: BlueprintEvolutionStage[] = Array.isArray(raw.evolutionStages)
+    ? raw.evolutionStages
+        .filter(isRecord)
+        .map((item, idx) => ({
+          stage: asString(item.stage, `阶段 v${idx}`),
+          triggerBottleneck: asString(item.triggerBottleneck),
+          solutionDesign: asString(item.solutionDesign),
+          tradeoffAndGuardrail: asString(item.tradeoffAndGuardrail),
+        }))
+        .filter((s) => s.solutionDesign || s.triggerBottleneck)
+        .slice(0, 4)
+    : [];
+
+  const sanityChecks: BlueprintSanityCheck[] = Array.isArray(raw.sanityChecks)
+    ? raw.sanityChecks
+        .filter(isRecord)
+        .map((item) => ({
+          assumption: asString(item.assumption),
+          realityRisk: asString(item.realityRisk),
+          mitigation: asString(item.mitigation),
+        }))
+        .filter((s) => s.assumption && (s.realityRisk || s.mitigation))
+        .slice(0, 4)
+    : [];
+
+  return {
+    storyArc: asString(raw.storyArc),
+    problemAndConstraints: asString(raw.problemAndConstraints),
+    dataGrounding: {
+      rawDataSources: asStringArray(rawData.rawDataSources).slice(0, 5),
+      labelOrEvalStrategy: asString(rawData.labelOrEvalStrategy),
+      coldStartPath: asString(rawData.coldStartPath),
+    },
+    evolutionStages,
+    reproducibility: {
+      inputOutputContract: asString(rawRepro.inputOutputContract),
+      keySteps: asStringArray(rawRepro.keySteps).slice(0, 7),
+      verificationProtocol: asString(rawRepro.verificationProtocol),
+    },
+    sanityChecks,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+export function formatBlueprintForPrompt(blueprint: ProjectBlueprint): string {
+  const lines: string[] = [
+    '=== 项目可复现演进蓝图（严格以此为叙事主线与技术底座，禁止偏离或编造蓝图外未出现的组件） ===',
+    `【讲故事主线】${blueprint.storyArc}`,
+    blueprint.problemAndConstraints ? `【业务现场与硬约束】${blueprint.problemAndConstraints}` : '',
+    '【真实数据与冷启动落地】',
+    blueprint.dataGrounding.rawDataSources.length > 0
+      ? `- 原始数据来源：${blueprint.dataGrounding.rawDataSources.join('；')}`
+      : '',
+    blueprint.dataGrounding.labelOrEvalStrategy
+      ? `- 标签/真值与评测策略：${blueprint.dataGrounding.labelOrEvalStrategy}`
+      : '',
+    blueprint.dataGrounding.coldStartPath
+      ? `- Day-1 冷启动路径：${blueprint.dataGrounding.coldStartPath}`
+      : '',
+  ];
+
+  if (blueprint.evolutionStages.length > 0) {
+    lines.push('【v0 → v1 → v2 因果演进链】');
+    for (const stage of blueprint.evolutionStages) {
+      lines.push(`- ${stage.stage}`);
+      if (stage.triggerBottleneck) lines.push(`  · 触发瓶颈：${stage.triggerBottleneck}`);
+      if (stage.solutionDesign) lines.push(`  · 可复现方案：${stage.solutionDesign}`);
+      if (stage.tradeoffAndGuardrail) lines.push(`  · 权衡与兜底：${stage.tradeoffAndGuardrail}`);
+    }
+  }
+
+  lines.push('【端到端复现规格】');
+  if (blueprint.reproducibility.inputOutputContract) {
+    lines.push(`- 输入/输出契约：${blueprint.reproducibility.inputOutputContract}`);
+  }
+  if (blueprint.reproducibility.keySteps.length > 0) {
+    lines.push(
+      `- 复现实施步骤：\n${blueprint.reproducibility.keySteps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`,
+    );
+  }
+  if (blueprint.reproducibility.verificationProtocol) {
+    lines.push(`- 验证与归因协议：${blueprint.reproducibility.verificationProtocol}`);
+  }
+
+  if (blueprint.sanityChecks.length > 0) {
+    lines.push('【红队前提自审（已排雷点）】');
+    for (const check of blueprint.sanityChecks) {
+      lines.push(`- 前提「${check.assumption}」：风险=${check.realityRisk}；破解=${check.mitigation}`);
+    }
+  }
+
+  return lines.filter(Boolean).join('\n');
+}
+
+export async function generateProjectBlueprintWithLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem;
+    track: TargetTrackId;
+    resume: ResumeDoc | null;
+    jd: JobDescription | null;
+    skillContext?: FrameworkSkillContextInput;
+    signal?: AbortSignal;
+  },
+): Promise<ProjectBlueprint> {
+  const isNameOnly = params.project.source === 'added_by_name' && !params.project.originalText.trim();
+  const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
+  const skillPromptBlock = buildFrameworkSkillPromptBlock(
+    params.skillContext,
+    params.jd,
+    params.project,
+  );
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一名在一线互联网与 AI 团队带过多个生产系统的 Principal 架构师兼严苛的技术评审官。',
+        '你的任务不是直接写一段简历，而是先为候选人的这个项目构思一份「像讲故事一样层层递进、前提完全经得起推敲、看完就能照着复现搭建」的端到端工程演进蓝图（Project Blueprint）。',
+        buildTrackGuardrails(params.track),
+        '',
+        PLAUSIBILITY_AND_STORY_RULES,
+        '',
+        depthGuidance.promptBlock,
+        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+        '',
+        isNameOnly
+          ? '当前场景：用户仅提供了项目名称与少量线索。你必须主动替候选人把关现实可行性——绝不默认“拥有大规模专家标注/现成高质量训练集/无限算力”，而是从真实世界最苛刻的冷启动约束出发，设计一条任何人看了都能点头认可且能照步骤复现出来的 v0 → v1 → v2 演进路线；凡涉及具体业务数字或待确认边界，统一标注 [待核实]。'
+          : '当前场景：用户提供了原简历项目文本。严格以原文本事实为锚点，不篡改已有真实经历与数字，帮其补全背后的因果演进链、真实数据/标签来源逻辑与可复现步骤，并把原表述中可能被面试官质疑的前提漏洞在 sanityChecks 里显式排雷。',
+        '',
+        '请只返回一个严格合法的 JSON 对象，结构如下：',
+        '{',
+        '  "storyArc": "100-180 字的完整讲故事主线：一句话交代业务现场与硬约束 -> 为什么先做 v0 -> v0 暴露什么真实瓶颈 -> v1/v2 如何一步步拿到数据并迭代破局 -> 最终达到什么可控状态",',
+        '  "problemAndConstraints": "80-150 字：真实业务痛点、线上硬约束（标注稀缺/标注延迟/权限只读/P95 延迟/成本预算/样本偏置等）与个人职责边界",',
+        '  "dataGrounding": {',
+        '    "rawDataSources": ["2-4 条真实可获取的原始数据源（如业务库快照、历史工单表、线上埋点日志、非结构化文档等）"],',
+        '    "labelOrEvalStrategy": "80-160 字：明确说明训练标签或评测真值如何低成本获取（自然回流/隐式反馈/观察期与表现期/规则银标/主动学习少量抽检），严禁空口假设大规模专家精标，并说明如何防止样本泄露或偏置",',
+        '    "coldStartPath": "60-120 字：Day-1 样本极少或零标注时怎么先上线跑通并形成数据飞轮"',
+        '  },',
+        '  "evolutionStages": [',
+        '    {',
+        '      "stage": "v0 冷启动基线（写清核心做法名称）",',
+        '      "triggerBottleneck": "为什么要先做这个最简版本（冷启动/零标注/验证链路约束）",',
+        '      "solutionDesign": "80-140 字：可复现的具体实现机制、核心数据流与参数/规则策略",',
+        '      "tradeoffAndGuardrail": "40-80 字：该阶段的明显局限、兜底边界以及暴露出的下一阶段瓶颈"',
+        '    },',
+        '    {',
+        '      "stage": "v1 核心瓶颈破局（写清引入的新机制）",',
+        '      "triggerBottleneck": "v0 暴露的哪类具体 Badcase / 误杀 / 召回缺失 / 特征瓶颈逼出了 v1",',
+        '      "solutionDesign": "80-140 字：具体可复现的数据构造、特征/检索/模型/编排改造方案",',
+        '      "tradeoffAndGuardrail": "40-80 字：为什么选它而非替代方案，以及成本/延迟/偏差权衡"',
+        '    },',
+        '    {',
+        '      "stage": "v2 规模化优化与线上治理",',
+        '      "triggerBottleneck": "v1 放量或长尾场景下暴露的新矛盾（延迟/成本/漂移/幻觉/一致性）",',
+        '      "solutionDesign": "80-140 字：具体可复现的工程优化、降级熔断、特征一致性或评测飞轮机制",',
+        '      "tradeoffAndGuardrail": "40-80 字：线上监控指标、拒答/降级阈值与已知边界"',
+        '    }',
+        '  ],',
+        '  "reproducibility": {',
+        '    "inputOutputContract": "80-140 字：端到端输入字段/触发时机 -> 核心流水线模块 -> 输出 Schema 与下游消费方",',
+        '    "keySteps": ["4-6 条按顺序照着就能复现搭建的具体实施步骤（包含数据处理、基线构建、核心模块实现、评测回放与上线兜底）"],',
+        '    "verificationProtocol": "60-120 字：如何验证 v1/v2 真的比 v0 好（跨期 OOT / 离线黄金集 / Badcase 切片 / 灰度 A/B 口径）"',
+        '  },',
+        '  "sanityChecks": [',
+        '    {',
+        '      "assumption": "行家/面试官最可能质疑的 1 个隐含前提（如：样本标签从哪来？为什么不用更简单方案？线上线下特征如何对齐？）",',
+        '      "realityRisk": "如果按粗糙做法，为什么在真实生产中会翻车",',
+        '      "mitigation": "本蓝图是如何务实破解该风险的（若涉及候选人真实口径，注明需核实点）"',
+        '    }',
+        '  ]',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        formatResumeContext(params.resume),
+        '',
+        formatJdContext(params.jd),
+        '',
+        `目标项目名称：${params.project.name}`,
+        params.project.companyOrContext ? `所属公司/场景：${params.project.companyOrContext}` : '',
+        params.project.role ? `担任角色：${params.project.role}` : '',
+        params.project.period ? `时间段：${params.project.period}` : '',
+        params.project.userHint
+          ? `用户补充线索与现实约束（务必优先遵循）：${params.project.userHint}`
+          : '',
+        params.project.audit?.suggestedAngle ? `诊断建议切入点：${params.project.audit.suggestedAngle}` : '',
+        params.project.originalText.trim()
+          ? `原简历项目文本：\n${params.project.originalText}`
+          : '（该项目仅提供项目名称，请严格从真实工程冷启动约束出发，构思一条逻辑闭环、可复现、经得起行家深挖的完整演进蓝图。）',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(
+    settings,
+    messages,
+    isRawProjectBlueprint,
+    '可复现项目演进蓝图构思',
+    { temperature: 0.3, signal: params.signal },
+  );
+
+  return normalizeProjectBlueprint(parsed);
+}
 
 function buildConcisenessRules(mode: ProjectConcisenessMode): string[] {
   if (mode === 'standard') {
     return [
-      '篇幅与密度约束（深度主力版）：总字数控制在 320-440 字，聚焦 2-3 个贴合目标 JD 的核心技术点把底层机制写透，删除一切空泛套话。',
+      '篇幅与密度约束（深度主力版）：总字数控制在 320-440 字，像讲一个严密的工程演进故事一样层层递进，聚焦 2-3 个贴合目标 JD 的核心技术点把前提与底层机制写透，删除一切空泛套话。',
       '请只返回一个合法 JSON 对象：',
       '{',
-      '  "background": "1 句短句（35-60 字），写清业务场景、关键工程约束（权限/延迟/成本/数据规模）与个人职责边界",',
-      '  "architecture": "2-3 句高密度短句（110-160 字），写清核心数据流、具体框架内部机制（如切片索引结构、双路融合权重策略、图状态机/Reducer/Checkpointer 或微调注入层/推理引擎）与对比基线的权衡",',
-      '  "challenges": ["严格 2-3 条，每条 55-85 字，严格写清 线上瓶颈/现象 -> 底层根因 -> 具体框架或算法机制改造 -> 权衡与兜底边界（禁止口号串烧）"],',
-      '  "outcomes": ["严格 2 条，每条 35-55 字，必须写成【基线对比下的结果变化】句式（如较基线 Recall@5 提升 [待核实]、P95 延迟压降至 [待核实]），严禁写成“按 XX 统计/监控了 YY 指标”的统计计划"],',
-      '  "techStack": ["5-8 项具体可落地组件名（如 LangGraph、Qdrant、BGE-M3、bge-reranker-v2-m3、vLLM、Redis），严禁出现 向量数据库/大模型/RAG/Agent 等大类统称"],',
-      '  "metricsToVerify": ["需要候选人面试前核实或替换为真实数据的具体条目与口径（不放入简历正文）"]',
+      '  "background": "1 句短句（35-60 字），写清业务现场、真实硬约束（如无大规模专家标注/冷启动/权限/延迟/成本）与个人职责边界",',
+      '  "architecture": "2-3 句高密度递进短句（110-160 字），按【v0 务实冷启动/基线 -> 暴露具体瓶颈 -> v1 数据/标签构建或核心框架机制破局 -> v2 工程收口与兜底】的因果主线串联，写清核心数据流与底层选型权衡，禁止静态名词堆砌",',
+      '  "challenges": ["严格 2-3 条，每条 55-85 字，沿演进故事线写清 具体瓶颈/前提矛盾（如缺标注/样本偏置/切分断层/幻觉） -> 底层根因 -> 可复现的数据或机制改造 -> 权衡与兜底边界（禁止口号串烧）"],',
+      '  "outcomes": ["严格 2 条，每条 35-55 字，必须写成【相对 v0 基线的结果变化】句式（如跨期 OOT KS 较规则基线提升 [待核实]、Recall@5 较纯向量基线提升 [待核实]），严禁写成“按 XX 统计/监控了 YY 指标”的统计计划"],',
+      '  "techStack": ["5-8 项具体可落地组件名（如 LightGBM、LangGraph、Qdrant、BGE-M3、bge-reranker-v2-m3、vLLM、Redis），严禁出现 向量数据库/大模型/RAG/Agent 等大类统称"],',
+      '  "metricsToVerify": ["需要候选人面试前核实或替换为真实数据的具体条目与口径（含数据规模、样本口径与指标数值，不放入简历正文）"]',
       '}',
     ];
   }
 
   return [
-    '篇幅与密度硬约束（精炼紧凑版）：全项正文总字数控制在 210-290 字内，聚焦最核心的 2 个底层机制打透，保留具体框架/算法机制与组件名，绝不为了省字数退化成抽象口号。',
+    '篇幅与密度硬约束（精炼紧凑版）：全项正文总字数控制在 210-290 字内，保留“真实冷启动前提 → v0 瓶颈 → 核心机制破局”的因果故事链与具体组件名，绝不为了省字数退化成抽象口号。',
     '请只返回一个合法 JSON 对象：',
     '{',
-    '  "background": "严格 1 句短句（30-50 字），直给业务场景、约束与个人职责",',
-    '  "architecture": "1-2 句短句（70-110 字），直给具体框架/检索/微调内部机制与 1 处基线权衡",',
-    '  "challenges": ["严格 2 条，每条 45-65 字，写清 具体瓶颈 -> 具体底层机制改造与权衡"],',
+    '  "background": "严格 1 句短句（30-50 字），直给业务场景、核心现实约束与个人职责",',
+    '  "architecture": "1-2 句递进短句（70-110 字），写清从 v0 基线/冷启动演进到核心框架或算法机制的因果主线与 1 处权衡",',
+    '  "challenges": ["严格 2 条，每条 45-65 字，写清 具体瓶颈/数据前提痛点 -> 可复现的底层机制改造与权衡"],',
     '  "outcomes": ["严格 1-2 条，每条 25-45 字，写清相对基线的变化结果 + 简短 [待核实]，严禁写成“统计/监控了某指标”的计划句式"],',
     '  "techStack": ["4-6 项具体工程组件名，严禁写 向量数据库/大模型/RAG 等大类统称"],',
     '  "metricsToVerify": ["把需要候选人面试前核对的具体数字与口径列在这里（不写入简历正文）"]',
@@ -495,10 +730,13 @@ export async function expandProjectWithLlm(
     jd: JobDescription | null;
     conciseness?: ProjectConcisenessMode;
     skillContext?: FrameworkSkillContextInput;
+    blueprint?: ProjectBlueprint | null;
+    signal?: AbortSignal;
   },
 ): Promise<ProjectStructuredDraft> {
   const mode: ProjectConcisenessMode = params.conciseness ?? 'standard';
   const isNameOnly = params.project.source === 'added_by_name' && !params.project.originalText.trim();
+  const activeBlueprint = params.blueprint ?? params.project.blueprint ?? null;
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
   const skillPromptBlock = buildFrameworkSkillPromptBlock(
     params.skillContext,
@@ -510,17 +748,21 @@ export async function expandProjectWithLlm(
     {
       role: 'system',
       content: [
-        '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长写出让面试官一眼看出候选人吃透框架底层原理与工程权衡的高密度 A4 简历条目。',
+        '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一个真实可复现的工程演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
         buildTrackGuardrails(params.track),
+        '',
+        PLAUSIBILITY_AND_STORY_RULES,
         '',
         depthGuidance.promptBlock,
         ...(skillPromptBlock ? ['', skillPromptBlock] : []),
         '',
         DEPTH_CONTRAST_EXAMPLE,
         '',
-        isNameOnly
-          ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明）。请结合候选人技术栈、目标 JD 与已挂载的官方框架技术知识库，挑选最贴合本项目的 2-3 个核心技术柱写透底层实现与权衡，拒绝把 5-6 个概念浅浅过一遍。凡未提供的量化数字，在正文用简短 [待核实] 占位，并将核对口径写入 metricsToVerify。'
-          : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；结合已挂载的官方框架知识库把原文偏泛化的表述升级为能经得起 3 轮深挖的具体框架机制与工程取舍，缺失的量化指标用简短 [待核实] 标注。',
+        activeBlueprint
+          ? '当前场景（双层提炼）：系统已完成【可复现项目演进蓝图】与前提排雷。请你严格基于该蓝图的故事主线、数据/标签冷启动策略、v0→v1→v2 演进链与复现机制提炼简历正文——保留蓝图里的因果递进感与关键落地细节，严禁引入蓝图中不存在的技术组件或与蓝图矛盾的假设；未提供的量化数字一律用简短 [待核实] 占位并将核对口径写入 metricsToVerify。'
+          : isNameOnly
+            ? '当前场景：用户仅提供了一个新项目名称（及少量补充说明）。请结合候选人技术栈、目标 JD 与已挂载的官方框架技术知识库，先确保数据来源与冷启动前提完全现实（严禁假设大规模专家标注），按 v0 基线 → 暴露瓶颈 → v1/v2 演进的故事因果链聚焦 2-3 个核心技术点写透，拒绝名词平铺。凡未提供的量化数字，在正文用简短 [待核实] 占位，并将核对口径写入 metricsToVerify。'
+            : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；结合已挂载的官方框架知识库把原文偏泛化的表述升级为因果递进、前提合理且能经得起 3 轮深挖的具体框架机制与工程取舍，缺失的量化指标用简短 [待核实] 标注。',
         ...buildConcisenessRules(mode),
       ].join('\n'),
     },
@@ -540,6 +782,7 @@ export async function expandProjectWithLlm(
         params.project.originalText.trim()
           ? `原简历项目文本：\n${params.project.originalText}`
           : '（该项目由用户按项目名称新增，原简历中无原文。）',
+        ...(activeBlueprint ? ['', formatBlueprintForPrompt(activeBlueprint)] : []),
       ]
         .filter(Boolean)
         .join('\n'),
@@ -548,6 +791,7 @@ export async function expandProjectWithLlm(
 
   const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历深度补全与优化', {
     temperature: 0.3,
+    signal: params.signal,
   });
 
   const maxChallenges = mode === 'concise' ? 2 : 3;
@@ -564,6 +808,44 @@ export async function expandProjectWithLlm(
   };
 }
 
+export async function expandProjectWithBlueprintLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem;
+    track: TargetTrackId;
+    resume: ResumeDoc | null;
+    jd: JobDescription | null;
+    conciseness?: ProjectConcisenessMode;
+    skillContext?: FrameworkSkillContextInput;
+    signal?: AbortSignal;
+    onPhase?: (phase: 'blueprint' | 'draft') => void;
+  },
+): Promise<{ blueprint: ProjectBlueprint; draft: ProjectStructuredDraft }> {
+  params.onPhase?.('blueprint');
+  const blueprint = await generateProjectBlueprintWithLlm(settings, {
+    project: params.project,
+    track: params.track,
+    resume: params.resume,
+    jd: params.jd,
+    skillContext: params.skillContext,
+    signal: params.signal,
+  });
+
+  params.onPhase?.('draft');
+  const draft = await expandProjectWithLlm(settings, {
+    project: params.project,
+    track: params.track,
+    resume: params.resume,
+    jd: params.jd,
+    conciseness: params.conciseness,
+    skillContext: params.skillContext,
+    blueprint,
+    signal: params.signal,
+  });
+
+  return { blueprint, draft };
+}
+
 export async function deepenProjectDraftWithLlm(
   settings: LlmSettings,
   params: {
@@ -573,9 +855,12 @@ export async function deepenProjectDraftWithLlm(
     jd: JobDescription | null;
     draft: ProjectStructuredDraft;
     skillContext?: FrameworkSkillContextInput;
+    blueprint?: ProjectBlueprint | null;
+    signal?: AbortSignal;
   },
 ): Promise<ProjectStructuredDraft> {
   const projectWithDraft = { ...params.project, optimizedDraft: params.draft };
+  const activeBlueprint = params.blueprint ?? params.project.blueprint ?? null;
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, projectWithDraft);
   const skillPromptBlock = buildFrameworkSkillPromptBlock(
     params.skillContext,
@@ -587,8 +872,10 @@ export async function deepenProjectDraftWithLlm(
     {
       role: 'system',
       content: [
-        '你是一名一线大厂资深 AI/算法技术面试官。你的任务是对一份偏浅、偏泛化的项目草稿做「底层原理与框架深度重构」，让招聘方能直接看到候选人对 JD 所要求技术栈的底层掌控力。',
+        '你是一名一线大厂资深 AI/算法技术面试官。你的任务是对一份偏浅、前提存疑或逻辑跳跃的项目草稿做「前提排雷 + 演进叙事 + 底层原理与框架深度重构」，让招聘方能直接看到候选人对真实工程约束与 JD 技术栈的底层掌控力。',
         buildTrackGuardrails(params.track),
+        '',
+        PLAUSIBILITY_AND_STORY_RULES,
         '',
         depthGuidance.promptBlock,
         ...(skillPromptBlock ? ['', skillPromptBlock] : []),
@@ -596,11 +883,12 @@ export async function deepenProjectDraftWithLlm(
         DEPTH_CONTRAST_EXAMPLE,
         '',
         '深度重构硬性要求：',
-        '1. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 与已挂载官方框架知识库中的真实机制。',
-        '2. 聚焦 2-3 个最核心的技术点往深写透，删去泛泛而谈的边角功能描述，不靠堆概念充数。',
-        '3. 将 techStack 中所有宽泛类别名（向量数据库、大模型、RAG、Agent、缓存等）替换为具体工程组件名（5-8 项）。',
-        '4. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「基线对比下的结果变化 + [待核实]」句式。',
-        '5. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，总字数控制在 320-440 字，信息密度极高、不写水话。',
+        '1. 【前提合理性排雷】先审视原草稿是否存在经不起推敲的前提（如凭空假设大规模专家标注、提了 LR/LightGBM/监督模型或微调却未交代样本和标签从何而来、缺少 v0 基线直接跳重型架构），全部改写为有现实数据来源、合理冷启动路径与 v0→v1→v2 因果演进链的可复现叙事。',
+        '2. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 与已挂载官方框架知识库中的真实机制。',
+        '3. 聚焦 2-3 个最核心的技术点往深写透，删去泛泛而谈的边角功能描述，不靠堆概念充数。',
+        '4. 将 techStack 中所有宽泛类别名（向量数据库、大模型、RAG、Agent、缓存等）替换为具体工程组件名（5-8 项）。',
+        '5. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「相对基线的结果变化 + [待核实]」句式。',
+        '6. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，总字数控制在 320-440 字，信息密度极高、像讲故事一样层层递进。',
         '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
       ].join('\n'),
     },
@@ -613,6 +901,7 @@ export async function deepenProjectDraftWithLlm(
         '',
         `项目名称：${params.project.name}`,
         params.project.userHint ? `用户补充提示：${params.project.userHint}` : '',
+        ...(activeBlueprint ? ['', formatBlueprintForPrompt(activeBlueprint), ''] : []),
         `待深化的当前草稿（JSON）：\n${JSON.stringify(params.draft, null, 2)}`,
       ]
         .filter(Boolean)
@@ -622,6 +911,7 @@ export async function deepenProjectDraftWithLlm(
 
   const parsed = await chatCompletionJson(settings, messages, isRawProjectDraft, '项目经历底层原理深化', {
     temperature: 0.25,
+    signal: params.signal,
   });
 
   return {
@@ -765,7 +1055,16 @@ const INTERVIEW_FACTS = '以当前简历为准。待核实、待确认和 metric
 function formatInterviewProject(project: ProjectItem): string {
   const header = [project.name, project.companyOrContext, project.role, project.period].filter(Boolean);
   const detail = project.optimizedDraft ? JSON.stringify(project.optimizedDraft) : projectBody(project);
-  return [header.join(' | '), detail || '仅有项目名称或基本信息，先询问实际职责与做法。'].join('\n');
+  const blueprintNote = project.blueprint
+    ? `\n（以下为候选人内部复现与备考参考蓝图，可用于深挖冷启动、v0→v1→v2 演进与可复现步骤；其中涉及待核实假设须先向候选人确认真实边界）\n${formatBlueprintForPrompt(project.blueprint)}`
+    : '';
+  return [
+    header.join(' | '),
+    detail || '仅有项目名称或基本信息，先询问实际职责与做法。',
+    blueprintNote,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 interface RawInterviewQAsPayload {

@@ -140,5 +140,58 @@ describe('realismCheck', () => {
     expect(deepFindings).toEqual([]);
     expect(computeRealismScore(deepFindings)).toBe(100);
   });
+
+  it('flags implausible premises: massive expert labeling, ungrounded LR/LightGBM prediction, and no-baseline heavy paradigms', () => {
+    const fakeExpertDraft = makeGroundedDraft({
+      background: '面向设备故障预警场景，基于大规模专家标注样本构建预测模型。',
+      architecture: '先用 LR 做线性基线再切换 LightGBM 进行预测并对比线上延迟。',
+      challenges: ['特征维度较高，采用特征筛选并结合基线对比控制推理耗时。'],
+      techStack: ['Python', 'LightGBM', 'Scikit-learn', 'SQL'],
+    });
+    const fakeExpertFindings = lintProjectDraft(fakeExpertDraft, '设备故障预测系统');
+    const expertRule = fakeExpertFindings.find(
+      (f) => f.ruleId === 'implausible_premise' && f.severity === 'error',
+    );
+    expect(expertRule).toBeDefined();
+    expect(expertRule?.message).toContain('大规模专家标注');
+
+    const ungroundedMlDraft = makeGroundedDraft({
+      background: '面向 B2B 客户续约风险预警场景，负责预测建模与线上打分服务。',
+      architecture: '使用 LR 和 LightGBM 进行预测并对比 AUC 与 P95 延迟权衡，超时降级至默认分值。',
+      challenges: ['线上特征维度高且存在缺失，通过分箱编码与并行推理降低耗时。'],
+      outcomes: ['相对旧方案 KS 提升 [待核实]，推理延迟控制在 50ms 内 [待核实]。'],
+      techStack: ['Python', 'LightGBM', 'Scikit-learn', 'FastAPI'],
+    });
+    const ungroundedMlFindings = lintProjectDraft(ungroundedMlDraft, '客户续约风险预测');
+    expect(
+      ungroundedMlFindings.some(
+        (f) => f.ruleId === 'implausible_premise' && f.message.includes('未说明训练样本与正负标签'),
+      ),
+    ).toBe(true);
+
+    const groundedMlDraft = makeGroundedDraft({
+      background: '面向 B2B 客户续约风险预警场景，在冷启动无大规模专家标注约束下负责建模与线上打分。',
+      architecture:
+        'v0 先基于历史自然流失与续约结案回流构建规则基线；v1 按观察期/表现期防穿越切分正负样本，引入 LightGBM（仅对边界不确定样本做少量专家抽检校准）替代 LR 基线以捕获非线性交互，并监控 PSI 漂移与降级兜底。',
+      challenges: [
+        '正负样本高度失衡且存在特征穿越：严格按时间窗切片并引入 WOE/IV 筛选与概率校准，兼顾召回与误报成本。',
+      ],
+      outcomes: ['跨期 OOT 验证 KS 较 v0 规则基线提升 [待核实]，高风险客户人工复核命中率提升 [待核实]。'],
+      techStack: ['Python', 'LightGBM', 'SQL', 'FastAPI', 'Redis'],
+    });
+    expect(lintProjectDraft(groundedMlDraft, '客户续约风险预测')).toEqual([]);
+
+    const jumpToHeavyDraft = makeGroundedDraft({
+      architecture: '直接采用多智能体与 GraphRAG 知识图谱架构协同处理企业文档问答与工单编排。',
+      challenges: ['协同链路长，配置超时熔断和参数校验保证服务稳定运行。'],
+      techStack: ['Python', 'LangGraph', 'Neo4j', 'Qdrant'],
+    });
+    const jumpFindings = lintProjectDraft(jumpToHeavyDraft, '企业问答平台');
+    expect(
+      jumpFindings.some(
+        (f) => f.ruleId === 'implausible_premise' && f.message.includes('逻辑跳步'),
+      ),
+    ).toBe(true);
+  });
 });
 

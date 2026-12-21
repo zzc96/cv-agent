@@ -102,6 +102,41 @@ export interface ProjectStructuredDraft {
   metricsToVerify: string[];
 }
 
+export interface BlueprintEvolutionStage {
+  stage: string;
+  triggerBottleneck: string;
+  solutionDesign: string;
+  tradeoffAndGuardrail: string;
+}
+
+export interface BlueprintDataGrounding {
+  rawDataSources: string[];
+  labelOrEvalStrategy: string;
+  coldStartPath: string;
+}
+
+export interface BlueprintReproSpec {
+  inputOutputContract: string;
+  keySteps: string[];
+  verificationProtocol: string;
+}
+
+export interface BlueprintSanityCheck {
+  assumption: string;
+  realityRisk: string;
+  mitigation: string;
+}
+
+export interface ProjectBlueprint {
+  storyArc: string;
+  problemAndConstraints: string;
+  dataGrounding: BlueprintDataGrounding;
+  evolutionStages: BlueprintEvolutionStage[];
+  reproducibility: BlueprintReproSpec;
+  sanityChecks: BlueprintSanityCheck[];
+  generatedAt?: string;
+}
+
 export type RealismSeverity = 'warn' | 'error';
 
 export type RealismRuleId =
@@ -110,7 +145,8 @@ export type RealismRuleId =
   | 'vague_verb'
   | 'missing_tradeoff'
   | 'missing_grounding'
-  | 'shallow_abstraction';
+  | 'shallow_abstraction'
+  | 'implausible_premise';
 
 export interface RealismFinding {
   ruleId: RealismRuleId;
@@ -148,6 +184,7 @@ export interface ProjectItem {
   originalText: string;
   decision: ProjectDecision;
   audit: ProjectAudit | null;
+  blueprint?: ProjectBlueprint | null;
   optimizedDraft: ProjectStructuredDraft | null;
   realismFindings: RealismFinding[];
   interviewQAs: InterviewQA[];

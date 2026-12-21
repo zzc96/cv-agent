@@ -306,6 +306,84 @@ export function lintProjectDraft(
     });
   }
 
+  // 7. Implausible premises & causal logic jumps
+  const proseForPremise = [
+    draft.background,
+    draft.architecture,
+    ...draft.challenges,
+    ...draft.outcomes,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const MASSIVE_EXPERT_LABEL_REGEX =
+    /(?:大规模|海量|大量|数万|十万|几十万|百万)[条份级个]?(?:的)?(?:领域)?(?:专家|人工|医生|律师|风控专家)(?:手工|精细|精)?标注|(?:专家|人工)(?:手工)?标注(?:了)?(?:大规模|海量|数万|十万|几十万|百万)/;
+  const NEGATED_EXPERT_LABEL_REGEX =
+    /(?:无|缺乏|缺少|没有|不依赖|无法|避免|摆脱|难(?:以)?(?:拿到|获取|获得))[^，。；;]{0,8}(?:大规模|海量|大量|数万|十万|几十万|百万)[条份级个]?(?:的)?(?:领域)?(?:专家|人工|医生|律师|风控专家)/;
+  const LOW_COST_LABEL_QUALIFIER_REGEX =
+    /(?:主动学习|抽检|抽样|弱监督|预标|粗标|少量|半监督|伪标签)/;
+
+  for (const sentence of sentences) {
+    const massiveExpertMatch = MASSIVE_EXPERT_LABEL_REGEX.exec(sentence);
+    if (
+      massiveExpertMatch &&
+      !NEGATED_EXPERT_LABEL_REGEX.test(sentence) &&
+      !LOW_COST_LABEL_QUALIFIER_REGEX.test(sentence) &&
+      !VERIFY_MARKER_REGEX.test(sentence)
+    ) {
+      findings.push({
+        ruleId: 'implausible_premise',
+        severity: 'error',
+        message: `前提存疑：宣称依赖「${massiveExpertMatch[0]}」，现实业务中很难低成本拿到大规模专家精标样本。`,
+        excerpt: sentence.slice(0, 80),
+        suggestion:
+          '改为真实的低成本标签构造路径：如业务自然闭环结果（违约/流失/结案/点击回流）、规则+弱监督/银标冷启动，或仅对高不确定性边界样本用主动学习少量专家抽检。',
+      });
+      break;
+    }
+  }
+
+  const SUPERVISED_ML_MODEL_REGEX =
+    /(?:(?<![A-Za-z])lr(?![A-Za-z])|逻辑回归|lightgbm|xgboost|catboost|gbdt|随机森林|评分卡|预测模型|分类器|排序模型)/i;
+  const SUPERVISED_ML_ACTION_REGEX = /(?:预测|训练|建模|拟合|打分|二分类|多分类|排序)/;
+  const EXPLICIT_SUPERVISED_REGEX = /(?:监督学习|有监督训练)/;
+  const DATA_LABEL_ORIGIN_REGEX =
+    /(?:正负样本|标签|标注|日志|点击|转化|成交|复购|逾期|违约|欺诈|投诉|工单|结案|退货|流失|回流|观察期|表现期|弱监督|半监督|伪标签|主动学习|规则|冷启动|银标|负采样|合成|抽检|抽样|反馈|历史记录|历史数据|基准集|评测集|黄金集|埋点|行为数据)/;
+
+  const claimsSupervisedMl =
+    (SUPERVISED_ML_MODEL_REGEX.test(proseForPremise) &&
+      SUPERVISED_ML_ACTION_REGEX.test(proseForPremise)) ||
+    EXPLICIT_SUPERVISED_REGEX.test(proseForPremise);
+  if (claimsSupervisedMl && !DATA_LABEL_ORIGIN_REGEX.test(fullText)) {
+    findings.push({
+      ruleId: 'implausible_premise',
+      severity: 'warn',
+      message: '前提缺口：提到了监督模型预测/训练，但未说明训练样本与正负标签从何而来或冷启动如何跑通。',
+      excerpt: proseForPremise.slice(0, 80),
+      suggestion:
+        '补齐数据与标签前提：交代原始业务日志/自然结案回流如何定义正负样本，或无标注冷启动阶段如何通过规则基线/弱监督/抽检飞轮攒出首批训练集。',
+    });
+  }
+
+  const HEAVY_PARADIGM_REGEX =
+    /(?:多智能体|multi-?agent|graphrag|知识图谱|强化学习|(?<![A-Za-z])(?:rlhf|grpo|dpo)(?![A-Za-z])|全参微调)/i;
+  const CAUSAL_EVOLUTION_REGEX =
+    /(?:基线|baseline|初版|v0|v1|演进|迭代|对比|取代|替代|针对|瓶颈|受限|不足|失真|失败|误杀|幻觉|膨胀|成本|延迟|解决|由于|因为|暴露|局限|冷启动)/i;
+  if (
+    archAndChallenges.length >= 40 &&
+    HEAVY_PARADIGM_REGEX.test(archAndChallenges) &&
+    !CAUSAL_EVOLUTION_REGEX.test(archAndChallenges)
+  ) {
+    findings.push({
+      ruleId: 'implausible_premise',
+      severity: 'warn',
+      message: '逻辑跳步：直接上了重型架构或训练范式，缺少“从务实基线暴露瓶颈再演进”的因果动机。',
+      excerpt: archAndChallenges.slice(0, 80),
+      suggestion:
+        '按故事因果线补齐前因：先说明简单基线（v0）暴露了什么具体瓶颈，再解释为什么必须引入当前重型方案及其成本/收益边界。',
+    });
+  }
+
   return findings;
 }
 

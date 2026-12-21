@@ -77,6 +77,9 @@ describe('exportResume', () => {
     project.optimizedDraft.metricsToVerify = ['核对离线测试样本'];
     expect(needsVerification(project)).toBe(true);
     expect(renderResumeMarkdown(demo)).not.toContain('核对离线测试样本');
+    // Demo project blueprint is study/interview-only and must never leak into exported Markdown
+    expect(demo.projects[0].blueprint).toBeDefined();
+    expect(renderResumeMarkdown(demo)).not.toContain('Day-1 先以只读检索模式上线');
   });
 
   it('redacts settings.apiKey in JSON backup by default and allows opt-in inclusion', () => {

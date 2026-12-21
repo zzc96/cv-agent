@@ -283,8 +283,11 @@ export default function App() {
             onSetDecision={(projectId, decision) =>
               dispatch({ type: 'SET_PROJECT_DECISION', projectId, decision })
             }
-            onUpdateDraft={(projectId, draft) =>
-              dispatch({ type: 'UPDATE_PROJECT_DRAFT', projectId, draft })
+            onUpdateDraft={(projectId, draft, blueprint) =>
+              dispatch({ type: 'UPDATE_PROJECT_DRAFT', projectId, draft, blueprint })
+            }
+            onUpdateBlueprint={(projectId, blueprint) =>
+              dispatch({ type: 'UPDATE_PROJECT_BLUEPRINT', projectId, blueprint })
             }
             onGoToInterview={handleGoToInterview}
             onNavigate={(step) => dispatch({ type: 'SET_STEP', step })}

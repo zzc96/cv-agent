@@ -9,6 +9,7 @@ import type {
   JobDescription,
   LlmSettings,
   ProjectAudit,
+  ProjectBlueprint,
   ProjectItem,
   ProjectStructuredDraft,
   ResumeDoc,
@@ -61,7 +62,13 @@ export type WorkspaceAction =
   | { type: 'REMOVE_PROJECT'; projectId: string }
   | { type: 'APPLY_PROJECT_AUDITS'; audits: Record<string, ProjectAudit> }
   | { type: 'SET_PROJECT_DECISION'; projectId: string; decision: 'keep' | 'drop' }
-  | { type: 'UPDATE_PROJECT_DRAFT'; projectId: string; draft: ProjectStructuredDraft }
+  | {
+      type: 'UPDATE_PROJECT_DRAFT';
+      projectId: string;
+      draft: ProjectStructuredDraft;
+      blueprint?: ProjectBlueprint | null;
+    }
+  | { type: 'UPDATE_PROJECT_BLUEPRINT'; projectId: string; blueprint: ProjectBlueprint | null }
   | { type: 'SET_PROJECT_INTERVIEW_QAS'; projectId: string; qas: InterviewQA[] }
   | { type: 'SET_TAILORED_DIFF'; diff: TailoredSummaryDiff | null }
   | { type: 'SET_COACH_MODE'; mode: CoachMode }
@@ -239,6 +246,70 @@ export function createDemoState(): WorkspaceState {
     createdAt: '2026-01-01T00:00:00.000Z',
   };
 
+  const demoRagBlueprint: ProjectBlueprint = {
+    storyArc:
+      '售后支持团队文档分散且历史工单未结构化、冷启动无专家精标问答对：v0 先用历史已结案工单自动抽样构建 300 条评测集，跑通固定分块 + 纯向量基线；暴露出跨页参数表召回断裂与纯 ReAct 延迟飙升后，v1 改为版面/表格 Markdown 化 + 父子索引与 BM25/BGE-M3 混合精排，并以前置轻量意图路由分流高频查单与知识问答；v2 补齐语义缓存、工具 Schema 强校验与 3 秒超时降级只读检索，兼顾召回、TTFT 与写操作安全。',
+    problemAndConstraints:
+      '400+ 售后与运维支持人员跨多版本 PDF/Markdown 手册排障，工单接口存在严格写权限约束，高峰期要求 P95 首字延迟压在 1.1s 内且单次调用成本可控；冷启动阶段无法抽调一线专家人工写数千条标准问答对。',
+    dataGrounding: {
+      rawDataSources: [
+        '历史已结案售后工单（含原始提问、最终排查结论与引用手册编号）',
+        '产品技术手册与参数对照表（Markdown / 跨页 PDF）',
+        '线上问答 trace 日志（含改写 Query、召回片段与支持人员采纳/点踩反馈）',
+      ],
+      labelOrEvalStrategy:
+        '不依赖大规模专家手工标注：先从历史高复现已结案工单中自动清洗抽取「问题 → 对应手册段落/工单号」银标候选，再由资深支持工程师按业务线抽检校准出 300 条黄金评测集，上线后按线上点踩与拒答日志每周增量回流难例。',
+      coldStartPath:
+        'Day-1 先以只读检索模式上线给 20 名种子支持人员试跑，强制返回原始手册引用页码与“一键报错/采纳”按钮，2 周内收集真实高频提问与错检片段，完成双路权重与拒答阈值标定后再放量。',
+    },
+    evolutionStages: [
+      {
+        stage: 'v0 冷启动基线（固定分块 + 纯向量 + ReAct 原型）',
+        triggerBottleneck: '冷启动需在 2 周内验证端到端检索与查单可行性，先用最简链路跑出基线指标与真实 Badcase 分布。',
+        solutionDesign: '按固定 512 Token 切分文档入 Qdrant，接入单 Agent ReAct 循环调用检索与工单查询工具，并记录全链路 trace_id 中间产物。',
+        tradeoffAndGuardrail: '基线暴露三大硬伤：跨页参数表被切碎（Recall@5 仅 68%）、80% 简单查单走多步 ReAct 白耗 2-3s 首字延迟、工具参数偶发幻觉。',
+      },
+      {
+        stage: 'v1 检索与控制流破局（父子索引 + 混合精排 + 确定性路由）',
+        triggerBottleneck: 'v0 在表格类问题召回缺失且纯 ReAct 循环对确定性高频场景延迟与 Token 成本失控。',
+        solutionDesign: '离线改用版面解析 + 表格 Markdown 化 + 父子索引（小块召回、父块回填）；在线以轻量意图分类路由把纯知识问答与工单核验分流，知识分支走 BM25 + BGE-M3 双路召回与 Cross-Encoder 精排，工具分支做受控单步/限步调用。',
+        tradeoffAndGuardrail: '放弃全自主多智能体以换取确定性与 P99 延迟可控；前置路由误判时允许低置信度回落混合检索分支兜底。',
+      },
+      {
+        stage: 'v2 高并发成本治理与故障熔断',
+        triggerBottleneck: '放量覆盖 3 条业务线后，高峰时段长上下文直调导致 TTFT 飙升，下游工单接口偶发超时引发 Agent 空转。',
+        solutionDesign: '增加高频问答语义缓存与上下文 Token 预算截断；工具层强制 Pydantic/JSON Schema 校验，将字段级报错结构化回注给模型限次自纠，下游超过 3 秒直接降级只读检索。',
+        tradeoffAndGuardrail: '严格限制最大步数熔断与拒答置信度阈值，宁可明确拒答也不输出无依据猜测。',
+      },
+    ],
+    reproducibility: {
+      inputOutputContract:
+        '输入：{ user_query, product_line, session_id } → 意图路由 → [知识分支: BM25+Qdrant Top20 → Cross-Encoder Top5 → 带引用生成 | 工单分支: Schema 校验 Tool Calling] → 输出：{ answer, citations[], confidence, fallback_mode, trace_id }。',
+      keySteps: [
+        '从历史已结案工单抽取问题与对应手册依据，人工抽检校准 300 条黄金评测集并固定离线评估脚本（Recall@5 / Faithfulness / 工具参数准确率）。',
+        '搭建文档离线管道：按标题层级与表格结构切分并建立子块→父块映射索引，同时写入 BM25 倒排与 Qdrant 向量库。',
+        '实现前置轻量意图分类路由与受控 Tool Calling 节点，给所有工具定义严格 JSON Schema、3 秒超时和只读降级开关。',
+        '按 trace_id 落盘每步中间召回与重排分数，通过语义缓存和 Token 预算截断压测 P95 TTFT 与单次成本。',
+        '灰度开放 3 个支持团队，每周从点踩/拒答日志中筛选 Badcase 脱敏回流黄金集防回归。',
+      ],
+      verificationProtocol:
+        '每次改版先在 300 条黄金集上按「参数表 / 多跳排障 / 工单查询 / 无答案拒答」四类切片对比 Recall@5、Faithfulness 与工具参数一次通过率，线上监控 P95 TTFT、拒答率与首次排查耗时变化。',
+    },
+    sanityChecks: [
+      {
+        assumption: '离线 300 条黄金评测集怎么来的，没有大规模专家标注怎么保证可信？',
+        realityRisk: '如果声称靠专家纯手写几千条标注集，现实中售后支持团队根本抽不出人力，面试官会立刻追问标注成本与周期。',
+        mitigation: '利用历史已结案工单中天然存在的“问题-排查结论-手册编号”做银标候选，专家仅做抽检校准与难例增补，标注人天可控。',
+      },
+      {
+        assumption: '为什么不直接上多智能体或纯 ReAct 循环？',
+        realityRisk: '80% 高频请求是单步查手册或查单，纯 ReAct 空耗 2-3s 首字延迟且冷门问题容易陷入改写死循环。',
+        mitigation: '用确定性前置路由覆盖高频可控路径，只在跨源核验分支启用限步受控工具调用，并配最大步数熔断与 3s 降级。',
+      },
+    ],
+    generatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
   const projects: ProjectItem[] = [
     {
       id: 'demo_proj_rag',
@@ -258,6 +329,7 @@ export function createDemoState(): WorkspaceState {
         riskIfKept: '需确认评测集样本量、Recall@5 与 TTFT 指标的真实口径，面试必定深挖。',
         suggestedAngle: '强调确定性路由与受控 Tool Calling 的边界划分，以及表格解析失真治理。',
       },
+      blueprint: demoRagBlueprint,
       optimizedDraft: demoRagDraft,
       realismFindings: lintProjectDraft(demoRagDraft, '企业级工单与文档智能检索问答系统'),
       interviewQAs: demoRagQAs,
@@ -566,9 +638,23 @@ function reduceWorkspace(state: WorkspaceState, action: WorkspaceAction): Worksp
           project.id === action.projectId
             ? {
                 ...project,
+                ...(action.blueprint !== undefined ? { blueprint: action.blueprint } : {}),
                 optimizedDraft: action.draft,
                 interviewQAsStale: project.interviewQAs.length > 0,
                 realismFindings: lintProjectDraft(action.draft, project.name),
+              }
+            : project,
+        ),
+      };
+
+    case 'UPDATE_PROJECT_BLUEPRINT':
+      return {
+        ...state,
+        projects: state.projects.map((project) =>
+          project.id === action.projectId
+            ? {
+                ...project,
+                blueprint: action.blueprint,
               }
             : project,
         ),

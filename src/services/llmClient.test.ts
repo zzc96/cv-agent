@@ -28,6 +28,7 @@ import {
   deepenProjectDraftWithLlm,
   distillFrameworkDocToTopicWithLlm,
   distillFrameworkDocToTopicsWithLlm,
+  expandProjectWithBlueprintLlm,
   expandProjectWithLlm,
   generateInterviewQAsWithLlm,
   tailorSummaryAndSkillsWithLlm,
@@ -1752,6 +1753,171 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     ]);
     expect(fivePinned.matches.every((m) => m.topics.length >= 1)).toBe(true);
     expect(fivePinned.promptBlock).toContain('CloudWeGo Eino');
+  });
+
+  it('runs dual-layer blueprint + story-driven draft generation and injects blueprint context into interview QAs', async () => {
+    const sampleBlueprintJson = {
+      storyArc:
+        '冷启动阶段无法获取大规模专家标注，v0 先用历史自然流失与续约结案回流日志跑通规则基线；暴露长尾误杀后，v1 按观察期/表现期防穿越切分正负样本引入 LightGBM，并对高不确定性边界样本用少量专家抽检校准；v2 对齐离线/在线特征并加 PSI 漂移监控。',
+      problemAndConstraints:
+        'B2B 续约风险预警，客户经理人工核查带宽有限、无法大规模专家精标，要求 T+1 批打分且误报率可控。',
+      dataGrounding: {
+        rawDataSources: ['CRM 合同续约/流失结案记录', '产品活跃与工单埋点日志'],
+        labelOrEvalStrategy:
+          '使用自然到期的续约/流失结案结果自动生成正负样本，严禁假设大规模专家精标；仅对概率落在 0.4-0.6 的边界样本做小比例专家抽检校准。',
+        coldStartPath: 'Day-1 用 6 条活跃骤降+高优投诉规则上线预警，2 周回流业务确认记录作为首批校准集。',
+      },
+      evolutionStages: [
+        {
+          stage: 'v0 零标注规则基线',
+          triggerBottleneck: '冷启动无标注样本，需先建立可验证业务基线并跑通预警闭环。',
+          solutionDesign: '按近 30 天登录跌幅、关键功能停用与未结案投诉数设阈值打分并推送 CRM。',
+          tradeoffAndGuardrail: '简单可解释但单维规则组合误报高，客户经理采纳率偏低。',
+        },
+        {
+          stage: 'v1 自然回流标签 + LightGBM 演进',
+          triggerBottleneck: 'v0 无法刻画多维衰减交互且跨行业阈值失真。',
+          solutionDesign: '按观察期/表现期严格防穿越切分历史结案样本，用 WOE/IV 筛稳定特征并训练 LightGBM 替代 LR 基线。',
+          tradeoffAndGuardrail: '放弃黑盒深度网络以保留 SHAP 归因解释，方便客户经理拿理由跟进。',
+        },
+        {
+          stage: 'v2 特征一致性与漂移兜底',
+          triggerBottleneck: '放量后线上特征缺失和季节性分布偏移导致高分段校准失真。',
+          solutionDesign: '统一 SQL/Feature Store 特征口径、做 Isotonic 概率校准，PSI 超阈值时降级回规则兜底并触发重训。',
+          tradeoffAndGuardrail: '高风险阈值宁缺毋滥，保障人工回访 ROI。',
+        },
+      ],
+      reproducibility: {
+        inputOutputContract:
+          '输入：{ account_id, snapshot_date, usage_30d, ticket_stats } -> 特征管道 -> LightGBM + 校准 -> 输出：{ churn_prob, top3_shap_reasons, fallback_flag }。',
+        keySteps: [
+          '从 CRM 到期合同表按观察期/表现期切片构造防穿越正负样本。',
+          '实现 v0 规则基线并在跨期 OOT 集固定 KS/Precision@K 评测脚本。',
+          '构建时序滑窗特征、经 IV/PSI 筛选并对比 LR 与 LightGBM 跨期表现。',
+          '接入 SHAP 解释输出与低置信度降级规则兜底。',
+        ],
+        verificationProtocol: '按月份滚动 OOT 验证 KS、PR-AUC 与 Top-10% 高风险客户命中率，并对比 v0 规则基线。',
+      },
+      sanityChecks: [
+        {
+          assumption: '样本标签从哪来，是否依赖大规模专家标注？',
+          realityRisk: '专家手工标注上万家客户续约风险在业务上完全不可行且主观偏差大。',
+          mitigation: '以历史自然续约/流失结案结果作客观真值，仅对边界难例小比例抽检校准。',
+        },
+      ],
+    };
+
+    const sampleDraftJson = {
+      background:
+        '面向 B2B 客户续约风险预警场景，在冷启动无大规模专家标注约束下负责样本构造、预测建模与打分链路。',
+      architecture:
+        'v0 先基于历史自然流失/续约结案回流与活跃投诉规则跑通零标注基线；针对多维特征组合误报高的问题，v1 按观察期/表现期防穿越切分正负样本，经 WOE/IV 筛选后引入 LightGBM（SHAP 归因，少量专家抽检校准边界样本）替代 LR 基线；v2 统一离线/在线特征口径并配 PSI 漂移告警与规则降级兜底。',
+      challenges: [
+        '冷启动缺专家标注且正负样本失衡：利用 CRM 自然结案结果构建客观标签并按时间窗切分防特征穿越，结合类别权重与概率校准避免误报轰炸。',
+        '放量后特征分布漂移导致打分失真：统一 SQL 特征计算口径并监控线上 PSI，超阈值自动降级 v0 规则兜底。',
+      ],
+      outcomes: [
+        '跨期 OOT 验证 KS 较 v0 规则基线提升 [待核实]，Top-10% 高风险预警命中率提升 [待核实]。',
+        '客户经理无效人工排查量较规则阶段压降 [待核实]。',
+      ],
+      techStack: ['Python', 'LightGBM', 'SQL', 'SHAP', 'FastAPI', 'Redis'],
+      metricsToVerify: ['核对 OOT 验证 KS 增幅与 Top-10% 命中率口径'],
+    };
+
+    const phases: Array<'blueprint' | 'draft'> = [];
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(sampleBlueprintJson) } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(sampleDraftJson) } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    qas: [
+                      {
+                        category: 'algorithm_internals',
+                        question: '冷启动没有专家标注时，怎么用历史自然结案日志定义观察期和表现期避免特征穿越？',
+                        interviewerIntent: '验证数据前提与防穿越基本功。',
+                        answerFramework: '时间切点 -> 观察期特征 -> 表现期标签 -> OOT 验证。',
+                        spokenAnswer: '我们以合同到期前 60 天作为切点，只取切点前的活跃和工单日志造特征。',
+                        followUpQuestions: ['如果客户提前解约造成标签延迟怎么处理？'],
+                        redFlags: ['直接拿到期当月特征训练导致严重穿越'],
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const nameOnlyProject = {
+      id: 'proj_churn',
+      name: 'B2B 客户续约风险预警系统',
+      companyOrContext: '',
+      period: '',
+      role: '',
+      source: 'added_by_name' as const,
+      userHint: '无大规模专家标注，用自然结案日志和 LightGBM',
+      originalText: '',
+      decision: 'keep' as const,
+      audit: null,
+      optimizedDraft: null,
+      realismFindings: [],
+      interviewQAs: [],
+    };
+
+    const { blueprint, draft } = await expandProjectWithBlueprintLlm(makeSettings(), {
+      project: nameOnlyProject,
+      track: 'ml_dm',
+      resume: null,
+      jd: null,
+      onPhase: (p) => phases.push(p),
+    });
+
+    expect(phases).toEqual(['blueprint', 'draft']);
+    expect(blueprint.evolutionStages).toHaveLength(3);
+    expect(blueprint.sanityChecks).toHaveLength(1);
+    expect(blueprint.dataGrounding.rawDataSources).toHaveLength(2);
+    expect(computeRealismScore(lintProjectDraft(draft, nameOnlyProject.name))).toBe(100);
+
+    // Stage 1 prompt enforces realistic label grounding; Stage 2 prompt strictly receives the blueprint
+    const stage1Body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const stage2Body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(stage1Body.messages[0].content).toContain('严禁凭空假设“天然拥有大规模专家精标样本”');
+    expect(stage2Body.messages[1].content).toContain('项目可复现演进蓝图');
+    expect(stage2Body.messages[1].content).toContain('v0 零标注规则基线');
+
+    // Interview QAs also receive blueprint context when present
+    const qas = await generateInterviewQAsWithLlm(makeSettings(), {
+      project: { ...nameOnlyProject, blueprint, optimizedDraft: draft },
+      track: 'ml_dm',
+      jd: null,
+    });
+    expect(qas).toHaveLength(1);
+    const qaBody = JSON.parse(String(fetchMock.mock.calls[2][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(qaBody.messages[1].content).toContain('v0 零标注规则基线');
+    expect(qaBody.messages[1].content).toContain('红队前提自审');
   });
 });
 

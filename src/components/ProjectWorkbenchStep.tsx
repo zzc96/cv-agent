@@ -8,13 +8,18 @@ import {
   ChevronDown,
   ChevronUp,
   Columns2,
+  Compass,
+  Database,
   EyeOff,
+  GitBranch,
   Layers,
+  ListChecks,
   Loader2,
   MessageSquareText,
   Pin,
   PinOff,
   Plus,
+  RefreshCw,
   RotateCcw,
   Scissors,
   ShieldAlert,
@@ -35,6 +40,7 @@ import type {
   JobDescription,
   LlmSettings,
   ProjectAudit,
+  ProjectBlueprint,
   ProjectItem,
   ProjectStructuredDraft,
   RealismRuleId,
@@ -47,6 +53,7 @@ import {
   condenseProjectDraftWithLlm,
   countDraftCharacters,
   deepenProjectDraftWithLlm,
+  expandProjectWithBlueprintLlm,
   expandProjectWithLlm,
   type FrameworkSkillContextInput,
   type ProjectConcisenessMode,
@@ -80,7 +87,12 @@ interface ProjectWorkbenchStepProps {
   onRemoveProject: (projectId: string) => void;
   onApplyAudits: (audits: Record<string, ProjectAudit>) => void;
   onSetDecision: (projectId: string, decision: 'keep' | 'drop') => void;
-  onUpdateDraft: (projectId: string, draft: ProjectStructuredDraft) => void;
+  onUpdateDraft: (
+    projectId: string,
+    draft: ProjectStructuredDraft,
+    blueprint?: ProjectBlueprint | null,
+  ) => void;
+  onUpdateBlueprint: (projectId: string, blueprint: ProjectBlueprint | null) => void;
   onGoToInterview: (projectId: string) => void;
   onNavigate: (step: WorkspaceStep) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
@@ -93,6 +105,7 @@ const RULE_LABELS: Record<RealismRuleId, string> = {
   missing_tradeoff: '缺少工程权衡',
   missing_grounding: '落地依据不足',
   shallow_abstraction: '深度不足/偏泛化',
+  implausible_premise: '前提存疑/逻辑跳步',
 };
 
 const RECOMMENDATION_LABELS = {
@@ -136,6 +149,7 @@ export function ProjectWorkbenchStep({
   onApplyAudits,
   onSetDecision,
   onUpdateDraft,
+  onUpdateBlueprint,
   onGoToInterview,
   onNavigate,
   onNotify,
@@ -145,8 +159,10 @@ export function ProjectWorkbenchStep({
   const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('standard');
   const [auditingAll, setAuditingAll] = useState(false);
   const [expandingId, setExpandingId] = useState<string | null>(null);
+  const [expandPhase, setExpandPhase] = useState<'blueprint' | 'draft' | null>(null);
   const [condensingId, setCondensingId] = useState<string | null>(null);
   const [deepeningId, setDeepeningId] = useState<string | null>(null);
+  const [showBlueprint, setShowBlueprint] = useState(true);
   const [showOriginalCompare, setShowOriginalCompare] = useState(false);
   const [showDroppedList, setShowDroppedList] = useState(true);
   const [newTechTag, setNewTechTag] = useState('');
@@ -336,6 +352,40 @@ export function ProjectWorkbenchStep({
   async function handleExpandSelected(project: ProjectItem) {
     const request = generation.current;
     setExpandingId(project.id);
+    setExpandPhase('blueprint');
+    try {
+      const { blueprint, draft } = await expandProjectWithBlueprintLlm(settings, {
+        project,
+        track: targetTrack,
+        resume,
+        jd: activeJd,
+        conciseness,
+        skillContext,
+        onPhase: (phase) => {
+          if (request === generation.current) setExpandPhase(phase);
+        },
+      });
+      if (!canApplyDraft(request, project)) return;
+      onUpdateDraft(project.id, draft, blueprint);
+      setShowBlueprint(true);
+      onNotify(
+        `已完成「${project.name}」双层生成：可复现演进蓝图（${blueprint.evolutionStages.length} 阶段）+ ${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
+        'success',
+      );
+    } catch (err) {
+      if (request !== generation.current) return;
+      onNotify(err instanceof Error ? err.message : '双层蓝图与项目重构失败。', 'error');
+    } finally {
+      setExpandingId(null);
+      setExpandPhase(null);
+    }
+  }
+
+  async function handleDistillFromBlueprint(project: ProjectItem) {
+    if (!project.blueprint) return;
+    const request = generation.current;
+    setExpandingId(project.id);
+    setExpandPhase('draft');
     try {
       const draft = await expandProjectWithLlm(settings, {
         project,
@@ -344,18 +394,20 @@ export function ProjectWorkbenchStep({
         jd: activeJd,
         conciseness,
         skillContext,
+        blueprint: project.blueprint,
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, draft);
       onNotify(
-        `已完成「${project.name}」的${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}重构（约 ${countDraftCharacters(draft)} 字）。`,
+        `已按当前演进蓝图重炼「${project.name}」的${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
       );
     } catch (err) {
       if (request !== generation.current) return;
-      onNotify(err instanceof Error ? err.message : '项目重构失败。', 'error');
+      onNotify(err instanceof Error ? err.message : '基于蓝图重炼简历正文失败。', 'error');
     } finally {
       setExpandingId(null);
+      setExpandPhase(null);
     }
   }
 
@@ -370,17 +422,18 @@ export function ProjectWorkbenchStep({
         resume,
         jd: activeJd,
         draft: project.optimizedDraft,
+        blueprint: project.blueprint ?? null,
         skillContext,
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, deepened);
       onNotify(
-        `已深化「${project.name}」的框架底层原理与工程细节（约 ${countDraftCharacters(deepened)} 字）。`,
+        `已完成「${project.name}」前提排雷与底层原理深化（约 ${countDraftCharacters(deepened)} 字）。`,
         'success',
       );
     } catch (err) {
       if (request !== generation.current) return;
-      onNotify(err instanceof Error ? err.message : '深化底层原理失败。', 'error');
+      onNotify(err instanceof Error ? err.message : '前提排雷与深化失败。', 'error');
     } finally {
       setDeepeningId(null);
     }
@@ -482,7 +535,7 @@ export function ProjectWorkbenchStep({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-[#171717]">仅凭项目名称补全工程经历</h2>
                 <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#57534e]">
-                  按「{TRACK_REGISTRY[targetTrack].shortLabel}」与 JD 底层框架深度补全，未知数字标注 [待核实]
+                  双层生成（{TRACK_REGISTRY[targetTrack].shortLabel}）：先构思可复现演进蓝图与前提自审，再提炼层层递进简历正文
                 </span>
               </div>
               <div
@@ -530,7 +583,7 @@ export function ProjectWorkbenchStep({
                 type="text"
                 value={quickHint}
                 onChange={(e) => setQuickHint(e.target.value)}
-                placeholder="指定框架/底层方向线索（可选，点击下方 JD 标签可快填）"
+                placeholder="可选：现实约束、数据/标注条件或框架线索（如：无专家标注，仅靠历史日志冷启动 + LightGBM）"
                 className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
               />
               <div className="flex shrink-0 gap-2">
@@ -832,6 +885,11 @@ export function ProjectWorkbenchStep({
                             真实度 {score}
                           </span>
                         )}
+                        {project.blueprint && (
+                          <span className="rounded bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                            含复现蓝图
+                          </span>
+                        )}
                         {!project.optimizedDraft && (
                           <span className="rounded bg-[#f5f5f4] px-1.5 py-0.5 text-[10px] text-[#57534e]">
                             未结构化
@@ -1029,10 +1087,12 @@ export function ProjectWorkbenchStep({
                     )}
                     <span>
                       {expandingId === selectedProject.id
-                        ? '正在 AI 补全工程细节...'
+                        ? expandPhase === 'blueprint'
+                          ? '第 1/2 步：构思可复现蓝图与前提自审...'
+                          : '第 2/2 步：基于蓝图提炼简历正文...'
                         : conciseness === 'concise'
-                          ? 'AI 精炼补全/重写'
-                          : 'AI 深度补全/重写'}
+                          ? '双层生成：蓝图 + 精炼简历'
+                          : '双层生成：蓝图 + 深度简历'}
                     </span>
                   </button>
 
@@ -1047,7 +1107,7 @@ export function ProjectWorkbenchStep({
                         }
                         onClick={() => void handleDeepenSelected(selectedProject)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f766e]/40 bg-[#0f766e]/8 px-3 py-2 text-xs font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/15 disabled:opacity-60"
-                        title="把偏浅的概念串烧升级为紧扣 JD 的框架底层机制、参数策略与真实结果句式"
+                        title="排查不现实标注/数据前提与逻辑跳步，重构为 v0→v1→v2 因果演进与底层机制细节"
                       >
                         {deepeningId === selectedProject.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1055,7 +1115,7 @@ export function ProjectWorkbenchStep({
                           <Layers className="h-3.5 w-3.5" />
                         )}
                         <span>
-                          {deepeningId === selectedProject.id ? '深化中...' : '深化底层原理'}
+                          {deepeningId === selectedProject.id ? '排雷深化中...' : '前提排雷与深化'}
                         </span>
                       </button>
 
@@ -1186,6 +1246,27 @@ export function ProjectWorkbenchStep({
               {/* Realism Linter Panel */}
               {selectedProject.optimizedDraft && (
                 <RealismLinterPanel findings={selectedProject.realismFindings} />
+              )}
+
+              {/* Dual-Layer Reproducible Engineering Blueprint Panel (study & interview layer, never exported) */}
+              {selectedProject.blueprint && (
+                <ProjectBlueprintPanel
+                  blueprint={selectedProject.blueprint}
+                  expanded={showBlueprint}
+                  busy={
+                    expandingId === selectedProject.id ||
+                    deepeningId === selectedProject.id ||
+                    condensingId === selectedProject.id
+                  }
+                  conciseness={conciseness}
+                  onToggleExpanded={() => setShowBlueprint((prev) => !prev)}
+                  onRedistill={() => void handleDistillFromBlueprint(selectedProject)}
+                  onRebuild={() => void handleExpandSelected(selectedProject)}
+                  onClear={() => {
+                    onUpdateBlueprint(selectedProject.id, null);
+                    onNotify('已清除该项目的演进蓝图（保留当前简历正文）。', 'info');
+                  }}
+                />
               )}
 
               {/* Original Text Comparison Drawer */}
@@ -1501,7 +1582,7 @@ function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindin
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 shrink-0" />
           <span>
-            <strong className="font-semibold">真实性与深度体检通过</strong> · 未检测到热词堆砌、偏浅口号、空泛动词或未核实极端指标。
+            <strong className="font-semibold">真实性与深度体检通过</strong> · 未检测到热词堆砌、不现实前提、偏浅口号、空泛动词或未核实极端指标。
           </span>
         </div>
         <span className="shrink-0 font-mono font-semibold">{score} / 100</span>
@@ -1563,5 +1644,238 @@ function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindin
         ))}
       </div>
     </div>
+  );
+}
+
+function ProjectBlueprintPanel({
+  blueprint,
+  expanded,
+  busy,
+  conciseness,
+  onToggleExpanded,
+  onRedistill,
+  onRebuild,
+  onClear,
+}: {
+  blueprint: ProjectBlueprint;
+  expanded: boolean;
+  busy: boolean;
+  conciseness: ProjectConcisenessMode;
+  onToggleExpanded: () => void;
+  onRedistill: () => void;
+  onRebuild: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <section className="rounded-xl border border-[#0f766e]/25 bg-[#faf9f6] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onToggleExpanded}
+          className="flex flex-1 items-center gap-2 text-left"
+        >
+          <Compass className="h-4 w-4 shrink-0 text-[#0f766e]" />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-[#171717]">
+              可复现项目演进蓝图（故事主线与复现步骤）
+            </span>
+            <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+              仅用于复现与面试备考 · 不导出到简历
+            </span>
+          </div>
+          {expanded ? (
+            <ChevronUp className="ml-auto h-4 w-4 shrink-0 text-[#57534e]" />
+          ) : (
+            <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-[#57534e]" />
+          )}
+        </button>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onRedistill}
+            className="inline-flex items-center gap-1 rounded-md border border-[#0f766e]/35 bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/8 disabled:opacity-50"
+            title="保留当前蓝图，按上方所选篇幅重新提炼简历正文"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>按蓝图重炼{conciseness === 'concise' ? '精炼' : '深度'}简历</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onRebuild}
+            className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-white px-2 py-1 text-[11px] font-medium text-[#57534e] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e] disabled:opacity-50"
+            title="结合最新提示与 JD 重新构思演进蓝图并生成简历正文"
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>重演蓝图</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onClear}
+            className="rounded-md p-1 text-[#57534e] hover:bg-white hover:text-[#be123c] disabled:opacity-50"
+            aria-label="清除演进蓝图"
+            title="清除演进蓝图（保留下方简历正文）"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {!expanded && blueprint.storyArc && (
+        <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#57534e]">
+          {blueprint.storyArc}
+        </p>
+      )}
+
+      {expanded && (
+        <div className="mt-3.5 space-y-4 border-t border-[#e5e5e0] pt-3.5 text-xs">
+          {/* 1. Story Arc & Real Constraints */}
+          <div className="space-y-2 rounded-lg border-l-2 border-[#0f766e] bg-white p-3.5">
+            <div className="text-[11px] font-semibold tracking-wide text-[#0f766e]">
+              讲故事主线（因果演进全景）
+            </div>
+            <p className="leading-relaxed text-[#171717]">{blueprint.storyArc}</p>
+            {blueprint.problemAndConstraints && (
+              <p className="border-t border-[#f0efea] pt-2 text-[11px] leading-relaxed text-[#57534e]">
+                <strong className="font-medium text-[#171717]">现实约束与职责边界：</strong>
+                {blueprint.problemAndConstraints}
+              </p>
+            )}
+          </div>
+
+          {/* 2. Data & Cold-Start Grounding */}
+          <div className="space-y-2 rounded-lg border border-[#e5e5e0] bg-white p-3.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#171717]">
+              <Database className="h-3.5 w-3.5 text-[#0f766e]" />
+              <span>真实数据来源、低成本标签与冷启动路径</span>
+            </div>
+            {blueprint.dataGrounding.rawDataSources.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {blueprint.dataGrounding.rawDataSources.map((src, idx) => (
+                  <span
+                    key={`${idx}-${src.slice(0, 16)}`}
+                    className="rounded border border-[#e5e5e0] bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#292524]"
+                  >
+                    {src}
+                  </span>
+                ))}
+              </div>
+            )}
+            {blueprint.dataGrounding.labelOrEvalStrategy && (
+              <p className="leading-relaxed text-[#292524]">
+                <strong className="font-medium text-[#171717]">标签 / 真值获取策略：</strong>
+                {blueprint.dataGrounding.labelOrEvalStrategy}
+              </p>
+            )}
+            {blueprint.dataGrounding.coldStartPath && (
+              <p className="leading-relaxed text-[#292524]">
+                <strong className="font-medium text-[#171717]">Day-1 冷启动路径：</strong>
+                {blueprint.dataGrounding.coldStartPath}
+              </p>
+            )}
+          </div>
+
+          {/* 3. v0 -> v1 -> v2 Causal Evolution Stages */}
+          {blueprint.evolutionStages.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#171717]">
+                <GitBranch className="h-3.5 w-3.5 text-[#0f766e]" />
+                <span>v0 → v1 → v2 因果演进链（每一步都被前一步瓶颈逼出来）</span>
+              </div>
+              <div className="space-y-2">
+                {blueprint.evolutionStages.map((stage, idx) => (
+                  <div
+                    key={`${idx}-${stage.stage}`}
+                    className="rounded-lg border border-[#e5e5e0] bg-white p-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#0f766e] px-1.5 font-mono text-[10px] font-semibold text-white">
+                        {idx + 1}
+                      </span>
+                      <span className="font-semibold text-[#171717]">{stage.stage}</span>
+                    </div>
+                    <div className="mt-2 space-y-1.5 pl-7 leading-relaxed">
+                      {stage.triggerBottleneck && (
+                        <p className="text-[11px] text-[#92400e]">
+                          <strong className="font-semibold">触发瓶颈：</strong>
+                          {stage.triggerBottleneck}
+                        </p>
+                      )}
+                      {stage.solutionDesign && (
+                        <p className="text-[#171717]">
+                          <strong className="font-medium">可复现方案：</strong>
+                          {stage.solutionDesign}
+                        </p>
+                      )}
+                      {stage.tradeoffAndGuardrail && (
+                        <p className="text-[11px] text-[#57534e]">
+                          <strong className="font-medium text-[#292524]">权衡与兜底：</strong>
+                          {stage.tradeoffAndGuardrail}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 4. End-to-End Reproducibility Spec */}
+          <div className="space-y-2 rounded-lg border border-[#e5e5e0] bg-white p-3.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#171717]">
+              <ListChecks className="h-3.5 w-3.5 text-[#0f766e]" />
+              <span>端到端复现规格（输入输出 · 实施步骤 · 验证协议）</span>
+            </div>
+            {blueprint.reproducibility.inputOutputContract && (
+              <div className="rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 font-mono text-[11px] leading-relaxed text-[#292524]">
+                {blueprint.reproducibility.inputOutputContract}
+              </div>
+            )}
+            {blueprint.reproducibility.keySteps.length > 0 && (
+              <ol className="list-decimal space-y-1 pl-4 leading-relaxed text-[#171717]">
+                {blueprint.reproducibility.keySteps.map((step, idx) => (
+                  <li key={`${idx}-${step.slice(0, 16)}`}>{step}</li>
+                ))}
+              </ol>
+            )}
+            {blueprint.reproducibility.verificationProtocol && (
+              <p className="border-t border-[#f0efea] pt-2 text-[11px] leading-relaxed text-[#57534e]">
+                <strong className="font-medium text-[#171717]">验证与 Badcase 归因协议：</strong>
+                {blueprint.reproducibility.verificationProtocol}
+              </p>
+            )}
+          </div>
+
+          {/* 5. Red-Team Plausibility Sanity Checks */}
+          {blueprint.sanityChecks.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-[#fde68a] bg-[#fffbeb]/60 p-3.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#92400e]">
+                <ShieldAlert className="h-3.5 w-3.5 text-[#b45309]" />
+                <span>红队前提自审（行家最可能挑刺的点与本方案排雷）</span>
+              </div>
+              <div className="space-y-2">
+                {blueprint.sanityChecks.map((check, idx) => (
+                  <div
+                    key={`${idx}-${check.assumption.slice(0, 16)}`}
+                    className="rounded-md border border-[#fde68a]/80 bg-white p-2.5 text-[11px] leading-relaxed"
+                  >
+                    <div className="font-semibold text-[#171717]">质疑前提：{check.assumption}</div>
+                    {check.realityRisk && (
+                      <div className="mt-1 text-[#b45309]">现实风险：{check.realityRisk}</div>
+                    )}
+                    {check.mitigation && (
+                      <div className="mt-1 text-[#0f766e]">本方案破解：{check.mitigation}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
