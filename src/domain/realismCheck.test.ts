@@ -206,5 +206,34 @@ describe('realismCheck', () => {
       ),
     ).toBe(true);
   });
+
+  it('scores grounded no-big-metrics comparative & growth outcomes at 100 while flagging hollow self-praise', () => {
+    const noBigMetricsDraft: ProjectStructuredDraft = {
+      background:
+        '面向研发与支持团队多版本手册分散、无大规模线上流量指标的内部工具场景，独立负责文档结构化解析与混合检索链路搭建。',
+      architecture:
+        '常规做法按固定字符长度切分文档并走单路向量检索，跨页参数表易丢表头且精确报错码漏检。我改用 Markdown AST 标题树与表格结构化抽取保留父级章节和跨页表头，结合 BM25 与 BGE-M3 双路召回及 bge-reranker-v2-m3 精排，低分时降级回原文关键词定位，在本地算力约束下兼顾精确码与语义问答。',
+      challenges: [
+        '跨页参数表切片失真：原固定滑窗切分拆散列名与表体，改用版面解析自动补全每页表头并建父子索引回溯，对比固定切片消除了同类参数错配。',
+        '缺乏线上流量指标靠体感盲调：沉淀可重复运行的离线回放评测脚本与 Badcase 切片排查流程，替代原先人工逐条翻查。',
+      ],
+      outcomes: [
+        '对比分析原固定切片与人工翻查流程后，消除了跨页表头丢失和精确报错码漏检两类高频问题，解析与检索模块已沉淀为团队可复用组件并在多个文档库落地复用。',
+        '从零建立可复现的离线回归评测与复现手册，替代原先凭经验盲调参数的方式，获研发团队采纳用于后续版本接入验收。',
+      ],
+      techStack: ['Python', 'Qdrant', 'BM25', 'BGE-M3', 'bge-reranker-v2-m3', 'FastAPI'],
+      metricsToVerify: [],
+    };
+
+    const groundedFindings = lintProjectDraft(noBigMetricsDraft, '内部多版本技术手册混合检索工具');
+    expect(groundedFindings).toEqual([]);
+    expect(computeRealismScore(groundedFindings)).toBe(100);
+
+    const selfPraiseDraft = makeGroundedDraft({
+      outcomes: ['项目圆满完成任务，获得了领导一致好评，个人能力得到了极大提升。'],
+    });
+    const praiseFindings = lintProjectDraft(selfPraiseDraft, '内部工具重构');
+    expect(praiseFindings.some((f) => f.ruleId === 'vague_verb')).toBe(true);
+  });
 });
 

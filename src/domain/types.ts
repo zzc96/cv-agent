@@ -127,6 +127,8 @@ export interface BlueprintSanityCheck {
   mitigation: string;
 }
 
+export type ProjectEvidenceMode = 'metrics' | 'growth_comparison';
+
 export interface ProjectBlueprint {
   storyArc: string;
   problemAndConstraints: string;
@@ -135,6 +137,7 @@ export interface ProjectBlueprint {
   reproducibility: BlueprintReproSpec;
   sanityChecks: BlueprintSanityCheck[];
   reproducibleGuideMarkdown?: string;
+  evidenceMode?: ProjectEvidenceMode;
   generatedAt?: string;
 }
 
@@ -181,6 +184,7 @@ export interface ProjectItem {
   period: string;
   role: string;
   source: ProjectSource;
+  repoUrl?: string;
   userHint: string;
   originalText: string;
   decision: ProjectDecision;

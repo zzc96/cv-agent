@@ -48,16 +48,21 @@ const VAGUE_PHRASE_PATTERNS: Array<{ phrase: string; regex: RegExp }> = [
   { phrase: '取得了良好效果', regex: /取得了?良好效果/ },
   { phrase: '效果显著', regex: /效果显著|显著提升了效果/ },
   { phrase: '进行调优', regex: /进行了?(?:参数)?调优/ },
+  { phrase: '空洞自夸结论', regex: /(?:获得了?(?:一致)?好评|深受好评|表现优异|(?:个人)?能力(?:得到|获得)了?(?:极大|显著|大幅)提升|(?:圆满|出色)完成了?(?:任务|开发|工作))/ },
 ];
 
 const CONCRETE_EVIDENCE_REGEX =
-  /(?:\d+(?:\.\d+)?\s*(?:%|ms|s|秒|qps|tps|万|亿|k|m|gb|mb|倍)|从\s*\S+\s*(?:降|提|缩短|优化|压缩)至|基线|对比|ab\s*实验|a\/b|p9[59]|auc|ks|f1|recall@\d|ndcg|ttft)/i;
+  /(?:\d+(?:\.\d+)?\s*(?:%|ms|s|秒|qps|tps|万|亿|k|m|gb|mb|倍)|从\s*\S+\s*(?:降|提|缩短|优化|压缩)至|基线|对比|相比|较(?:原|传统|常规)|替代(?:了)?(?:原先|原有|传统|手工|人工)|复用到|复用至|消除(?:了)?[^，。；;]{1,16}(?:错|漏|漂移|断裂|超时|死循环|崩溃|丢失|oom)|ab\s*实验|a\/b|p9[59]|auc|ks|f1|recall@\d|ndcg|ttft)/i;
 
 const TRADEOFF_KEYWORDS = [
   '权衡',
   'tradeoff',
   'trade-off',
   '对比',
+  '相比',
+  '常规',
+  '原方案',
+  '取舍',
   '基线',
   'baseline',
   '延迟',
@@ -135,7 +140,7 @@ export function lintProjectDraft(
   }
   const nonEmptyOutcomes = draft.outcomes.filter((o) => o.trim().length > 0);
   if (nonEmptyOutcomes.length === 0) {
-    missingParts.push('缺少可验证的量化成果');
+    missingParts.push('缺少可验证的工程或量化结果');
   }
   if (missingParts.length > 0) {
     findings.push({
@@ -143,7 +148,8 @@ export function lintProjectDraft(
       severity: 'error',
       message: `项目内容缺少落地依据：${missingParts.join('、')}。`,
       excerpt: draft.background.trim().slice(0, 60) || '(内容为空)',
-      suggestion: '补充真实业务背景、至少 1 条具体工程难点以及带口径的结果（未核实数据请用 [待核实: ...] 标注）。',
+      suggestion:
+        '补充真实业务背景、至少 1 条具体工程难点，以及带口径的量化结果或实施前后工程对比（未核实数字请用 [待核实] 标注）。',
     });
   }
 
@@ -224,9 +230,13 @@ export function lintProjectDraft(
           findings.push({
             ruleId: 'vague_verb',
             severity: 'warn',
-            message: `表述「${item.phrase}」过于空泛，未说明具体做法或基线对比。`,
+            message:
+              item.phrase === '空洞自夸结论'
+                ? '表述偏向自夸式结论，建议提供具体论据并把结论留给面试官自己得出。'
+                : `表述「${item.phrase}」过于空泛，未说明具体做法或基线对比。`,
             excerpt: sentence.slice(0, 80),
-            suggestion: '改为“针对什么瓶颈 -> 做了什么具体改动 -> 相对基线指标变化（或 [待核实]）”。',
+            suggestion:
+              '改为“遇到什么问题 -> 常规做法局限 -> 做了什么具体改动 -> 实施前后对比或基线指标变化”，点到为止、绝不自夸。',
           });
         }
         break;
@@ -274,7 +284,7 @@ export function lintProjectDraft(
 
   const PSEUDO_OUTCOME_REGEX = /(?:^|[，,、；;])\s*(?:按\S{1,12})?(?:统计|监控|记录|拆解|对比分析|评估)(?:了)?[^，。；;]{2,}/;
   const RESULT_ACTION_REGEX =
-    /(?:提升|提高|降低|下降|缩短|减少|压缩|压降|达到|超过|高于|低于|覆盖|上线|支撑|节省|拦截|稳定在|保持在|控制|从\s*\S+\s*(?:降|提|缩短|压))/;
+    /(?:提升|提高|降低|下降|缩短|减少|压缩|压降|达到|超过|高于|低于|覆盖|上线|支撑|节省|拦截|稳定在|保持在|控制|从\s*\S+\s*(?:降|提|缩短|压)|沉淀|可复用|复用到|复用至|替代(?:了)?|消除(?:了)?|补齐(?:了)?|避免(?:了)?|交付|跑通|落地复用|(?:被|获)(?:团队|业务|研发|同事|下游|内部)[^，。；;]{0,6}(?:采纳|复用|认可)|解决(?:了)?[^，。；;]{1,12}(?:问题|故障|报错|错检|漏检|断裂|死循环|超时|瓶颈|痛点))/;
   const pseudoOutcomes = nonEmptyOutcomes.filter(
     (line) => PSEUDO_OUTCOME_REGEX.test(line) && !RESULT_ACTION_REGEX.test(line),
   );
@@ -282,9 +292,10 @@ export function lintProjectDraft(
     findings.push({
       ruleId: 'shallow_abstraction',
       severity: 'warn',
-      message: '成果描述写成了「监控/统计计划」，缺少可量化的变化方向或业务/工程结果。',
+      message: '成果描述写成了「监控/统计计划」，缺少可量化的变化方向或实施前后的具体工程结果。',
       excerpt: pseudoOutcomes[0].slice(0, 80),
-      suggestion: '改为“基线对比下的结果变化句式”，例如「Recall@5 较纯向量基线提升 [待核实]，P95 延迟压降至 [待核实]」。',
+      suggestion:
+        '改为“基线对比下的结果变化”或“实施前后工程对比/可复用交付”，例如「Recall@5 较纯向量基线提升 [待核实]」或「对比原固定切片消除跨页表头丢失问题，沉淀为团队可复用解析组件」。',
     });
   }
 
@@ -392,7 +403,7 @@ export function lintProjectDraft(
       message: `正文中出现了 ${allVerifyMatches.length} 处 [待核实] 占位，读起来像半成品模板。`,
       excerpt: allVerifyMatches.slice(0, 6).join(' '),
       suggestion:
-        '[待核实] 仅应保留在缺失的具体量化数字处（建议单个项目 2-4 处），请删除贴在职责、架构方案或每句话末尾的多余占位，把核对事项移至下方「面试前待核实指标清单」。',
+        '[待核实] 仅应保留在缺失的具体量化数字处（建议单个项目 2-4 处；无显赫大数字时可改用「解题对比与成长」写法以实施前后工程对比替代硬凑占位），请把其余核对事项移至下方「面试前待核实指标清单」。',
     });
   }
 

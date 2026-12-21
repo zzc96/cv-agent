@@ -48,6 +48,8 @@ export type WorkspaceAction =
       period?: string;
       role?: string;
       userHint?: string;
+      originalText?: string;
+      repoUrl?: string;
     }
   | {
       type: 'UPDATE_PROJECT_META';
@@ -598,8 +600,9 @@ function reduceWorkspace(state: WorkspaceState, action: WorkspaceAction): Worksp
         period: action.period?.trim() ?? '',
         role: action.role?.trim() ?? '',
         source: 'added_by_name',
+        ...(action.repoUrl?.trim() ? { repoUrl: action.repoUrl.trim() } : {}),
         userHint: action.userHint?.trim() ?? '',
-        originalText: '',
+        originalText: action.originalText?.trim() ?? '',
         decision: 'keep',
         audit: null,
         optimizedDraft: null,

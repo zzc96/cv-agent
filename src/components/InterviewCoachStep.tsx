@@ -171,6 +171,12 @@ export function InterviewCoachStep({
       const topStack = draft.techStack.slice(0, 3).join(' / ');
       extra.push(`讲透本项目里 ${topStack} 的底层原理与常见深挖题`);
     }
+    if (
+      activeProject.blueprint?.evidenceMode === 'growth_comparison' ||
+      (draft && !draft.outcomes.some((o) => /\d+(?:\.\d+)?%/.test(o)))
+    ) {
+      extra.push('没有显赫大数字时，怎么靠方案对比和成长讲出项目含金量');
+    }
     if (needsVerification(activeProject)) {
       extra.push('帮我梳理本项目 [待核实] 指标的合理评测口径与回答话术');
     }

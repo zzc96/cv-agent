@@ -11,10 +11,12 @@ import {
   Columns2,
   Compass,
   Database,
+  ExternalLink,
   EyeOff,
   FileText,
   GitBranch,
   Layers,
+  Link2,
   ListChecks,
   Loader2,
   MessageSquareText,
@@ -57,9 +59,12 @@ import {
   deepenProjectDraftWithLlm,
   expandProjectWithBlueprintLlm,
   expandProjectWithLlm,
+  generateProjectFromGithubRepoWithLlm,
   type FrameworkSkillContextInput,
   type ProjectConcisenessMode,
+  type ProjectEvidenceMode,
 } from '../services/agentWorkflows';
+import { parseGithubProjectUrl } from '../services/githubProjectImporter';
 import { CoachMarkdown } from './LazyCoachMarkdown';
 
 interface ProjectWorkbenchStepProps {
@@ -80,6 +85,8 @@ interface ProjectWorkbenchStepProps {
     period?: string;
     role?: string;
     userHint?: string;
+    originalText?: string;
+    repoUrl?: string;
   }) => void;
   onUpdateProjectMeta: (
     projectId: string,
@@ -157,9 +164,15 @@ export function ProjectWorkbenchStep({
   onNavigate,
   onNotify,
 }: ProjectWorkbenchStepProps) {
+  const [quickAddMode, setQuickAddMode] = useState<'name' | 'github'>('name');
   const [quickName, setQuickName] = useState('');
   const [quickHint, setQuickHint] = useState('');
+  const [githubUrl, setGithubUrl] = useState('');
+  const [githubHint, setGithubHint] = useState('');
+  const [githubGenerating, setGithubGenerating] = useState(false);
+  const [githubPhase, setGithubPhase] = useState<'fetching' | 'blueprint' | 'draft' | null>(null);
   const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('standard');
+  const [evidenceMode, setEvidenceMode] = useState<ProjectEvidenceMode>('metrics');
   const [auditingAll, setAuditingAll] = useState(false);
   const [expandingId, setExpandingId] = useState<string | null>(null);
   const [expandPhase, setExpandPhase] = useState<'blueprint' | 'draft' | null>(null);
@@ -280,6 +293,79 @@ export function ProjectWorkbenchStep({
     return `${trimmed}、${chip}`;
   }
 
+  const detectedGithubInName = useMemo(
+    () => (quickAddMode === 'name' ? parseGithubProjectUrl(quickName) : null),
+    [quickAddMode, quickName],
+  );
+
+  async function handleGenerateFromGithub(overrideUrl?: string, overrideHint?: string) {
+    const rawUrl = (overrideUrl ?? githubUrl).trim();
+    if (!rawUrl) {
+      onNotify('请先粘贴公开 GitHub 仓库链接，例如 https://github.com/owner/repo。', 'error');
+      return;
+    }
+    if (!parseGithubProjectUrl(rawUrl)) {
+      onNotify(
+        '链接格式无法识别，请输入有效的 GitHub 仓库地址（如 https://github.com/owner/repo 或子目录 .../tree/main/subdir）。',
+        'error',
+      );
+      return;
+    }
+
+    const trimmedHint = (overrideHint ?? githubHint).trim();
+    const request = generation.current;
+    setGithubGenerating(true);
+    setGithubPhase('fetching');
+    try {
+      const result = await generateProjectFromGithubRepoWithLlm(settings, {
+        repoUrl: rawUrl,
+        userHint: trimmedHint,
+        track: targetTrack,
+        resume,
+        jd: activeJd,
+        conciseness,
+        evidenceMode,
+        skillContext,
+        onPhase: (phase) => {
+          if (request === generation.current) setGithubPhase(phase);
+        },
+      });
+      if (request !== generation.current) return;
+
+      const newId = `proj_gh_${Date.now().toString(36)}_${latestProjects.current.length + 1}`;
+      onAddProjectByName({
+        id: newId,
+        name: result.suggestedName,
+        companyOrContext: result.suggestedCompanyOrContext,
+        period: result.suggestedPeriod,
+        role: result.suggestedRole,
+        userHint: trimmedHint,
+        originalText: result.githubContext.originalTextDigest,
+        repoUrl: result.githubContext.repoUrl,
+      });
+      onUpdateDraft(newId, result.draft, result.blueprint);
+      onSelectProject(newId);
+      setDetailTab('draft');
+      setGithubUrl('');
+      setGithubHint('');
+
+      const fallbackNote =
+        result.githubContext.fetchMode === 'raw_fallback'
+          ? '（API 匿名限流，已自动直连读取 README 与依赖清单）'
+          : '';
+      onNotify(
+        `已解析 GitHub 仓库「${result.githubContext.owner}/${result.githubContext.repo}」（读取 ${result.githubContext.fetchedFiles.length} 个核心文件）${fallbackNote}，生成「${result.suggestedName}」演进蓝图与简历正文（约 ${countDraftCharacters(result.draft)} 字）。`,
+        'success',
+      );
+    } catch (err) {
+      if (request !== generation.current) return;
+      onNotify(err instanceof Error ? err.message : '通过 GitHub 仓库生成简历项目失败。', 'error');
+    } finally {
+      setGithubGenerating(false);
+      setGithubPhase(null);
+    }
+  }
+
   async function handleQuickAdd(withAiExpand: boolean) {
     const trimmedName = quickName.trim();
     if (!trimmedName) {
@@ -366,6 +452,7 @@ export function ProjectWorkbenchStep({
         resume,
         jd: activeJd,
         conciseness,
+        evidenceMode,
         skillContext,
         onPhase: (phase) => {
           if (request === generation.current) setExpandPhase(phase);
@@ -374,8 +461,16 @@ export function ProjectWorkbenchStep({
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, draft, blueprint);
       setDetailTab('draft');
+      const modeLabel =
+        evidenceMode === 'growth_comparison'
+          ? conciseness === 'concise'
+            ? '精炼对比成长版'
+            : '解题对比与成长版'
+          : conciseness === 'concise'
+            ? '精炼紧凑版'
+            : '深度主力版';
       onNotify(
-        `已完成「${project.name}」双层生成：可复现演进蓝图（${blueprint.evolutionStages.length} 阶段）+ ${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
+        `已完成「${project.name}」双层生成：可复现演进蓝图（${blueprint.evolutionStages.length} 阶段）+ ${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -399,14 +494,23 @@ export function ProjectWorkbenchStep({
         resume,
         jd: activeJd,
         conciseness,
+        evidenceMode,
         skillContext,
         blueprint: project.blueprint,
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, draft);
       setDetailTab('draft');
+      const modeLabel =
+        evidenceMode === 'growth_comparison'
+          ? conciseness === 'concise'
+            ? '精炼对比成长版'
+            : '解题对比与成长版'
+          : conciseness === 'concise'
+            ? '精炼紧凑版'
+            : '深度主力版';
       onNotify(
-        `已按当前演进蓝图重炼「${project.name}」的${conciseness === 'concise' ? '精炼紧凑版' : '深度主力版'}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
+        `已按当前演进蓝图重炼「${project.name}」的${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -429,13 +533,14 @@ export function ProjectWorkbenchStep({
         resume,
         jd: activeJd,
         draft: project.optimizedDraft,
+        evidenceMode,
         blueprint: project.blueprint ?? null,
         skillContext,
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, deepened);
       onNotify(
-        `已完成「${project.name}」前提排雷与底层原理深化（约 ${countDraftCharacters(deepened)} 字）。`,
+        `已完成「${project.name}」${evidenceMode === 'growth_comparison' ? '解题对比深化与前提排雷' : '前提排雷与底层原理深化'}（约 ${countDraftCharacters(deepened)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -456,6 +561,7 @@ export function ProjectWorkbenchStep({
         project,
         track: targetTrack,
         draft: project.optimizedDraft,
+        evidenceMode,
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, condensed);
@@ -540,92 +646,261 @@ export function ProjectWorkbenchStep({
           <div className="flex-1 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-[#171717]">仅凭项目名称补全工程经历</h2>
+                <div
+                  className="inline-flex items-center rounded-lg border border-[#e5e5e0] bg-[#faf9f6] p-0.5 text-xs"
+                  role="tablist"
+                  aria-label="新增项目方式"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={quickAddMode === 'name'}
+                    onClick={() => setQuickAddMode('name')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                      quickAddMode === 'name'
+                        ? 'bg-white text-[#171717] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#0f766e]" />
+                    <span>按项目名称补全</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={quickAddMode === 'github'}
+                    onClick={() => setQuickAddMode('github')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                      quickAddMode === 'github'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    <Link2 className="h-3.5 w-3.5 text-[#0f766e]" />
+                    <span>GitHub 链接一键生成</span>
+                  </button>
+                </div>
                 <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#57534e]">
-                  双层生成（{TRACK_REGISTRY[targetTrack].shortLabel}）：先构思可复现演进蓝图与前提自审，再提炼层层递进简历正文
+                  {quickAddMode === 'github'
+                    ? `直连读取 README / 依赖清单 / 核心源码 → 生成蓝图与简历（${TRACK_REGISTRY[targetTrack].shortLabel}）`
+                    : `双层生成（${TRACK_REGISTRY[targetTrack].shortLabel}）：先构思可复现演进蓝图与前提自审，再提炼层层递进简历正文`}
                 </span>
               </div>
-              <div
-                className="inline-flex items-center rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5 text-[11px]"
-                role="radiogroup"
-                aria-label="项目补全篇幅"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={conciseness === 'standard'}
-                  onClick={() => setConciseness('standard')}
-                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                    conciseness === 'standard'
-                      ? 'bg-white text-[#0f766e] shadow-xs'
-                      : 'text-[#57534e] hover:text-[#171717]'
-                  }`}
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="inline-flex items-center rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5 text-[11px]"
+                  role="radiogroup"
+                  aria-label="项目写作证据策略"
                 >
-                  深度主力版（约 380 字）
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={conciseness === 'concise'}
-                  onClick={() => setConciseness('concise')}
-                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                    conciseness === 'concise'
-                      ? 'bg-white text-[#0f766e] shadow-xs'
-                      : 'text-[#57534e] hover:text-[#171717]'
-                  }`}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={evidenceMode === 'metrics'}
+                    onClick={() => setEvidenceMode('metrics')}
+                    title="适合已有或可核对线上业务指标的项目，重点呈现相对基线的量化变化"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      evidenceMode === 'metrics'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    量化指标优先
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={evidenceMode === 'growth_comparison'}
+                    onClick={() => setEvidenceMode('growth_comparison')}
+                    title="适合缺少显赫线上大数字的项目：不硬凑虚假 KPI，按「问题 → 常规做法局限 → 我的方案亮点 → 实施前后工程对比与沉淀」呈现论据"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      evidenceMode === 'growth_comparison'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    无大数字 · 解题对比与成长
+                  </button>
+                </div>
+
+                <div
+                  className="inline-flex items-center rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5 text-[11px]"
+                  role="radiogroup"
+                  aria-label="项目补全篇幅"
                 >
-                  精炼紧凑版（约 250 字）
-                </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={conciseness === 'standard'}
+                    onClick={() => setConciseness('standard')}
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      conciseness === 'standard'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    深度主力版（约 380 字）
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={conciseness === 'concise'}
+                    onClick={() => setConciseness('concise')}
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      conciseness === 'concise'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    精炼紧凑版（约 250 字）
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="text"
-                value={quickName}
-                onChange={(e) => setQuickName(e.target.value)}
-                placeholder="新项目名称（必填，如：多工具工单诊断 Agent 编排系统）"
-                className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
-              />
-              <input
-                type="text"
-                value={quickHint}
-                onChange={(e) => setQuickHint(e.target.value)}
-                placeholder="可选：现实约束、数据/标注条件或框架线索（如：无专家标注，仅靠历史日志冷启动 + LightGBM）"
-                className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
-              />
-              <div className="flex shrink-0 gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleQuickAdd(false)}
-                  disabled={!quickName.trim() || expandingId !== null}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-xs font-medium text-[#171717] hover:bg-[#faf9f6] disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>仅添加</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleQuickAdd(true)}
-                  disabled={!quickName.trim() || expandingId !== null}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>添加并 AI 补全工程细节</span>
-                </button>
+            {evidenceMode === 'growth_comparison' && (
+              <div className="rounded-lg border border-[#0f766e]/20 bg-[#0f766e]/[0.04] px-3 py-1.5 text-[11px] leading-relaxed text-[#115e59]">
+                <strong className="font-semibold">无大数字 · 解题对比与成长模式：</strong>
+                不强凑虚假百分比或满屏 [待核实]，按「遇到什么问题 → 常规/别人做法局限 → 我的方案与最自豪细节 → 实施前后客观对比与沉淀」提供论据，把结论留给面试官。
               </div>
-            </div>
+            )}
+            {quickAddMode === 'github' ? (
+              <div className="space-y-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="url"
+                    value={githubUrl}
+                    onChange={(e) => setGithubUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing && !githubGenerating && expandingId === null) {
+                        e.preventDefault();
+                        void handleGenerateFromGithub();
+                      }
+                    }}
+                    placeholder="GitHub 仓库链接（必填，如：https://github.com/owner/repo 或 .../tree/main/subdir）"
+                    className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={githubHint}
+                    onChange={(e) => setGithubHint(e.target.value)}
+                    placeholder="可选：你的角色、想重点突出的模块或对齐方向（如：核心作者，重点突出检索排序与离线评测）"
+                    className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                  />
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateFromGithub()}
+                      disabled={!githubUrl.trim() || githubGenerating || expandingId !== null}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
+                    >
+                      {githubGenerating ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <GitBranch className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {githubGenerating
+                          ? githubPhase === 'fetching'
+                            ? '第 1/3 步：抓取仓库源码与清单...'
+                            : githubPhase === 'blueprint'
+                              ? '第 2/3 步：基于源码构思蓝图...'
+                              : '第 3/3 步：提炼高真实度简历...'
+                          : '一键解析仓库并生成简历项目'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-[#57534e]">
+                  免代理直连公开仓库：自动扫描目录树并读取 README、依赖清单（package.json / pyproject.toml / go.mod 等）与核心源码，严格基于真实代码生成可复现蓝图与简历正文，绝不编造仓库外技术栈。
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={quickName}
+                    onChange={(e) => setQuickName(e.target.value)}
+                    placeholder="新项目名称（必填，如：多工具工单诊断 Agent 编排系统）"
+                    className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={quickHint}
+                    onChange={(e) => setQuickHint(e.target.value)}
+                    placeholder={
+                      evidenceMode === 'growth_comparison'
+                        ? '可选：遇到什么棘手问题、常规做法卡在哪、你最想讲透的 1-2 个技术细节（无需大数字）'
+                        : '可选：现实约束、数据/标注条件或框架线索（如：无专家标注，仅靠历史日志冷启动 + LightGBM）'
+                    }
+                    className="flex-1 rounded-lg border border-[#e5e5e0] px-3 py-2 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                  />
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickAdd(false)}
+                      disabled={!quickName.trim() || expandingId !== null || githubGenerating}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-xs font-medium text-[#171717] hover:bg-[#faf9f6] disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>仅添加</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickAdd(true)}
+                      disabled={!quickName.trim() || expandingId !== null || githubGenerating}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>添加并 AI 补全工程细节</span>
+                    </button>
+                  </div>
+                </div>
+                {detectedGithubInName && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#0f766e]/25 bg-[#0f766e]/[0.04] px-2.5 py-1.5 text-[11px] text-[#115e59]">
+                    <span>
+                      检测到你输入了 GitHub 仓库链接（{detectedGithubInName.owner}/{detectedGithubInName.repo}），可直接读取真实源码与依赖清单生成！
+                    </span>
+                    <button
+                      type="button"
+                      disabled={githubGenerating || expandingId !== null}
+                      onClick={() => {
+                        const urlToRun = quickName.trim();
+                        const hintToRun = quickHint.trim();
+                        setQuickAddMode('github');
+                        setGithubUrl(urlToRun);
+                        setGithubHint(hintToRun);
+                        setQuickName('');
+                        setQuickHint('');
+                        void handleGenerateFromGithub(urlToRun, hintToRun);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded bg-[#0f766e] px-2 py-0.5 text-[11px] font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
+                    >
+                      <GitBranch className="h-3 w-3" />
+                      <span>改用 GitHub 仓库一键解析</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             {jdAnchorChips.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 <span className="text-[11px] font-medium text-[#57534e]">
                   当前 JD 技术锚点（点击填入线索）：
                 </span>
                 {jdAnchorChips.map((chip) => {
-                  const active = quickHint.toLowerCase().includes(chip.toLowerCase());
+                  const activeHint = quickAddMode === 'github' ? githubHint : quickHint;
+                  const active = activeHint.toLowerCase().includes(chip.toLowerCase());
                   return (
                     <button
                       key={chip}
                       type="button"
-                      onClick={() => setQuickHint((prev) => appendChipToText(prev, chip))}
+                      onClick={() => {
+                        if (quickAddMode === 'github') {
+                          setGithubHint((prev) => appendChipToText(prev, chip));
+                        } else {
+                          setQuickHint((prev) => appendChipToText(prev, chip));
+                        }
+                      }}
                       className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
                         active
                           ? 'border-[#0f766e]/40 bg-[#0f766e]/10 font-medium text-[#0f766e]'
@@ -866,7 +1141,7 @@ export function ProjectWorkbenchStep({
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         {project.source === 'added_by_name' && (
                           <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
-                            按名称新增
+                            {project.repoUrl ? 'GitHub 导入' : '按名称新增'}
                           </span>
                         )}
                         {project.audit?.recommendation === 'drop_candidate' && (
@@ -894,7 +1169,9 @@ export function ProjectWorkbenchStep({
                         )}
                         {project.blueprint && (
                           <span className="rounded bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
-                            含复现蓝图
+                            {project.blueprint.evidenceMode === 'growth_comparison'
+                              ? '对比成长蓝图'
+                              : '含复现蓝图'}
                           </span>
                         )}
                         {!project.optimizedDraft && (
@@ -1025,6 +1302,21 @@ export function ProjectWorkbenchStep({
                         className="rounded-md border border-[#e5e5e0] px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                       />
                     </div>
+                    {selectedProject.repoUrl && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-[#57534e]">
+                        <GitBranch className="h-3.5 w-3.5 text-[#0f766e]" />
+                        <span>溯源仓库：</span>
+                        <a
+                          href={selectedProject.repoUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[#0f766e] hover:underline"
+                        >
+                          <span>{selectedProject.repoUrl.replace(/^https?:\/\//i, '')}</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1097,9 +1389,13 @@ export function ProjectWorkbenchStep({
                         ? expandPhase === 'blueprint'
                           ? '第 1/2 步：构思可复现蓝图与前提自审...'
                           : '第 2/2 步：基于蓝图提炼简历正文...'
-                        : conciseness === 'concise'
-                          ? '双层生成：蓝图 + 精炼简历'
-                          : '双层生成：蓝图 + 深度简历'}
+                        : evidenceMode === 'growth_comparison'
+                          ? conciseness === 'concise'
+                            ? '双层生成：蓝图 + 精炼对比版'
+                            : '双层生成：蓝图 + 对比成长版'
+                          : conciseness === 'concise'
+                            ? '双层生成：蓝图 + 精炼简历'
+                            : '双层生成：蓝图 + 深度简历'}
                     </span>
                   </button>
 
@@ -1315,6 +1611,7 @@ export function ProjectWorkbenchStep({
                     condensingId === selectedProject.id
                   }
                   conciseness={conciseness}
+                  evidenceMode={evidenceMode}
                   onBackToDraft={() => setDetailTab('draft')}
                   onRedistill={() => void handleDistillFromBlueprint(selectedProject)}
                   onRebuild={() => void handleExpandSelected(selectedProject)}
@@ -1477,7 +1774,7 @@ export function ProjectWorkbenchStep({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-[#171717]">
-                        工程与业务结果（含待核实指标高亮）
+                        工程与业务结果（量化变化或实施前后对比）
                       </span>
                       <button
                         type="button"
@@ -1500,7 +1797,7 @@ export function ProjectWorkbenchStep({
                                 onChange={(e) =>
                                   updateListField(selectedProject, 'outcomes', idx, e.target.value)
                                 }
-                                placeholder="带基线与评测口径的真实收益，或用 [待核实: ...] 标注..."
+                                placeholder="带基线的量化变化，或实施前后的工程对比、消除的故障与团队复用事实..."
                                 className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
                               />
                               <button
@@ -1772,6 +2069,7 @@ function ProjectBlueprintPanel({
   blueprint,
   busy,
   conciseness,
+  evidenceMode,
   onBackToDraft,
   onRedistill,
   onRebuild,
@@ -1781,6 +2079,7 @@ function ProjectBlueprintPanel({
   blueprint: ProjectBlueprint;
   busy: boolean;
   conciseness: ProjectConcisenessMode;
+  evidenceMode: ProjectEvidenceMode;
   onBackToDraft: () => void;
   onRedistill: () => void;
   onRebuild: () => void;
@@ -1795,6 +2094,11 @@ function ProjectBlueprintPanel({
           <span className="text-xs font-semibold text-[#171717]">
             可复现项目演进蓝图（故事主线与复现手册）
           </span>
+          {blueprint.evidenceMode === 'growth_comparison' && (
+            <span className="rounded border border-[#0f766e]/30 bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+              无大数字 · 解题对比与成长
+            </span>
+          )}
           <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
             仅用于复现与面试备考 · 不导出到简历
           </span>
@@ -1822,10 +2126,19 @@ function ProjectBlueprintPanel({
             disabled={busy}
             onClick={onRedistill}
             className="inline-flex items-center gap-1 rounded-md border border-[#0f766e]/35 bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/8 disabled:opacity-50"
-            title="保留当前蓝图，按上方所选篇幅重新提炼简历正文"
+            title="保留当前蓝图，按上方所选模式与篇幅重新提炼简历正文"
           >
             <Sparkles className="h-3 w-3" />
-            <span>按蓝图重炼{conciseness === 'concise' ? '精炼' : '深度'}简历</span>
+            <span>
+              按蓝图重炼
+              {evidenceMode === 'growth_comparison'
+                ? conciseness === 'concise'
+                  ? '精炼对比版'
+                  : '对比成长版'
+                : conciseness === 'concise'
+                  ? '精炼简历'
+                  : '深度简历'}
+            </span>
           </button>
           <button
             type="button"
@@ -1902,7 +2215,11 @@ function ProjectBlueprintPanel({
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#171717]">
                 <GitBranch className="h-3.5 w-3.5 text-[#0f766e]" />
-                <span>v0 → v1 → v2 因果演进链（每一步都被前一步瓶颈逼出来）</span>
+                <span>
+                  {blueprint.evidenceMode === 'growth_comparison'
+                    ? '常规做法局限 → 核心破局方案 → 实施前后对比与沉淀'
+                    : 'v0 → v1 → v2 因果演进链（每一步都被前一步瓶颈逼出来）'}
+                </span>
               </div>
               <div className="space-y-2">
                 {blueprint.evolutionStages.map((stage, idx) => (

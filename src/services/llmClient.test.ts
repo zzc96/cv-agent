@@ -1924,6 +1924,187 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(qaBody.messages[1].content).toContain('v0 零标注规则基线');
     expect(qaBody.messages[1].content).toContain('红队前提自审');
   });
+
+  it('supports growth_comparison evidence mode across blueprint, expansion, deepening, and interview QAs without forcing KPI placeholders', async () => {
+    const growthBlueprintJson = {
+      storyArc:
+        '内部研发工具缺少线上大流量指标，常规固定长度切片与纯向量检索在跨页参数表和精确报错码上频繁失灵；我改用 Markdown AST 标题树与跨页表头补全叠加 BM25+BGE-M3 双路精排，并沉淀出可重复执行的本地回归评测集，实施前后对比消除了两类高频错检并被团队复用。',
+      problemAndConstraints:
+        '内部多版本技术手册排障工具，无线上大流量 A/B 指标和现成评测集，本地单机算力受限，个人独立负责解析与检索链路。',
+      dataGrounding: {
+        rawDataSources: ['内部多版本 Markdown/PDF 技术手册', '历史排障工单与研发提问记录'],
+        labelOrEvalStrategy: '从历史真实排障问题抽样构造离线回归测试集，对照标准手册段落核对 Top-5 命中与误召回切片。',
+        coldStartPath: 'Day-1 先跑通固定切片 + 单路向量基线作为对照组，逐条记录跨页表头丢失和报错码漏检样本。',
+      },
+      evolutionStages: [
+        {
+          stage: '第一阶段：常规做法 / 初始基线',
+          triggerBottleneck: '先验证最简可用检索链路并暴露真实失败样本。',
+          solutionDesign: '常规固定 512 字符滑窗切分 + 单路向量召回。',
+          tradeoffAndGuardrail: '跨页参数表丢失表头、精确报错码漏检严重，人工仍需反复翻原文核对。',
+        },
+        {
+          stage: '第二阶段：核心破局方案',
+          triggerBottleneck: '常规方案在跨页表格与精确错误码两类场景下集中失灵。',
+          solutionDesign: '采用 Markdown AST 标题树切分 + 版面解析自动补全跨页表头与父子索引，叠加 BM25+BGE-M3 融合与 bge-reranker-v2-m3 精排。',
+          tradeoffAndGuardrail: '增加离线解析开销换取跨页上下文完整，低分时降级回原文关键词定位。',
+        },
+        {
+          stage: '第三阶段：实施前后对比验证与能力沉淀',
+          triggerBottleneck: '无线上大流量指标，容易退化为凭体感盲调参数。',
+          solutionDesign: '沉淀可重复运行的离线回放评测脚本与分步复现手册，并将解析模块抽离为团队可复用组件。',
+          tradeoffAndGuardrail: '用确定性回放对比替代主观感觉，支持后续同学接入新版本手册直接回归验收。',
+        },
+      ],
+      reproducibility: {
+        inputOutputContract: '输入：产品手册目录与排障提问 -> 结构化解析与双路精排 -> 输出：带章节路径的 Top-5 证据与降级提示。',
+        keySteps: [
+          '搭建固定切片单向量基线并固化本地排障测试样题。',
+          '实现 Markdown AST 标题树与跨页表头补全解析器。',
+          '接入 BM25 + BGE-M3 双路召回与 bge-reranker-v2-m3 精排及低分降级策略。',
+          '运行实施前后回放对比脚本验证两类错检消除情况。',
+        ],
+        verificationProtocol: '在相同离线真实排障样本上对比常规固定切片基线与新方案的跨页表命中、精确码召回与误报切片。',
+      },
+      sanityChecks: [
+        {
+          assumption: '没有大流量上线指标如何证明方案有效？',
+          realityRisk: '编造虚假线上转化率或硬凑百分比提升，面试一追问口径立刻穿帮。',
+          mitigation: '用相同历史排障样题做常规方案 vs 新方案的确定性回放对比，并提供团队组件复用事实作为论据。',
+        },
+      ],
+      reproducibleGuideMarkdown:
+        '### 1. 业务流与输入输出样例\n输入报错码与型号，输出带章节路径的证据段落。\n### 2. 常规方案局限 vs 本方案对比\n对比固定切片与标题树+跨页表头补全方案。',
+    };
+
+    const growthDraftJson = {
+      background:
+        '面向研发与支持团队多版本手册查参难、无大规模线上流量与现成评测集的内部工具场景，独立负责文档解析与混合检索底座搭建。',
+      architecture:
+        '常规做法按固定字符长度切分文档并走单路向量检索，跨页参数表易丢表头且精确报错码频繁漏检。我改用 Markdown AST 标题树与表格结构化抽取自动补全跨页表头，结合 BM25 与 BGE-M3 双路召回及 bge-reranker-v2-m3 精排，低分时降级回原文关键词定位，在本地算力约束下兼顾精确码匹配与语义理解。',
+      challenges: [
+        '跨页参数表切片失真：原固定滑窗切分拆散列名与表体，改用版面解析补全每页表头并建父子索引回溯，对比常规固定切片消除了跨页参数错配。',
+        '缺乏线上流量指标导致调优靠体感：从历史排障记录沉淀可重复运行的离线回归评测脚本，每次改动均对比 Top-5 命中与误报切片，替代人工盲调。',
+      ],
+      outcomes: [
+        '对比原固定切片与人工逐页翻查流程，消除了跨页表头丢失和精确报错码漏检两类高频问题，解析与检索模块已沉淀为团队内部可复用组件并在多个文档库落地复用。',
+        '从零建立可复现的离线回归评测与复现手册，使后续同学接入新版本手册时可直接复用脚本验证改动，替代人工逐条抽查。',
+      ],
+      techStack: ['Python', 'Qdrant', 'BM25', 'BGE-M3', 'bge-reranker-v2-m3', 'FastAPI'],
+      metricsToVerify: ['面试前确认团队内部复用的文档库具体数量与个人负责边界'],
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(growthBlueprintJson) } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(growthDraftJson) } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(growthDraftJson) } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    qas: [
+                      {
+                        category: 'architecture_tradeoff',
+                        question: '这个项目没有大流量上线数字，你怎么向面试官证明你的方案比常规切片加向量检索更好？',
+                        interviewerIntent: '考察候选人能否用客观工程对比论据而非空洞自夸证明项目深度。',
+                        answerFramework: '先说常规做法具体卡点 -> 我的 2 个核心改动 -> 本地回放对照结果与团队复用事实。',
+                        spokenAnswer: '我们把历史排障样题固化成离线回放集，常规固定切片在跨页参数表和报错码上会直接漏检，改用标题树加跨页表头补全和双路精排后这两类错检直接消失，后来这套解析器也被组里其他文档库复用了。',
+                        followUpQuestions: ['如果手册里的表格是扫描图片怎么办？'],
+                        redFlags: ['硬编一个线上效率提升 50% 的假数字'],
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    globalThis.fetch = fetchMock;
+
+    const internalProject = {
+      id: 'proj_internal_docs',
+      name: '内部多版本技术手册混合检索工具',
+      companyOrContext: '研发效能组',
+      period: '2025.03 - 2025.08',
+      role: '核心研发',
+      source: 'added_by_name' as const,
+      userHint: '无线上大流量指标，重点讲跨页表格和报错码对比常规做法的改进',
+      originalText: '',
+      decision: 'keep' as const,
+      audit: null,
+      optimizedDraft: null,
+      realismFindings: [],
+      interviewQAs: [],
+    };
+
+    const { blueprint, draft } = await expandProjectWithBlueprintLlm(makeSettings(), {
+      project: internalProject,
+      track: 'llm_app',
+      resume: null,
+      jd: null,
+      evidenceMode: 'growth_comparison',
+    });
+
+    expect(blueprint.evidenceMode).toBe('growth_comparison');
+    expect(computeRealismScore(lintProjectDraft(draft, internalProject.name))).toBe(100);
+    expect(draft.outcomes.join('\n')).not.toContain('[待核实]');
+
+    const blueprintPrompt = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const expandPrompt = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(blueprintPrompt.messages[0].content).toContain('无大数字场景 · 解题对比与成长写法');
+    expect(blueprintPrompt.messages[0].content).toContain('提供论据，把论点留给面试官');
+    expect(expandPrompt.messages[0].content).toContain('禁止套用“提升 [待核实]”硬凑大数字');
+    expect(expandPrompt.messages[1].content).toContain('无大数字 · 解题对比与成长导向');
+
+    // Deepen also inherits / respects growth_comparison mode
+    await deepenProjectDraftWithLlm(makeSettings(), {
+      project: { ...internalProject, blueprint },
+      track: 'llm_app',
+      resume: null,
+      jd: null,
+      draft,
+      evidenceMode: 'growth_comparison',
+    });
+    const deepenPrompt = JSON.parse(String(fetchMock.mock.calls[2][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(deepenPrompt.messages[0].content).toContain('无大数字 · 对比成长改写');
+
+    // Interview QA generation adapts to growth_comparison blueprint
+    const qas = await generateInterviewQAsWithLlm(makeSettings(), {
+      project: { ...internalProject, blueprint, optimizedDraft: draft },
+      track: 'llm_app',
+      jd: null,
+    });
+    expect(qas).toHaveLength(1);
+    const growthQaPrompt = JSON.parse(String(fetchMock.mock.calls[3][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(growthQaPrompt.messages[0].content).toContain('缺少显赫线上大数字时');
+    expect(growthQaPrompt.messages[1].content).toContain('无大数字 · 解题对比与成长导向');
+  });
 });
 
 
