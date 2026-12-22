@@ -320,6 +320,60 @@ function buildDraftParagraphs(
     ? ''
     : detectLeadingTextBullet(bodyTemplateP) || `${fallbackBulletSymbol || '•'} `;
 
+  if (draft.writingStyle === 'visiky') {
+    if (draft.background.trim()) {
+      result.push(
+        cloneStyledParagraph(doc, bodyTemplateP, [
+          { text: `${textBullet}项目描述：`, bold: true },
+          { text: draft.background.trim(), bold: false },
+        ]),
+      );
+    }
+
+    const leadIn = draft.architecture.trim();
+    const workItems = [...draft.challenges, ...draft.outcomes]
+      .map((item) => item.trim().replace(/^(?:\d+\s*[.、)）]|[(（]\d+[)）])\s*/, '').trim())
+      .filter(Boolean);
+
+    if (leadIn) {
+      result.push(
+        cloneStyledParagraph(doc, bodyTemplateP, [
+          { text: `${textBullet}主要工作：`, bold: true },
+          { text: leadIn, bold: false },
+        ]),
+      );
+      for (let i = 0; i < workItems.length; i += 1) {
+        result.push(
+          cloneStyledParagraph(doc, bodyTemplateP, [
+            { text: `${i + 1}. ${workItems[i]}`, bold: false },
+          ]),
+        );
+      }
+    } else if (workItems.length === 1) {
+      result.push(
+        cloneStyledParagraph(doc, bodyTemplateP, [
+          { text: `${textBullet}主要工作：`, bold: true },
+          { text: workItems[0], bold: false },
+        ]),
+      );
+    } else if (workItems.length > 1) {
+      result.push(
+        cloneStyledParagraph(doc, bodyTemplateP, [
+          { text: `${textBullet}主要工作：`, bold: true },
+        ]),
+      );
+      for (let i = 0; i < workItems.length; i += 1) {
+        result.push(
+          cloneStyledParagraph(doc, bodyTemplateP, [
+            { text: `${i + 1}. ${workItems[i]}`, bold: false },
+          ]),
+        );
+      }
+    }
+
+    return result;
+  }
+
   if (draft.background.trim()) {
     result.push(
       cloneStyledParagraph(doc, bodyTemplateP, [

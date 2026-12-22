@@ -2105,6 +2105,88 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(growthQaPrompt.messages[0].content).toContain('缺少显赫线上大数字时');
     expect(growthQaPrompt.messages[1].content).toContain('无大数字 · 解题对比与成长导向');
   });
+
+  it('supports visiky project writing style across expansion and deepening, stripping duplicate numbering and preserving outcomes=[]', async () => {
+    const visikyPayload = {
+      background:
+        '面向研发与运维团队的内部技术手册问答助手，支持多版本文档检索与参数对照查询，定位类似内部版知识库排障工具。',
+      architecture: '在该项目中主要负责文档解析、混合检索建设以及离线评测治理',
+      challenges: [
+        '1. 独立负责检索链路从 0 到 1 搭建，基于 Markdown 标题树与表格结构化抽取攻克跨页参数表丢失表头的顽疾',
+        '2. 主导混合检索与精排优化，结合 BM25、BGE-M3 与 bge-reranker-v2-m3 解决精确报错码漏检问题，低分降级回原文定位保障稳定性',
+        '3、建立可重复运行的离线回归评测机制，沉淀为团队可复用解析组件并在多个文档库落地复用',
+      ],
+      outcomes: [],
+      techStack: ['Python', 'Qdrant', 'BM25', 'BGE-M3', 'bge-reranker-v2-m3', 'FastAPI'],
+      metricsToVerify: ['面试前确认内部复用的文档库数量'],
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(visikyPayload) } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(visikyPayload) } }] }), {
+          status: 200,
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const proj = {
+      id: 'proj_visiky',
+      name: '内部技术手册排障助手',
+      companyOrContext: '研发效能部',
+      period: '2025.02 - 至今',
+      role: '核心研发',
+      source: 'added_by_name' as const,
+      userHint: '',
+      originalText: '',
+      decision: 'keep' as const,
+      audit: null,
+      optimizedDraft: null,
+      realismFindings: [],
+      interviewQAs: [],
+    };
+
+    const expanded = await expandProjectWithLlm(makeSettings(), {
+      project: proj,
+      track: 'llm_app',
+      resume: null,
+      jd: null,
+      writingStyle: 'visiky',
+    });
+
+    expect(expanded.writingStyle).toBe('visiky');
+    expect(expanded.outcomes).toEqual([]);
+    expect(expanded.challenges).toHaveLength(3);
+    expect(expanded.challenges[0]).toMatch(/^独立负责/);
+    expect(expanded.challenges[2]).toMatch(/^建立可重复/);
+    expect(computeRealismScore(lintProjectDraft(expanded, proj.name))).toBe(100);
+
+    const expandReq = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(expandReq.messages[0].content).toContain('大厂真人风项目写法');
+    expect(expandReq.messages[0].content).toContain('项目描述 + 主要工作');
+
+    const deepened = await deepenProjectDraftWithLlm(makeSettings(), {
+      project: proj,
+      track: 'llm_app',
+      resume: null,
+      jd: null,
+      draft: expanded,
+      writingStyle: 'visiky',
+    });
+    expect(deepened.writingStyle).toBe('visiky');
+    expect(deepened.outcomes).toEqual([]);
+    const deepenReq = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(deepenReq.messages[0].content).toContain('大厂真人两段式收口');
+  });
 });
 
 

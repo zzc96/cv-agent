@@ -93,7 +93,10 @@ export interface ProjectAudit {
   suggestedAngle: string;
 }
 
+export type ProjectWritingStyle = 'structured' | 'visiky';
+
 export interface ProjectStructuredDraft {
+  writingStyle?: ProjectWritingStyle;
   background: string;
   architecture: string;
   challenges: string[];

@@ -92,6 +92,11 @@ const TRADEOFF_KEYWORDS = [
   '泄露',
   '误杀',
   '长尾',
+  '顽疾',
+  '攻克',
+  '稳定性',
+  '保障机制',
+  '复用',
 ];
 
 function collectSentences(draft: ProjectStructuredDraft): string[] {
@@ -130,17 +135,28 @@ export function lintProjectDraft(
     .join('\n');
 
   // 1. Grounding completeness
+  const isVisikyStyle = draft.writingStyle === 'visiky';
   const missingParts: string[] = [];
   if (draft.background.trim().length < 15) {
-    missingParts.push('项目背景过短（少于 15 字）');
+    missingParts.push(isVisikyStyle ? '项目描述过短（少于 15 字）' : '项目背景过短（少于 15 字）');
   }
   const nonEmptyChallenges = draft.challenges.filter((c) => c.trim().length > 0);
-  if (nonEmptyChallenges.length === 0) {
-    missingParts.push('缺少核心难点与解决过程');
-  }
   const nonEmptyOutcomes = draft.outcomes.filter((o) => o.trim().length > 0);
-  if (nonEmptyOutcomes.length === 0) {
-    missingParts.push('缺少可验证的工程或量化结果');
+  if (isVisikyStyle) {
+    if (
+      nonEmptyChallenges.length === 0 &&
+      nonEmptyOutcomes.length === 0 &&
+      draft.architecture.trim().length < 15
+    ) {
+      missingParts.push('缺少主要工作内容');
+    }
+  } else {
+    if (nonEmptyChallenges.length === 0) {
+      missingParts.push('缺少核心难点与解决过程');
+    }
+    if (nonEmptyOutcomes.length === 0) {
+      missingParts.push('缺少可验证的工程或量化结果');
+    }
   }
   if (missingParts.length > 0) {
     findings.push({
@@ -148,8 +164,9 @@ export function lintProjectDraft(
       severity: 'error',
       message: `项目内容缺少落地依据：${missingParts.join('、')}。`,
       excerpt: draft.background.trim().slice(0, 60) || '(内容为空)',
-      suggestion:
-        '补充真实业务背景、至少 1 条具体工程难点，以及带口径的量化结果或实施前后工程对比（未核实数字请用 [待核实] 标注）。',
+      suggestion: isVisikyStyle
+        ? '补充 1-2 句平实的项目描述，以及 2-4 条包含具体做法、攻克顽疾或落地变化的主要工作分条。'
+        : '补充真实业务背景、至少 1 条具体工程难点，以及带口径的量化结果或实施前后工程对比（未核实数字请用 [待核实] 标注）。',
     });
   }
 

@@ -23,6 +23,7 @@ import type {
   ProjectEvidenceMode,
   ProjectItem,
   ProjectStructuredDraft,
+  ProjectWritingStyle,
   ResumeDoc,
   TailoredSummaryDiff,
   TargetTrackId,
@@ -445,18 +446,17 @@ function isRawProjectDraft(val: unknown): val is Record<string, unknown> {
 }
 
 export type ProjectConcisenessMode = 'concise' | 'standard';
-export type { ProjectEvidenceMode };
+export type { ProjectEvidenceMode, ProjectWritingStyle };
 
 export function countDraftCharacters(draft: ProjectStructuredDraft): number {
-  return [
+  const parts = [
     draft.background.trim(),
     draft.architecture.trim(),
     ...draft.challenges.map((c) => c.trim()),
     ...draft.outcomes.map((o) => o.trim()),
-    draft.techStack.join(' / ').trim(),
-  ]
-    .filter(Boolean)
-    .join('').length;
+    ...(draft.writingStyle === 'visiky' ? [] : [draft.techStack.join(' / ').trim()]),
+  ];
+  return parts.filter(Boolean).join('').length;
 }
 
 const DEPTH_CONTRAST_EXAMPLE = [
@@ -497,6 +497,32 @@ const GITHUB_REPO_GROUNDING_RULES = [
   '1. 严格以仓库 README、依赖清单、目录树与核心源码摘录为唯一技术事实来源：技术栈 `techStack` 与方案中提到的框架、数据库、中间件和算法机制必须在仓库依赖或源码中真实存在，严禁无中生有塞入仓库未使用的技术热词。',
   '2. 将源码模块与文件结构“翻译”为资深工程师写简历的自然架构与难点叙事（讲清模块职责、数据流、底层机制与工程权衡，不要在简历正文里罗列源码文件名或函数名）。',
   '3. 客观对待指标：仅当仓库 README/评测脚本/元数据中给出真实指标、测试规模或 Star 数时才引用；若仓库本身无线上大流量 KPI，严禁编造虚假并发或百分比收益，优先以「常规做法局限 → 本仓库方案亮点 → 实施前后可验证工程对比/测试沉淀」呈现论据，并将个人贡献边界或待补充实测口径写入 `metricsToVerify`。',
+].join('\n');
+
+const VISIKY_PROJECT_STYLE_RULES = [
+  '【大厂真人风项目写法（参考一线资深工程师极简两段式风格：项目描述 + 主要工作，务必严格执行）】',
+  '1. 【结构极简为两段，彻底去掉 AI 五段八股腔】不再写成生硬的“项目背景 / 核心架构 / 核心难点 / 量化成果 / 技术栈墙”；简历正文只由 `background`（即「项目描述」）和 `architecture` + `challenges`（即「主要工作」）组成：',
+  '   - `background`（项目描述）：1-2 句平实大白话交代这是什么产品/系统、服务谁、核心功能是什么；可以像真人一样用一句行业熟知产品类比让人 3 秒秒懂（例如“类似……”“基于……封装的……”），严禁塞入长串技术架构词。',
+  '   - `architecture`（主要工作总领句，可选）：1 句简短干练的定调话说明自己在该项目中的角色与主责范围（如“在该项目中主要负责混合检索建设以及工程治理”），如无需总领可直接留空字符串 ""。',
+  '   - `challenges`（主要工作核心分条，严格 2-4 条，不要自带“1.”编号前缀，渲染时会自动编号为 1./2./3.）：每条只写清楚一件自己实打实做成的核心事——比如「独立负责从 0 到 1 搭建……」「主导……能力建设」「攻克……具体体验/工程顽疾」「建立……稳定性保障或离线评测机制」「将……技术与业务结合落地」，把真实用到的核心组件、关键权衡与可验证效果自然融在句子里。',
+  '   - `outcomes`：返回空数组 `[]`（把真实可验证的规模、前后变化或落地结果直接自然融进「主要工作」分条里，不单独拆“量化成果”段落）。',
+  '2. 【文字质感：克制、松弛、短句、像真人亲手写的】禁止 AI 报告腔、长难复合从句、电报体分号堆砌、`v0/v1/v2 倒逼` 机械词、空泛自夸（“赋能”“颠覆”“圆满完成”）；不为了凑篇幅硬堆技术黑话，也不强凑虚假百分比或满屏 `[待核实]`，点到为止、把压箱底的实现细节留作面试追问钩子。',
+  '3. 【真人感不等于写空话】仍需保留真实前提与适量具体组件/机制名（如 Markdown 标题树、BM25、BGE-M3、LangGraph Checkpointer、LightGBM、FastAPI、Redis 等），确保技术面试官既觉得像真人亲手写的，又能一眼看出扎实的工程含金量。',
+].join('\n');
+
+const VISIKY_PROJECT_CONTRAST_EXAMPLE = [
+  '大厂真人风写法对比（务必对齐【理想正例】，彻底杜绝以下 2 类反例）：',
+  '- 反例 1（AI 工程报告腔 + 术语轰炸）：项目背景：面向多集群告警风暴场景在无大规模专家标注约束下负责链路搭建。核心架构：采用前置轻量路由叠加 Markdown AST 标题树切分与动态 α 加权 RRF 融合并经 Cross-Encoder ONNX 批推理精排……量化成果：Recall@5 较基线提升 [待核实]，P95 压降至 [待核实]。',
+  '- 反例 2（过于空泛无技术抓手）：项目描述：公司内部问答系统。主要工作：1. 负责后端接口开发与日常维护 2. 参与检索模块优化，提升了系统性能 3. 配合团队完成上线，取得良好效果。',
+  '- 理想正例（极简两段式 + 大厂真人克制口吻 + 技术抓手自然融入）：',
+  '  · background（项目描述）：面向研发与运维团队的内部技术手册问答与排障工具，支持多版本文档检索、参数对照查询和工单辅助定位，定位类似内部版知识库排障助手。',
+  '  · architecture（主要工作总领）：在该项目中主要负责文档解析、混合检索建设以及离线评测治理',
+  '  · challenges（主要工作分条，自动编号为 1. / 2. / 3.）：',
+  '    - 独立负责检索链路从 0 到 1 搭建，针对传统固定长度切片导致跨页参数表丢失表头的顽疾，改用 Markdown 标题树与表格结构化抽取保留完整父级上下文',
+  '    - 主导混合检索与精排优化，结合 BM25、BGE-M3 与 bge-reranker-v2-m3 解决精确报错码与口语排障混查漏检问题，并设计低分降级回原文定位的稳定性兜底机制',
+  '    - 建立可重复运行的离线回归评测集与 Badcase 排查流程，沉淀为团队可复用解析组件并在 3 个内部文档库落地复用',
+  '  · outcomes：[]',
+  '  · techStack（仅作后台编辑与面试备考标签，导出简历不单列技术栈墙）：["Python", "Qdrant", "BM25", "BGE-M3", "bge-reranker-v2-m3", "FastAPI"]',
 ].join('\n');
 
 const PLAUSIBILITY_AND_STORY_RULES = [
@@ -779,8 +805,25 @@ export async function generateProjectBlueprintWithLlm(
 function buildConcisenessRules(
   mode: ProjectConcisenessMode,
   evidenceMode: ProjectEvidenceMode = 'metrics',
+  writingStyle: ProjectWritingStyle = 'structured',
 ): string[] {
   const isGrowthMode = evidenceMode === 'growth_comparison';
+  if (writingStyle === 'visiky') {
+    const isConcise = mode === 'concise';
+    return [
+      `篇幅与叙事约束（大厂真人风 · 项目描述 + 主要工作 · ${isConcise ? '精炼版 160-240 字' : '标准版 220-320 字'}）：用大厂资深工程师亲手写简历的克制自然中文口吻，只输出「项目描述」和「主要工作」，短句利落、点到为止，彻底去掉五段八股标签、AI 报告腔、机械词和满屏 [待核实]。`,
+      '请只返回一个合法 JSON 对象：',
+      '{',
+      `  "background": "项目描述（${isConcise ? '35-60 字，1 句' : '45-85 字，1-2 句'}）：用平实大白话讲清这是什么产品/系统、服务谁、核心功能是什么，可用一句行业熟知产品类比让人秒懂（不要塞满技术架构术语，不要贴 [待核实]）",`,
+      '  "architecture": "主要工作总领句（可选，15-40 字，例如：在该项目中主要负责……建设以及工程治理；若不需要总领可直接填空字符串 \\"\\"）",',
+      `  "challenges": ["主要工作分条，严格 ${isConcise ? '2-3' : '3-4'} 条，每条 ${isConcise ? '35-60' : '45-78'} 字（严禁自带 1./2. 序号前缀，渲染时会自动编号）：每条聚焦 1 件实打实主导搭建、攻克顽疾、工程治理或业务落地的核心事，把具体组件/机制、对比权衡和真实可验证变化自然融在人话里${isGrowthMode ? '，绝不硬凑虚假百分比或 [待核实]' : '，仅在确实需要标注缺失关键数字时最多用 1-2 处简短 [待核实]'}"] ,`,
+      '  "outcomes": [],',
+      `  "techStack": ["${isConcise ? '4-6' : '4-7'} 项主线实际用到的具体工程组件名（仅供后台编辑与面试备考使用，导出简历不单列技术栈墙；严禁写 向量数据库/大模型/RAG 等大类统称）"],`,
+      '  "metricsToVerify": ["面试前需要候选人核对的个人职责边界、真实规模或待确认细节（不写入简历正文）"]',
+      '}',
+    ];
+  }
+
   if (mode === 'standard') {
     if (isGrowthMode) {
       return [
@@ -840,6 +883,10 @@ function buildConcisenessRules(
   ];
 }
 
+function stripLeadingListNumber(text: string): string {
+  return text.replace(/^(?:\d+\s*[.、)）]|[(（]\d+[)）])\s*/, '').trim();
+}
+
 async function expandProjectWithLlmInternal(
   settings: LlmSettings,
   params: {
@@ -849,6 +896,7 @@ async function expandProjectWithLlmInternal(
     jd: JobDescription | null;
     conciseness?: ProjectConcisenessMode;
     evidenceMode?: ProjectEvidenceMode;
+    writingStyle?: ProjectWritingStyle;
     githubContext?: GithubProjectContext | null;
     skillContext?: FrameworkSkillContextInput;
     blueprint?: ProjectBlueprint | null;
@@ -856,6 +904,9 @@ async function expandProjectWithLlmInternal(
   },
 ): Promise<{ draft: ProjectStructuredDraft; suggestedName: string }> {
   const mode: ProjectConcisenessMode = params.conciseness ?? 'standard';
+  const writingStyle: ProjectWritingStyle =
+    params.writingStyle ?? params.project.optimizedDraft?.writingStyle ?? 'structured';
+  const isVisikyStyle = writingStyle === 'visiky';
   const githubContext = params.githubContext ?? null;
   const isNameOnly =
     !githubContext && params.project.source === 'added_by_name' && !params.project.originalText.trim();
@@ -874,17 +925,24 @@ async function expandProjectWithLlmInternal(
     {
       role: 'system',
       content: [
-        '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一个真实可复现的工程演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
+        isVisikyStyle
+          ? '你是一名在一线大厂带过核心产品的资深工程师，擅长用克制、自然、极简的「项目描述 + 主要工作」两段式真人写法打磨简历项目：不堆砌 AI 报告腔和术语长句，但每条工作都实打实藏着真实架构取舍与可深挖的工程抓手。'
+          : '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一个真实可复现的工程演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
         buildTrackGuardrails(params.track),
         '',
         PLAUSIBILITY_AND_STORY_RULES,
+        ...(isVisikyStyle ? ['', VISIKY_PROJECT_STYLE_RULES] : []),
         ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
         ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
         '',
         depthGuidance.promptBlock,
         ...(skillPromptBlock ? ['', skillPromptBlock] : []),
         '',
-        isGrowthMode ? GROWTH_CONTRAST_EXAMPLE : DEPTH_CONTRAST_EXAMPLE,
+        isVisikyStyle
+          ? VISIKY_PROJECT_CONTRAST_EXAMPLE
+          : isGrowthMode
+            ? GROWTH_CONTRAST_EXAMPLE
+            : DEPTH_CONTRAST_EXAMPLE,
         '',
         githubContext
           ? '当前场景（GitHub 真实仓库双层提炼）：系统已抓取该公开仓库的 README、依赖清单、目录树与核心源码并生成了演进蓝图。请把真实仓库的代码架构与工程取舍提炼成自然流畅、可直接放进简历的高真实度项目条目：绝不编造仓库外技术栈或虚假线上大数字；同时在返回 JSON 中额外提供 `"suggestedName"`（10-24 字的中文或中英双语简历项目名，避免原样照抄小写连字符 repo 名）。'
@@ -899,7 +957,7 @@ async function expandProjectWithLlmInternal(
               : isGrowthMode
                 ? '当前场景（无大数字解题对比与成长模式）：基于用户原简历项目进行深化重写。严禁篡改原项目基本事实，不强行编造不存在的线上大数字或塞满 `[待核实]`；把原文升级为「痛点约束 → 常规做法对比 → 我的解法与最自豪的技术细节 → 实施前后工程变化与复用沉淀」，点到为止、绝不自夸。'
                 : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；把原文偏泛化的表述升级为因果递进、前提合理、自然好读且能经得起 3 轮深挖的工程故事，仅在缺失的具体量化数字处用简短 [待核实] 标注。',
-        ...buildConcisenessRules(mode, evidenceMode),
+        ...buildConcisenessRules(mode, evidenceMode, writingStyle),
         ...(githubContext
           ? ['补充字段：请在同一个 JSON 对象中增加 `"suggestedName": "专业简历项目名称（10-24字）"`。']
           : []),
@@ -935,16 +993,22 @@ async function expandProjectWithLlmInternal(
     signal: params.signal,
   });
 
-  const maxChallenges = mode === 'concise' ? 2 : 3;
+  const maxChallenges = isVisikyStyle ? (mode === 'concise' ? 3 : 4) : mode === 'concise' ? 2 : 3;
   const maxOutcomes = 2;
   const maxTechStack = mode === 'concise' ? 6 : 8;
+  const rawChallenges = asStringArray(parsed.challenges);
+  const rawOutcomes = asStringArray(parsed.outcomes);
+  const normalizedChallenges = isVisikyStyle
+    ? [...rawChallenges, ...rawOutcomes].map(stripLeadingListNumber).filter(Boolean).slice(0, maxChallenges)
+    : rawChallenges.slice(0, maxChallenges);
 
   return {
     draft: {
+      ...(isVisikyStyle ? { writingStyle: 'visiky' as const } : {}),
       background: asString(parsed.background),
       architecture: asString(parsed.architecture),
-      challenges: asStringArray(parsed.challenges).slice(0, maxChallenges),
-      outcomes: asStringArray(parsed.outcomes).slice(0, maxOutcomes),
+      challenges: normalizedChallenges,
+      outcomes: isVisikyStyle ? [] : rawOutcomes.slice(0, maxOutcomes),
       techStack: asStringArray(parsed.techStack).slice(0, maxTechStack),
       metricsToVerify: asStringArray(parsed.metricsToVerify),
     },
@@ -961,6 +1025,7 @@ export async function expandProjectWithLlm(
     jd: JobDescription | null;
     conciseness?: ProjectConcisenessMode;
     evidenceMode?: ProjectEvidenceMode;
+    writingStyle?: ProjectWritingStyle;
     githubContext?: GithubProjectContext | null;
     skillContext?: FrameworkSkillContextInput;
     blueprint?: ProjectBlueprint | null;
@@ -982,6 +1047,7 @@ export async function generateProjectFromGithubRepoWithLlm(
     jd: JobDescription | null;
     conciseness?: ProjectConcisenessMode;
     evidenceMode?: ProjectEvidenceMode;
+    writingStyle?: ProjectWritingStyle;
     skillContext?: FrameworkSkillContextInput;
     signal?: AbortSignal;
     onPhase?: (phase: 'fetching' | 'blueprint' | 'draft') => void;
@@ -996,6 +1062,7 @@ export async function generateProjectFromGithubRepoWithLlm(
   draft: ProjectStructuredDraft;
 }> {
   const evidenceMode: ProjectEvidenceMode = params.evidenceMode ?? 'metrics';
+  const writingStyle: ProjectWritingStyle = params.writingStyle ?? 'structured';
   params.onPhase?.('fetching');
   const githubContext = await fetchGithubProjectContext(params.repoUrl, {
     signal: params.signal,
@@ -1043,6 +1110,7 @@ export async function generateProjectFromGithubRepoWithLlm(
     jd: params.jd,
     conciseness: params.conciseness,
     evidenceMode,
+    writingStyle,
     githubContext,
     skillContext: params.skillContext,
     blueprint,
@@ -1069,6 +1137,7 @@ export async function expandProjectWithBlueprintLlm(
     jd: JobDescription | null;
     conciseness?: ProjectConcisenessMode;
     evidenceMode?: ProjectEvidenceMode;
+    writingStyle?: ProjectWritingStyle;
     skillContext?: FrameworkSkillContextInput;
     signal?: AbortSignal;
     onPhase?: (phase: 'blueprint' | 'draft') => void;
@@ -1094,6 +1163,7 @@ export async function expandProjectWithBlueprintLlm(
     jd: params.jd,
     conciseness: params.conciseness,
     evidenceMode,
+    writingStyle: params.writingStyle,
     skillContext: params.skillContext,
     blueprint,
     signal: params.signal,
@@ -1111,6 +1181,7 @@ export async function deepenProjectDraftWithLlm(
     jd: JobDescription | null;
     draft: ProjectStructuredDraft;
     evidenceMode?: ProjectEvidenceMode;
+    writingStyle?: ProjectWritingStyle;
     skillContext?: FrameworkSkillContextInput;
     blueprint?: ProjectBlueprint | null;
     signal?: AbortSignal;
@@ -1120,7 +1191,10 @@ export async function deepenProjectDraftWithLlm(
   const activeBlueprint = params.blueprint ?? params.project.blueprint ?? null;
   const evidenceMode: ProjectEvidenceMode =
     params.evidenceMode ?? activeBlueprint?.evidenceMode ?? 'metrics';
+  const writingStyle: ProjectWritingStyle =
+    params.writingStyle ?? params.draft.writingStyle ?? 'structured';
   const isGrowthMode = evidenceMode === 'growth_comparison';
+  const isVisikyStyle = writingStyle === 'visiky';
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, projectWithDraft);
   const skillPromptBlock = buildFrameworkSkillPromptBlock(
     params.skillContext,
@@ -1136,22 +1210,31 @@ export async function deepenProjectDraftWithLlm(
         buildTrackGuardrails(params.track),
         '',
         PLAUSIBILITY_AND_STORY_RULES,
+        ...(isVisikyStyle ? ['', VISIKY_PROJECT_STYLE_RULES] : []),
         ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
         '',
         depthGuidance.promptBlock,
         ...(skillPromptBlock ? ['', skillPromptBlock] : []),
         '',
-        isGrowthMode ? GROWTH_CONTRAST_EXAMPLE : DEPTH_CONTRAST_EXAMPLE,
+        isVisikyStyle
+          ? VISIKY_PROJECT_CONTRAST_EXAMPLE
+          : isGrowthMode
+            ? GROWTH_CONTRAST_EXAMPLE
+            : DEPTH_CONTRAST_EXAMPLE,
         '',
         '深度重构硬性要求：',
         '1. 【前提合理性排雷与去电报体】先审视原草稿是否存在经不起推敲的前提（如凭空假设大规模专家标注、提了 LR/LightGBM/监督模型却未交代样本和标签来源、缺少基线直接跳重型架构），同时清理电报体缩写、`v0/v1/v2 倒逼` 机械腔、两套无关系统硬拼和满屏无意义的 `[待核实]`，改写为单主线聚焦、自然人话讲故事、层层递进的可复现叙事。',
         '2. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 与已挂载官方框架知识库中真正契合主线的机制。',
         '3. 聚焦 1 条主线的 2-3 个核心技术点往深写透，删去泛泛而谈的边角功能描述，不靠堆概念充数。',
         '4. 将 techStack 中所有宽泛类别名（向量数据库、大模型、RAG、Agent、缓存等）替换为具体工程组件名（5-8 项）。',
-        isGrowthMode
-          ? '5. 【无大数字 · 对比成长改写】删去空洞自夸和生硬的“提升 [待核实] / 下降 [待核实]”凑数模板；把 architecture 与 challenges 改写为「遇到什么问题 → 常规/别人做法局限 → 我的方案改动与最自豪的底层细节 → 实施前后客观对比」，把 outcomes 改写为实施前后的可验证工程对比、消除的典型问题类别、可复用组件/评测资产沉淀或团队采纳事实，把判断结论留给面试官自己得出。'
-          : '5. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「相对基线的结果变化」句式，仅在缺失具体数值处使用简短 `[待核实]`（严禁贴在职责和方案句子末尾）。',
-        '6. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，总字数控制在 320-440 字（自然表达可略放宽至 480 字），信息密度高且顺畅好读。',
+        isVisikyStyle
+          ? '5. 【大厂真人两段式收口】将整段项目收口为极简自然的「项目描述（background，1-2 句平实产品介绍）+ 主要工作总领（architecture，可选 1 句）+ 主要工作分条（challenges，3-4 条不带序号前缀的短句要点，将具体组件、顽疾攻克与可验证变化自然融入，outcomes 返回 []）」，总字数 220-320 字，彻底去掉 AI 报告腔。'
+          : isGrowthMode
+            ? '5. 【无大数字 · 对比成长改写】删去空洞自夸和生硬的“提升 [待核实] / 下降 [待核实]”凑数模板；把 architecture 与 challenges 改写为「遇到什么问题 → 常规/别人做法局限 → 我的方案改动与最自豪的底层细节 → 实施前后客观对比」，把 outcomes 改写为实施前后的可验证工程对比、消除的典型问题类别、可复用组件/评测资产沉淀或团队采纳事实，把判断结论留给面试官自己得出。'
+            : '5. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「相对基线的结果变化」句式，仅在缺失具体数值处使用简短 `[待核实]`（严禁贴在职责和方案句子末尾）。',
+        isVisikyStyle
+          ? '6. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，读起来克制利落、像一线资深工程师亲手写出来的简历。'
+          : '6. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，总字数控制在 320-440 字（自然表达可略放宽至 480 字），信息密度高且顺畅好读。',
         '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
       ].join('\n'),
     },
@@ -1177,11 +1260,16 @@ export async function deepenProjectDraftWithLlm(
     signal: params.signal,
   });
 
+  const rawChallenges = asStringArray(parsed.challenges);
+  const rawOutcomes = asStringArray(parsed.outcomes);
   return {
+    ...(isVisikyStyle ? { writingStyle: 'visiky' as const } : {}),
     background: asString(parsed.background),
     architecture: asString(parsed.architecture),
-    challenges: asStringArray(parsed.challenges).slice(0, 3),
-    outcomes: asStringArray(parsed.outcomes).slice(0, 2),
+    challenges: isVisikyStyle
+      ? [...rawChallenges, ...rawOutcomes].map(stripLeadingListNumber).filter(Boolean).slice(0, 4)
+      : rawChallenges.slice(0, 3),
+    outcomes: isVisikyStyle ? [] : rawOutcomes.slice(0, 2),
     techStack: asStringArray(parsed.techStack).slice(0, 8),
     metricsToVerify: asStringArray(parsed.metricsToVerify),
   };
@@ -1194,26 +1282,42 @@ export async function condenseProjectDraftWithLlm(
     track: TargetTrackId;
     draft: ProjectStructuredDraft;
     evidenceMode?: ProjectEvidenceMode;
+    writingStyle?: ProjectWritingStyle;
   },
 ): Promise<ProjectStructuredDraft> {
   const isGrowthMode =
     (params.evidenceMode ?? params.project.blueprint?.evidenceMode ?? 'metrics') ===
     'growth_comparison';
+  const writingStyle: ProjectWritingStyle =
+    params.writingStyle ?? params.draft.writingStyle ?? 'structured';
+  const isVisikyStyle = writingStyle === 'visiky';
   const messages: ChatMessage[] = [
     {
       role: 'system',
       content: [
         '你是一名资深技术简历精修编辑。你的唯一任务是在不丢失具体框架底层机制、核心算法参数策略、工程权衡和真实数据的前提下，把一段偏长的项目草稿压成极度精炼的 A4 简历条目。',
         buildTrackGuardrails(params.track),
-        '压缩硬规则：',
-        '- 全项正文总字数压到 180-250 字内，砍掉背景铺垫、连接词、重复主语和空泛修饰，但必须保留具体机制名（如父子索引、BM25+RRF、Cross-Encoder、Checkpointer、vLLM 等）与具体组件名，严禁退化成抽象口号。',
-        '- background：1 句短句（25-45 字）。',
-        '- architecture：1-2 句短句（60-95 字），保留最核心底层机制与 1 个选型权衡。',
-        '- challenges：最多 2 条，每条 1 句短句（35-55 字）。',
-        isGrowthMode
-          ? '- outcomes：1-2 条，每条 1 句短句（25-50 字），保留「对比常规做法的工程变化 / 消除的故障类 / 可复用沉淀」论据，严禁硬塞 `[待核实]` 百分比。'
-          : '- outcomes：1-2 条，每条 1 句短句（25-45 字），保留变化方向句式；如果正文里有冗长的 [待核实: ...] 解释，一律压缩为简短 [待核实]，把核对说明保留在 metricsToVerify 里。',
-        '- techStack：4-6 个具体工程组件名。',
+        ...(isVisikyStyle
+          ? [
+              '压缩硬规则（大厂真人两段式）：',
+              '- 全项正文总字数压到 150-220 字内，保持克制利落的真人工程师口吻，保留核心组件/机制抓手，严禁退化成空泛口号。',
+              '- background（项目描述）：1 句平实短句（30-55 字）。',
+              '- architecture（主要工作总领）：可选 1 句短句（0-30 字）。',
+              '- challenges（主要工作分条）：2-3 条，每条 30-55 字（不带 1./2. 序号前缀），自然融入具体做法、权衡与变化。',
+              '- outcomes：返回 []。',
+              '- techStack：4-6 个具体工程组件名。',
+            ]
+          : [
+              '压缩硬规则：',
+              '- 全项正文总字数压到 180-250 字内，砍掉背景铺垫、连接词、重复主语和空泛修饰，但必须保留具体机制名（如父子索引、BM25+RRF、Cross-Encoder、Checkpointer、vLLM 等）与具体组件名，严禁退化成抽象口号。',
+              '- background：1 句短句（25-45 字）。',
+              '- architecture：1-2 句短句（60-95 字），保留最核心底层机制与 1 个选型权衡。',
+              '- challenges：最多 2 条，每条 1 句短句（35-55 字）。',
+              isGrowthMode
+                ? '- outcomes：1-2 条，每条 1 句短句（25-50 字），保留「对比常规做法的工程变化 / 消除的故障类 / 可复用沉淀」论据，严禁硬塞 `[待核实]` 百分比。'
+                : '- outcomes：1-2 条，每条 1 句短句（25-45 字），保留变化方向句式；如果正文里有冗长的 [待核实: ...] 解释，一律压缩为简短 [待核实]，把核对说明保留在 metricsToVerify 里。',
+              '- techStack：4-6 个具体工程组件名。',
+            ]),
         '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
       ].join('\n'),
     },
@@ -1230,11 +1334,16 @@ export async function condenseProjectDraftWithLlm(
     temperature: 0.2,
   });
 
+  const rawChallenges = asStringArray(parsed.challenges);
+  const rawOutcomes = asStringArray(parsed.outcomes);
   return {
+    ...(isVisikyStyle ? { writingStyle: 'visiky' as const } : {}),
     background: asString(parsed.background),
     architecture: asString(parsed.architecture),
-    challenges: asStringArray(parsed.challenges).slice(0, 2),
-    outcomes: asStringArray(parsed.outcomes).slice(0, 2),
+    challenges: isVisikyStyle
+      ? [...rawChallenges, ...rawOutcomes].map(stripLeadingListNumber).filter(Boolean).slice(0, 3)
+      : rawChallenges.slice(0, 2),
+    outcomes: isVisikyStyle ? [] : rawOutcomes.slice(0, 2),
     techStack: asStringArray(parsed.techStack).slice(0, 6),
     metricsToVerify: asStringArray(parsed.metricsToVerify),
   };

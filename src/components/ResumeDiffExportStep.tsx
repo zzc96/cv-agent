@@ -40,6 +40,7 @@ import { tailorSummaryAndSkillsWithLlm } from '../services/agentWorkflows';
 import {
   buildProjectDiffSummary,
   downloadTextFile,
+  getVisikyMainWorkItems,
   renderResumeMarkdown,
 } from '../services/exportResume';
 import { loadOriginalSourceFile, matchesSource } from '../services/sourceFileStore';
@@ -737,7 +738,38 @@ export function ResumeDiffExportStep({
                   </div>
 
                   {project.optimizedDraft ? (
-                    layout.projectStyle === 'bullets' ? (
+                    project.optimizedDraft.writingStyle === 'visiky' ? (
+                      <div className="mt-1 space-y-1 text-[12.5px] leading-relaxed text-[#292524]">
+                        {project.optimizedDraft.background.trim() && (
+                          <p>
+                            <strong className="font-semibold text-[#171717]">项目描述：</strong>
+                            {project.optimizedDraft.background.trim()}
+                          </p>
+                        )}
+                        {(() => {
+                          const leadIn = project.optimizedDraft.architecture.trim();
+                          const workItems = getVisikyMainWorkItems(project.optimizedDraft);
+                          if (!leadIn && workItems.length === 0) return null;
+                          return (
+                            <div>
+                              <p>
+                                <strong className="font-semibold text-[#171717]">主要工作：</strong>
+                                {leadIn || (workItems.length === 1 ? workItems[0] : '')}
+                              </p>
+                              {(leadIn ? workItems : workItems.length > 1 ? workItems : []).length > 0 && (
+                                <ol className="mt-0.5 space-y-0.5">
+                                  {workItems.map((item, idx) => (
+                                    <li key={idx}>
+                                      {idx + 1}. {item}
+                                    </li>
+                                  ))}
+                                </ol>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    ) : layout.projectStyle === 'bullets' ? (
                       <ul className="mt-1 list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[#171717]">
                         {project.optimizedDraft.background.trim() && (
                           <li>
@@ -1218,7 +1250,39 @@ export function ResumeDiffExportStep({
                         After · 新版结构化内容
                       </div>
                       {project.optimizedDraft ? (
-                        <div className="space-y-2 text-xs leading-relaxed text-[#171717]">
+                        project.optimizedDraft.writingStyle === 'visiky' ? (
+                          <div className="space-y-2 text-xs leading-relaxed text-[#171717]">
+                            {project.optimizedDraft.background.trim() && (
+                              <p>
+                                <span className="font-semibold">项目描述：</span>
+                                {project.optimizedDraft.background.trim()}
+                              </p>
+                            )}
+                            {(() => {
+                              const leadIn = project.optimizedDraft.architecture.trim();
+                              const workItems = getVisikyMainWorkItems(project.optimizedDraft);
+                              if (!leadIn && workItems.length === 0) return null;
+                              return (
+                                <div>
+                                  <p>
+                                    <span className="font-semibold">主要工作：</span>
+                                    {leadIn || (workItems.length === 1 ? workItems[0] : '')}
+                                  </p>
+                                  {(leadIn ? workItems : workItems.length > 1 ? workItems : []).length > 0 && (
+                                    <ol className="mt-0.5 space-y-0.5">
+                                      {workItems.map((item, idx) => (
+                                        <li key={`${idx}-${item.slice(0, 16)}`}>
+                                          {idx + 1}. {item}
+                                        </li>
+                                      ))}
+                                    </ol>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </div>
+                        ) : (
+                          <div className="space-y-2 text-xs leading-relaxed text-[#171717]">
                           {project.optimizedDraft.background && (
                             <p>
                               <span className="font-semibold">项目背景：</span>
@@ -1251,13 +1315,14 @@ export function ResumeDiffExportStep({
                               </ul>
                             </div>
                           )}
-                          {project.optimizedDraft.techStack.length > 0 && (
-                            <p className="text-[#57534e]">
-                              <span className="font-semibold text-[#171717]">技术栈：</span>
-                              {project.optimizedDraft.techStack.join(' / ')}
-                            </p>
-                          )}
-                        </div>
+                            {project.optimizedDraft.techStack.length > 0 && (
+                              <p className="text-[#57534e]">
+                                <span className="font-semibold text-[#171717]">技术栈：</span>
+                                {project.optimizedDraft.techStack.join(' / ')}
+                              </p>
+                            )}
+                          </div>
+                        )
                       ) : (
                         <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#171717]">
                           {diff.after}

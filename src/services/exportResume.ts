@@ -7,10 +7,45 @@ import type {
   WorkspaceState,
 } from '../domain/types';
 
+function cleanNumberedWorkItem(text: string): string {
+  return text.trim().replace(/^(?:\d+\s*[.、)）]|[(（]\d+[)）])\s*/, '').trim();
+}
+
+export function getVisikyMainWorkItems(draft: ProjectStructuredDraft): string[] {
+  return [...draft.challenges, ...draft.outcomes]
+    .map(cleanNumberedWorkItem)
+    .filter(Boolean);
+}
+
 export function formatStructuredDraftToMarkdown(
   draft: ProjectStructuredDraft,
   bulletSymbol = '-',
 ): string {
+  if (draft.writingStyle === 'visiky') {
+    const lines: string[] = [];
+    if (draft.background.trim()) {
+      lines.push(`**项目描述**：${draft.background.trim()}`);
+    }
+    const leadIn = draft.architecture.trim();
+    const workItems = getVisikyMainWorkItems(draft);
+    if (leadIn && workItems.length > 0) {
+      lines.push(`**主要工作**：${leadIn}`);
+      workItems.forEach((item, idx) => {
+        lines.push(`${idx + 1}. ${item}`);
+      });
+    } else if (leadIn) {
+      lines.push(`**主要工作**：${leadIn}`);
+    } else if (workItems.length === 1) {
+      lines.push(`**主要工作**：${workItems[0]}`);
+    } else if (workItems.length > 1) {
+      lines.push('**主要工作**：');
+      workItems.forEach((item, idx) => {
+        lines.push(`${idx + 1}. ${item}`);
+      });
+    }
+    return lines.join('\n');
+  }
+
   const bullet = bulletSymbol.trim() || '-';
   const lines: string[] = [];
 

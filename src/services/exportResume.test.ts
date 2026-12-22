@@ -5,6 +5,7 @@ import { createDemoState, workspaceReducer } from '../state/workspaceStore';
 import {
   buildProjectDiffSummary,
   exportWorkspaceJson,
+  formatStructuredDraftToMarkdown,
   renderResumeMarkdown,
 } from './exportResume';
 
@@ -99,5 +100,28 @@ describe('exportResume', () => {
       settings: { apiKey: string };
     };
     expect(included.settings.apiKey).toBe('sk-live-do-not-leak');
+  });
+
+  it('formats visiky writingStyle drafts cleanly as 项目描述 + 主要工作 (1./2./3.) without five-section labels or techStack wall', () => {
+    const md = formatStructuredDraftToMarkdown({
+      writingStyle: 'visiky',
+      background: '面向研发团队的内部文档问答工具，定位类似内部版知识库排障助手。',
+      architecture: '在该项目中主要负责混合检索建设以及工程治理',
+      challenges: [
+        '1. 独立负责检索链路从 0 到 1 搭建，攻克跨页参数表丢失表头的顽疾',
+        '主导混合检索与精排优化，结合 BM25 与 BGE-M3 解决报错码漏检并增加低分降级',
+      ],
+      outcomes: [],
+      techStack: ['Python', 'Qdrant', 'BM25', 'BGE-M3'],
+      metricsToVerify: [],
+    });
+
+    expect(md).toContain('**项目描述**：面向研发团队的内部文档问答工具');
+    expect(md).toContain('**主要工作**：在该项目中主要负责混合检索建设以及工程治理');
+    expect(md).toContain('\n1. 独立负责检索链路从 0 到 1 搭建');
+    expect(md).toContain('\n2. 主导混合检索与精排优化');
+    expect(md).not.toContain('**核心架构与方案**');
+    expect(md).not.toContain('**量化成果**');
+    expect(md).not.toContain('**技术栈**');
   });
 });

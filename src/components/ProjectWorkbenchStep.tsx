@@ -63,6 +63,7 @@ import {
   type FrameworkSkillContextInput,
   type ProjectConcisenessMode,
   type ProjectEvidenceMode,
+  type ProjectWritingStyle,
 } from '../services/agentWorkflows';
 import { parseGithubProjectUrl } from '../services/githubProjectImporter';
 import { CoachMarkdown } from './LazyCoachMarkdown';
@@ -173,6 +174,7 @@ export function ProjectWorkbenchStep({
   const [githubPhase, setGithubPhase] = useState<'fetching' | 'blueprint' | 'draft' | null>(null);
   const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('standard');
   const [evidenceMode, setEvidenceMode] = useState<ProjectEvidenceMode>('metrics');
+  const [writingStyle, setWritingStyle] = useState<ProjectWritingStyle>('structured');
   const [auditingAll, setAuditingAll] = useState(false);
   const [expandingId, setExpandingId] = useState<string | null>(null);
   const [expandPhase, setExpandPhase] = useState<'blueprint' | 'draft' | null>(null);
@@ -325,6 +327,7 @@ export function ProjectWorkbenchStep({
         jd: activeJd,
         conciseness,
         evidenceMode,
+        writingStyle,
         skillContext,
         onPhase: (phase) => {
           if (request === generation.current) setGithubPhase(phase);
@@ -453,6 +456,7 @@ export function ProjectWorkbenchStep({
         jd: activeJd,
         conciseness,
         evidenceMode,
+        writingStyle,
         skillContext,
         onPhase: (phase) => {
           if (request === generation.current) setExpandPhase(phase);
@@ -462,13 +466,17 @@ export function ProjectWorkbenchStep({
       onUpdateDraft(project.id, draft, blueprint);
       setDetailTab('draft');
       const modeLabel =
-        evidenceMode === 'growth_comparison'
+        writingStyle === 'visiky'
           ? conciseness === 'concise'
-            ? '精炼对比成长版'
-            : '解题对比与成长版'
-          : conciseness === 'concise'
-            ? '精炼紧凑版'
-            : '深度主力版';
+            ? '大厂真人风精炼版'
+            : '大厂真人风（项目描述+主要工作）'
+          : evidenceMode === 'growth_comparison'
+            ? conciseness === 'concise'
+              ? '精炼对比成长版'
+              : '解题对比与成长版'
+            : conciseness === 'concise'
+              ? '精炼紧凑版'
+              : '深度主力版';
       onNotify(
         `已完成「${project.name}」双层生成：可复现演进蓝图（${blueprint.evolutionStages.length} 阶段）+ ${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
@@ -495,6 +503,7 @@ export function ProjectWorkbenchStep({
         jd: activeJd,
         conciseness,
         evidenceMode,
+        writingStyle,
         skillContext,
         blueprint: project.blueprint,
       });
@@ -502,13 +511,17 @@ export function ProjectWorkbenchStep({
       onUpdateDraft(project.id, draft);
       setDetailTab('draft');
       const modeLabel =
-        evidenceMode === 'growth_comparison'
+        writingStyle === 'visiky'
           ? conciseness === 'concise'
-            ? '精炼对比成长版'
-            : '解题对比与成长版'
-          : conciseness === 'concise'
-            ? '精炼紧凑版'
-            : '深度主力版';
+            ? '大厂真人风精炼版'
+            : '大厂真人风（项目描述+主要工作）'
+          : evidenceMode === 'growth_comparison'
+            ? conciseness === 'concise'
+              ? '精炼对比成长版'
+              : '解题对比与成长版'
+            : conciseness === 'concise'
+              ? '精炼紧凑版'
+              : '深度主力版';
       onNotify(
         `已按当前演进蓝图重炼「${project.name}」的${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
@@ -534,13 +547,14 @@ export function ProjectWorkbenchStep({
         jd: activeJd,
         draft: project.optimizedDraft,
         evidenceMode,
+        writingStyle,
         blueprint: project.blueprint ?? null,
         skillContext,
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, deepened);
       onNotify(
-        `已完成「${project.name}」${evidenceMode === 'growth_comparison' ? '解题对比深化与前提排雷' : '前提排雷与底层原理深化'}（约 ${countDraftCharacters(deepened)} 字）。`,
+        `已完成「${project.name}」${writingStyle === 'visiky' ? '大厂真人风重写与前提排雷' : evidenceMode === 'growth_comparison' ? '解题对比深化与前提排雷' : '前提排雷与底层原理深化'}（约 ${countDraftCharacters(deepened)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -562,6 +576,7 @@ export function ProjectWorkbenchStep({
         track: targetTrack,
         draft: project.optimizedDraft,
         evidenceMode,
+        writingStyle: project.optimizedDraft.writingStyle ?? writingStyle,
       });
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, condensed);
@@ -690,6 +705,41 @@ export function ProjectWorkbenchStep({
                 <div
                   className="inline-flex items-center rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5 text-[11px]"
                   role="radiogroup"
+                  aria-label="项目写作风格"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={writingStyle === 'structured'}
+                    onClick={() => setWritingStyle('structured')}
+                    title="标准结构化五段式（项目背景 / 核心架构 / 核心难点 / 量化成果 / 技术栈）"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      writingStyle === 'structured'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    标准结构化
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={writingStyle === 'visiky'}
+                    onClick={() => setWritingStyle('visiky')}
+                    title="借鉴大厂真人简历写法：只保留「项目描述 + 主要工作 (1./2./3.)」，克制短句、自然融入技术抓手，去掉五段八股腔"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      writingStyle === 'visiky'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    大厂真人风（项目描述+主要工作）
+                  </button>
+                </div>
+
+                <div
+                  className="inline-flex items-center rounded-md border border-[#e5e5e0] bg-[#faf9f6] p-0.5 text-[11px]"
+                  role="radiogroup"
                   aria-label="项目写作证据策略"
                 >
                   <button
@@ -756,6 +806,12 @@ export function ProjectWorkbenchStep({
                 </div>
               </div>
             </div>
+            {writingStyle === 'visiky' && (
+              <div className="rounded-lg border border-[#0f766e]/20 bg-[#0f766e]/[0.04] px-3 py-1.5 text-[11px] leading-relaxed text-[#115e59]">
+                <strong className="font-semibold">大厂真人风项目写法：</strong>
+                只输出「项目描述 + 主要工作（1. / 2. / 3.）」，用克制自然的短句把核心能力建设、顽疾攻克与技术抓手融在人话里，告别 AI 五段报告腔与技术栈墙。
+              </div>
+            )}
             {evidenceMode === 'growth_comparison' && (
               <div className="rounded-lg border border-[#0f766e]/20 bg-[#0f766e]/[0.04] px-3 py-1.5 text-[11px] leading-relaxed text-[#115e59]">
                 <strong className="font-semibold">无大数字 · 解题对比与成长模式：</strong>
@@ -1167,6 +1223,11 @@ export function ProjectWorkbenchStep({
                             真实度 {score}
                           </span>
                         )}
+                        {project.optimizedDraft?.writingStyle === 'visiky' && (
+                          <span className="rounded border border-[#0f766e]/25 bg-[#0f766e]/8 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                            真人风
+                          </span>
+                        )}
                         {project.blueprint && (
                           <span className="rounded bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
                             {project.blueprint.evidenceMode === 'growth_comparison'
@@ -1389,13 +1450,17 @@ export function ProjectWorkbenchStep({
                         ? expandPhase === 'blueprint'
                           ? '第 1/2 步：构思可复现蓝图与前提自审...'
                           : '第 2/2 步：基于蓝图提炼简历正文...'
-                        : evidenceMode === 'growth_comparison'
+                        : writingStyle === 'visiky'
                           ? conciseness === 'concise'
-                            ? '双层生成：蓝图 + 精炼对比版'
-                            : '双层生成：蓝图 + 对比成长版'
-                          : conciseness === 'concise'
-                            ? '双层生成：蓝图 + 精炼简历'
-                            : '双层生成：蓝图 + 深度简历'}
+                            ? '双层生成：蓝图 + 精炼真人风'
+                            : '双层生成：蓝图 + 大厂真人风'
+                          : evidenceMode === 'growth_comparison'
+                            ? conciseness === 'concise'
+                              ? '双层生成：蓝图 + 精炼对比版'
+                              : '双层生成：蓝图 + 对比成长版'
+                            : conciseness === 'concise'
+                              ? '双层生成：蓝图 + 精炼简历'
+                              : '双层生成：蓝图 + 深度简历'}
                     </span>
                   </button>
 
@@ -1612,6 +1677,7 @@ export function ProjectWorkbenchStep({
                   }
                   conciseness={conciseness}
                   evidenceMode={evidenceMode}
+                  writingStyle={writingStyle}
                   onBackToDraft={() => setDetailTab('draft')}
                   onRedistill={() => void handleDistillFromBlueprint(selectedProject)}
                   onRebuild={() => void handleExpandSelected(selectedProject)}
@@ -1674,163 +1740,219 @@ export function ProjectWorkbenchStep({
                   {/* Structured Editable Draft OR Empty Draft Prompt */}
                   {selectedProject.optimizedDraft ? (
                     <div className="space-y-5">
-                      {/* Background */}
-                  <div>
-                    <label
-                      htmlFor="draft-background"
-                      className="mb-1.5 block text-xs font-semibold text-[#171717]"
-                    >
-                      业务背景与约束
-                    </label>
-                    <textarea
-                      id="draft-background"
-                      rows={3}
-                      value={selectedProject.optimizedDraft.background}
-                      onChange={(e) =>
-                        patchDraft(selectedProject, { background: e.target.value })
-                      }
-                      className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Architecture */}
-                  <div>
-                    <label
-                      htmlFor="draft-architecture"
-                      className="mb-1.5 block text-xs font-semibold text-[#171717]"
-                    >
-                      架构与选型权衡
-                    </label>
-                    <textarea
-                      id="draft-architecture"
-                      rows={4}
-                      value={selectedProject.optimizedDraft.architecture}
-                      onChange={(e) =>
-                        patchDraft(selectedProject, { architecture: e.target.value })
-                      }
-                      className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
-                    />
-                  </div>
-
-                  {/* Challenges */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#171717]">
-                        核心工程难点与解法
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => addListItem(selectedProject, 'challenges')}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>添加一条难点</span>
-                      </button>
-                    </div>
-                    <div className="space-y-2.5">
-                      {selectedProject.optimizedDraft.challenges.map((item, idx) => {
-                        const tags = extractVerifyTags(item);
+                      {(() => {
+                        const isVisikyDraft = selectedProject.optimizedDraft.writingStyle === 'visiky';
                         return (
-                          <div key={`ch-${idx}`} className="space-y-1">
-                            <div className="flex items-start gap-2">
-                              <textarea
-                                rows={3}
-                                value={item}
-                                onChange={(e) =>
-                                  updateListField(selectedProject, 'challenges', idx, e.target.value)
-                                }
-                                placeholder="问题现象 -> 定位过程 -> 工程解法与权衡..."
-                                className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
-                              />
+                          <>
+                            {/* Draft format switcher */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 text-[11px]">
+                              <span className="text-[#57534e]">
+                                当前草稿呈现格式：
+                                <strong className="font-semibold text-[#171717]">
+                                  {isVisikyDraft
+                                    ? '大厂真人风（项目描述 + 主要工作 1./2./3.）'
+                                    : '标准结构化五段式'}
+                                </strong>
+                              </span>
                               <button
                                 type="button"
-                                onClick={() => removeListItem(selectedProject, 'challenges', idx)}
-                                className="mt-1 rounded p-1.5 text-[#57534e] hover:text-[#be123c]"
-                                aria-label="删除该条难点"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                            {tags.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5 pl-1">
-                                {tags.map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className="inline-flex items-center gap-1 rounded border border-[#fde68a] bg-[#fffbeb] px-2 py-0.5 text-[11px] font-medium text-[#b45309]"
-                                  >
-                                    <AlertCircle className="h-3 w-3" />
-                                    {tag}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Outcomes */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#171717]">
-                        工程与业务结果（量化变化或实施前后对比）
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => addListItem(selectedProject, 'outcomes')}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>添加一条结果</span>
-                      </button>
-                    </div>
-                    <div className="space-y-2.5">
-                      {selectedProject.optimizedDraft.outcomes.map((item, idx) => {
-                        const tags = extractVerifyTags(item);
-                        return (
-                          <div key={`out-${idx}`} className="space-y-1">
-                            <div className="flex items-start gap-2">
-                              <textarea
-                                rows={3}
-                                value={item}
-                                onChange={(e) =>
-                                  updateListField(selectedProject, 'outcomes', idx, e.target.value)
+                                onClick={() =>
+                                  patchDraft(selectedProject, {
+                                    writingStyle: isVisikyDraft ? 'structured' : 'visiky',
+                                  })
                                 }
-                                placeholder="带基线的量化变化，或实施前后的工程对比、消除的故障与团队复用事实..."
-                                className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => removeListItem(selectedProject, 'outcomes', idx)}
-                                className="mt-1 rounded p-1.5 text-[#57534e] hover:text-[#be123c]"
-                                aria-label="删除该条结果"
+                                className="rounded border border-[#e5e5e0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#0f766e] hover:border-[#0f766e]/40"
                               >
-                                <X className="h-3.5 w-3.5" />
+                                {isVisikyDraft ? '切换为标准五段标签' : '切换为「项目描述 + 主要工作」导出格式'}
                               </button>
                             </div>
-                            {tags.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5 pl-1">
-                                {tags.map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className="inline-flex items-center gap-1 rounded border border-[#fde68a] bg-[#fffbeb] px-2 py-0.5 text-[11px] font-medium text-[#b45309]"
-                                  >
-                                    <AlertCircle className="h-3 w-3" />
-                                    {tag}
+
+                            {/* Background / 项目描述 */}
+                            <div>
+                              <label
+                                htmlFor="draft-background"
+                                className="mb-1.5 block text-xs font-semibold text-[#171717]"
+                              >
+                                {isVisikyDraft ? '项目描述（1-2 句平实大白话）' : '业务背景与约束'}
+                              </label>
+                              <textarea
+                                id="draft-background"
+                                rows={3}
+                                value={selectedProject.optimizedDraft.background}
+                                onChange={(e) =>
+                                  patchDraft(selectedProject, { background: e.target.value })
+                                }
+                                placeholder={
+                                  isVisikyDraft
+                                    ? '面向谁、做什么产品/系统、核心功能是什么，可用一句熟知产品类比让人秒懂...'
+                                    : undefined
+                                }
+                                className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                              />
+                            </div>
+
+                            {/* Architecture / 主要工作总领 */}
+                            <div>
+                              <label
+                                htmlFor="draft-architecture"
+                                className="mb-1.5 block text-xs font-semibold text-[#171717]"
+                              >
+                                {isVisikyDraft ? '主要工作总领（可选，1 句定调职责）' : '架构与选型权衡'}
+                              </label>
+                              <textarea
+                                id="draft-architecture"
+                                rows={isVisikyDraft ? 2 : 4}
+                                value={selectedProject.optimizedDraft.architecture}
+                                onChange={(e) =>
+                                  patchDraft(selectedProject, { architecture: e.target.value })
+                                }
+                                placeholder={
+                                  isVisikyDraft
+                                    ? '可选，例如：在该项目中主要负责混合检索建设以及离线评测治理'
+                                    : undefined
+                                }
+                                className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                              />
+                            </div>
+
+                            {/* Challenges / 主要工作分条 */}
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-[#171717]">
+                                  {isVisikyDraft
+                                    ? '主要工作分条（导出时自动编号为 1. / 2. / 3.）'
+                                    : '核心工程难点与解法'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => addListItem(selectedProject, 'challenges')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                  <span>{isVisikyDraft ? '添加一条主要工作' : '添加一条难点'}</span>
+                                </button>
+                              </div>
+                              <div className="space-y-2.5">
+                                {selectedProject.optimizedDraft.challenges.map((item, idx) => {
+                                  const tags = extractVerifyTags(item);
+                                  return (
+                                    <div key={`ch-${idx}`} className="space-y-1">
+                                      <div className="flex items-start gap-2">
+                                        {isVisikyDraft && (
+                                          <span className="mt-2.5 shrink-0 font-mono text-xs font-semibold text-[#0f766e]">
+                                            {idx + 1}.
+                                          </span>
+                                        )}
+                                        <textarea
+                                          rows={isVisikyDraft ? 2 : 3}
+                                          value={item}
+                                          onChange={(e) =>
+                                            updateListField(selectedProject, 'challenges', idx, e.target.value)
+                                          }
+                                          placeholder={
+                                            isVisikyDraft
+                                              ? '主导搭建什么能力 / 攻克什么具体顽疾 / 建立了什么机制并带来什么落地变化...'
+                                              : '问题现象 -> 定位过程 -> 工程解法与权衡...'
+                                          }
+                                          className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => removeListItem(selectedProject, 'challenges', idx)}
+                                          className="mt-1 rounded p-1.5 text-[#57534e] hover:text-[#be123c]"
+                                          aria-label={isVisikyDraft ? '删除该条工作' : '删除该条难点'}
+                                        >
+                                          <X className="h-3.5 w-3.5" />
+                                        </button>
+                                      </div>
+                                      {tags.length > 0 && (
+                                        <div className="flex flex-wrap gap-1.5 pl-1">
+                                          {tags.map((tag) => (
+                                            <span
+                                              key={tag}
+                                              className="inline-flex items-center gap-1 rounded border border-[#fde68a] bg-[#fffbeb] px-2 py-0.5 text-[11px] font-medium text-[#b45309]"
+                                            >
+                                              <AlertCircle className="h-3 w-3" />
+                                              {tag}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {/* Outcomes (hidden when empty in Visiky style so editor stays minimalist) */}
+                            {(!isVisikyDraft || selectedProject.optimizedDraft.outcomes.some((o) => o.trim())) && (
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs font-semibold text-[#171717]">
+                                    {isVisikyDraft
+                                      ? '补充成效要点（导出时将顺延接在主要工作后编号）'
+                                      : '工程与业务结果（量化变化或实施前后对比）'}
                                   </span>
-                                ))}
+                                  <button
+                                    type="button"
+                                    onClick={() => addListItem(selectedProject, 'outcomes')}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
+                                  >
+                                    <Plus className="h-3.5 w-3.5" />
+                                    <span>添加一条结果</span>
+                                  </button>
+                                </div>
+                                <div className="space-y-2.5">
+                                  {selectedProject.optimizedDraft.outcomes.map((item, idx) => {
+                                    const tags = extractVerifyTags(item);
+                                    return (
+                                      <div key={`out-${idx}`} className="space-y-1">
+                                        <div className="flex items-start gap-2">
+                                          <textarea
+                                            rows={3}
+                                            value={item}
+                                            onChange={(e) =>
+                                              updateListField(selectedProject, 'outcomes', idx, e.target.value)
+                                            }
+                                            placeholder="带基线的量化变化，或实施前后的工程对比、消除的故障与团队复用事实..."
+                                            className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => removeListItem(selectedProject, 'outcomes', idx)}
+                                            className="mt-1 rounded p-1.5 text-[#57534e] hover:text-[#be123c]"
+                                            aria-label="删除该条结果"
+                                          >
+                                            <X className="h-3.5 w-3.5" />
+                                          </button>
+                                        </div>
+                                        {tags.length > 0 && (
+                                          <div className="flex flex-wrap gap-1.5 pl-1">
+                                            {tags.map((tag) => (
+                                              <span
+                                                key={tag}
+                                                className="inline-flex items-center gap-1 rounded border border-[#fde68a] bg-[#fffbeb] px-2 py-0.5 text-[11px] font-medium text-[#b45309]"
+                                              >
+                                                <AlertCircle className="h-3 w-3" />
+                                                {tag}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
 
-                  {/* Tech Stack */}
-                  <div className="space-y-2">
-                    <span className="block text-xs font-semibold text-[#171717]">项目技术栈</span>
+                            {/* Tech Stack */}
+                            <div className="space-y-2">
+                              <span className="block text-xs font-semibold text-[#171717]">
+                                {isVisikyDraft
+                                  ? '项目技术栈（大厂真人风下仅供面试备考与匹配，导出简历不单列技术栈墙）'
+                                  : '项目技术栈'}
+                              </span>
                     <div className="flex flex-wrap gap-1.5">
                       {selectedProject.optimizedDraft.techStack.map((tech, idx) => (
                         <span
@@ -1924,8 +2046,11 @@ export function ProjectWorkbenchStep({
                       )}
                     </div>
                   </div>
-                </div>
-              ) : (
+                          </>
+                        );
+                      })()}
+                    </div>
+                  ) : (
                 <div className="space-y-4 rounded-lg border border-dashed border-[#d6d3cd] bg-[#faf9f6] p-5">
                   <div>
                     <div className="text-xs font-semibold text-[#171717]">原项目内容</div>
@@ -2070,6 +2195,7 @@ function ProjectBlueprintPanel({
   busy,
   conciseness,
   evidenceMode,
+  writingStyle,
   onBackToDraft,
   onRedistill,
   onRebuild,
@@ -2080,6 +2206,7 @@ function ProjectBlueprintPanel({
   busy: boolean;
   conciseness: ProjectConcisenessMode;
   evidenceMode: ProjectEvidenceMode;
+  writingStyle: ProjectWritingStyle;
   onBackToDraft: () => void;
   onRedistill: () => void;
   onRebuild: () => void;
@@ -2131,13 +2258,17 @@ function ProjectBlueprintPanel({
             <Sparkles className="h-3 w-3" />
             <span>
               按蓝图重炼
-              {evidenceMode === 'growth_comparison'
+              {writingStyle === 'visiky'
                 ? conciseness === 'concise'
-                  ? '精炼对比版'
-                  : '对比成长版'
-                : conciseness === 'concise'
-                  ? '精炼简历'
-                  : '深度简历'}
+                  ? '精炼真人风'
+                  : '大厂真人风'
+                : evidenceMode === 'growth_comparison'
+                  ? conciseness === 'concise'
+                    ? '精炼对比版'
+                    : '对比成长版'
+                  : conciseness === 'concise'
+                    ? '精炼简历'
+                    : '深度简历'}
             </span>
           </button>
           <button

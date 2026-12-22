@@ -235,5 +235,40 @@ describe('realismCheck', () => {
     const praiseFindings = lintProjectDraft(selfPraiseDraft, '内部工具重构');
     expect(praiseFindings.some((f) => f.ruleId === 'vague_verb')).toBe(true);
   });
+
+  it('scores grounded visiky two-part (项目描述 + 主要工作) drafts at 100 even when outcomes array is empty', () => {
+    const visikyDraft: ProjectStructuredDraft = {
+      writingStyle: 'visiky',
+      background:
+        '面向研发与支持团队的内部技术文档排障助手，支持多版本手册检索、参数对照查询和工单辅助定位，功能定位类似内部版知识库检索工具。',
+      architecture: '在该项目中主要负责文档解析、混合检索建设以及离线评测治理',
+      challenges: [
+        '独立负责检索链路从 0 到 1 搭建，针对传统固定切片导致跨页参数表丢失表头的顽疾，改用 Markdown 标题树与表格结构化抽取保留完整父级上下文',
+        '主导混合检索与精排优化，结合 BM25、BGE-M3 与 bge-reranker-v2-m3 解决精确报错码漏检问题，并设计低分降级回原文定位的稳定性保障机制',
+        '建立可重复运行的离线回归评测与 Badcase 排查流程，沉淀为团队可复用解析组件并在 3 个内部文档库落地复用',
+      ],
+      outcomes: [],
+      techStack: ['Python', 'Qdrant', 'BM25', 'BGE-M3', 'bge-reranker-v2-m3', 'FastAPI'],
+      metricsToVerify: [],
+    };
+
+    expect(lintProjectDraft(visikyDraft, '内部技术文档排障助手')).toEqual([]);
+    expect(computeRealismScore(lintProjectDraft(visikyDraft, '内部技术文档排障助手'))).toBe(100);
+
+    const hollowVisiky: ProjectStructuredDraft = {
+      writingStyle: 'visiky',
+      background: '太短了',
+      architecture: '',
+      challenges: [],
+      outcomes: [],
+      techStack: [],
+      metricsToVerify: [],
+    };
+    expect(
+      lintProjectDraft(hollowVisiky).some(
+        (f) => f.ruleId === 'missing_grounding' && f.message.includes('缺少主要工作内容'),
+      ),
+    ).toBe(true);
+  });
 });
 
