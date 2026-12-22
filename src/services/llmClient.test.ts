@@ -2151,12 +2151,53 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       interviewQAs: [],
     };
 
+    const agentJd = {
+      id: 'jd_visiky_agent',
+      title: 'AI Agent 研发工程师',
+      company: '示例科技',
+      salary: '',
+      location: '',
+      platform: 'other' as const,
+      source: 'manual' as const,
+      sourceUrl: '',
+      rawText: '熟悉 LangGraph、Tool Calling、Agent 编排与轨迹评测。',
+      mustHaveSkills: ['Python', 'LangGraph', 'Agent 编排'],
+      niceToHaveSkills: ['Kubernetes'],
+      domainKeywords: ['运维自愈', '轨迹评测'],
+      responsibilities: ['负责 Agent 状态编排与安全治理'],
+      suggestedTrack: 'agent' as const,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
     const expanded = await expandProjectWithLlm(makeSettings(), {
       project: proj,
-      track: 'llm_app',
+      track: 'agent',
       resume: null,
-      jd: null,
+      jd: agentJd,
       writingStyle: 'visiky',
+      blueprint: {
+        storyArc: '基于 LangGraph 将 Kubernetes 告警排障拆成可控状态流，用预发故障回放验证恢复效果。',
+        problemAndConstraints: '线上操作风险高，需要人工审批把关并防止重复执行。',
+        dataGrounding: {
+          rawDataSources: ['Alertmanager 告警日志'],
+          labelOrEvalStrategy: '基于历史结案工单与预发故障回放评估。',
+          coldStartPath: '先只读诊断再逐步放开带审批变更。',
+        },
+        evolutionStages: [
+          {
+            stage: '第一阶段：只读诊断基线',
+            triggerBottleneck: '值班排查耗时长且上下文分散',
+            solutionDesign: '用 TypedDict State 与 Checkpointer 持久化证据引用与计划。',
+            tradeoffAndGuardrail: '缺手册转人工。',
+          },
+        ],
+        reproducibility: {
+          inputOutputContract: '输入 Alertmanager JSON，输出 plan_hash 与审批卡片。',
+          keySteps: ['配置 Checkpointer', '绑定 Pydantic 校验与 plan_hash 账本'],
+          verificationProtocol: '预发回放对比规则与 ReAct。',
+        },
+        sanityChecks: [],
+      },
     });
 
     expect(expanded.writingStyle).toBe('visiky');
@@ -2170,13 +2211,19 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       messages: Array<{ role: string; content: string }>;
     };
     expect(expandReq.messages[0].content).toContain('大厂真人风项目写法');
-    expect(expandReq.messages[0].content).toContain('项目描述 + 主要工作');
+    expect(expandReq.messages[0].content).toContain('严禁把底层变量/数据结构名倒进简历正文');
+    // Decoupled: must NOT inject depthRubric micro-checklist or structured [待核实] quota into visiky Layer 2
+    expect(expandReq.messages[0].content).not.toContain('TypedDict State + Annotated Reducer');
+    expect(expandReq.messages[0].content).not.toContain('单个项目正文通常只需 2-4 处');
+    // Blueprint passed to visiky Layer 2 must be high-level summary, not raw micro-implementation steps
+    expect(expandReq.messages[1].content).toContain('项目演进蓝图高层摘要');
+    expect(expandReq.messages[1].content).not.toContain('plan_hash 账本');
 
     const deepened = await deepenProjectDraftWithLlm(makeSettings(), {
       project: proj,
-      track: 'llm_app',
+      track: 'agent',
       resume: null,
-      jd: null,
+      jd: agentJd,
       draft: expanded,
       writingStyle: 'visiky',
     });
@@ -2186,6 +2233,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       messages: Array<{ role: string; content: string }>;
     };
     expect(deepenReq.messages[0].content).toContain('大厂真人两段式收口');
+    expect(deepenReq.messages[0].content).not.toContain('TypedDict State + Annotated Reducer');
   });
 });
 

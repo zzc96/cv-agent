@@ -114,6 +114,18 @@ function buildTrackGuardrails(track: TargetTrackId): string {
   ].join('\n');
 }
 
+function buildVisikyTrackGuardrails(track: TargetTrackId): string {
+  const spec = TRACK_REGISTRY[track];
+  return [
+    `目标方向：${spec.label}（${spec.tagline}）`,
+    '大厂真人风硬性原则：',
+    '1. 只聚焦 1 条清晰连贯的核心业务主线，绝不无依据堆砌热词，也不把两套无关系统硬揉成一团。',
+    '2. 严禁编造用户未提供的虚假百分比或线上大数字；同时严禁在简历正文末尾硬贴 `[待核实]` 填空尾巴（如“成功率为[待核实]”），未提供的数字一律放进 `metricsToVerify` 供面试前核对，正文中用客观的工程落地、治理变化或对比验证自然收尾。',
+    '3. 杜绝“负责开发”“参与优化”“取得良好效果”“圆满完成”等空泛词与自夸套话，提供扎实事实让面试官自己判断。',
+    '4. 只有候选人（或真实 GitHub 仓库）提供的经历属于已核实事实；技术栈 `techStack` 仅列出主线真实用到的具体组件名（仅供后台编辑与面试备考，不写入简历正文）。',
+  ].join('\n');
+}
+
 function formatJdContext(jd: JobDescription | null): string {
   if (!jd) return '当前未指定目标 JD（请仅按目标方向通用高标准执行）。';
   const rawExcerpt = jd.rawText.trim().slice(0, 1400);
@@ -500,29 +512,37 @@ const GITHUB_REPO_GROUNDING_RULES = [
 ].join('\n');
 
 const VISIKY_PROJECT_STYLE_RULES = [
-  '【大厂真人风项目写法（参考一线资深工程师极简两段式风格：项目描述 + 主要工作，务必严格执行）】',
-  '1. 【结构极简为两段，彻底去掉 AI 五段八股腔】不再写成生硬的“项目背景 / 核心架构 / 核心难点 / 量化成果 / 技术栈墙”；简历正文只由 `background`（即「项目描述」）和 `architecture` + `challenges`（即「主要工作」）组成：',
-  '   - `background`（项目描述）：1-2 句平实大白话交代这是什么产品/系统、服务谁、核心功能是什么；可以像真人一样用一句行业熟知产品类比让人 3 秒秒懂（例如“类似……”“基于……封装的……”），严禁塞入长串技术架构词。',
-  '   - `architecture`（主要工作总领句，可选）：1 句简短干练的定调话说明自己在该项目中的角色与主责范围（如“在该项目中主要负责混合检索建设以及工程治理”），如无需总领可直接留空字符串 ""。',
-  '   - `challenges`（主要工作核心分条，严格 2-4 条，不要自带“1.”编号前缀，渲染时会自动编号为 1./2./3.）：每条只写清楚一件自己实打实做成的核心事——比如「独立负责从 0 到 1 搭建……」「主导……能力建设」「攻克……具体体验/工程顽疾」「建立……稳定性保障或离线评测机制」「将……技术与业务结合落地」，把真实用到的核心组件、关键权衡与可验证效果自然融在句子里。',
-  '   - `outcomes`：返回空数组 `[]`（把真实可验证的规模、前后变化或落地结果直接自然融进「主要工作」分条里，不单独拆“量化成果”段落）。',
-  '2. 【文字质感：克制、松弛、短句、像真人亲手写的】禁止 AI 报告腔、长难复合从句、电报体分号堆砌、`v0/v1/v2 倒逼` 机械词、空泛自夸（“赋能”“颠覆”“圆满完成”）；不为了凑篇幅硬堆技术黑话，也不强凑虚假百分比或满屏 `[待核实]`，点到为止、把压箱底的实现细节留作面试追问钩子。',
-  '3. 【真人感不等于写空话】仍需保留真实前提与适量具体组件/机制名（如 Markdown 标题树、BM25、BGE-M3、LangGraph Checkpointer、LightGBM、FastAPI、Redis 等），确保技术面试官既觉得像真人亲手写的，又能一眼看出扎实的工程含金量。',
+  '【大厂真人风项目写法（极简两段式：项目描述 + 主要工作，务必严格遵守）】',
+  '目标观感：像一线大厂资深工程师自己亲手写出来的简历——视角往上一层抽象，松弛、克制、句句人话、一眼扫清你扛起了什么事，绝不写成压缩版代码设计文档！',
+  '1. 【结构极简为两段】简历正文只由 `background`（项目描述）和 `architecture` + `challenges`（主要工作）构成：',
+  '   - `background`（项目描述，45-80 字）：1-2 句平实大方的话讲清这是什么产品/系统、服务谁、解决什么核心问题，可用一句行业熟知产品类比让人 3 秒看懂；不要自贬成“原型/Demo/小工具”（除非用户明确强调）。',
+  '   - `architecture`（主要工作总领，15-35 字，可选）：用自然中文 1 句话定调你的主责版图（如“在该项目中主要负责告警诊断编排、执行安全治理与效果评测体系建设”），避免“Python 模型与算法侧”这类生硬拼接词；若不需要总领可留空字符串 ""。',
+  '   - `challenges`（主要工作核心分条，严格 3 条，精炼版 2-3 条，每条 45-75 字，不要自带“1.”编号前缀）：',
+  '     · 【一条只讲一件事】例如：第 1 条写从 0 到 1 搭建核心主链路与关键能力；第 2 条写攻克具体顽疾与稳定性/安全/体验/成本治理；第 3 条写评测闭环、能力沉淀或业务落地。严禁把 4-5 个零散机制硬塞进同一条！',
+  '     · 【每条最多自然带 1-2 个主流框架/组件名】（如 LangGraph、Alertmanager、Qdrant、BM25、BGE-M3、LightGBM、FastAPI、vLLM），让面试官既觉得是真人手写、又能顺着钩子深挖。',
+  '   - `outcomes`：必须返回空数组 `[]`（真实落地结果、对比变化或已有规模自然融进主要工作分条里，不单独拆“量化成果”段落）。',
+  '2. 【严格禁用代码变量名、生造压缩黑话与填空尾巴】',
+  '   - 严禁把底层变量/数据结构名倒进简历正文（禁止出现 TypedDict、State、Checkpointer、Reducer、plan_hash、Pydantic、Observation、Schema、Payload、唯一账本、字段级回注 等细节——这些全部留在演进蓝图里留待面试官追问时再讲！）。',
+  '   - 严禁电报体压缩黑话与生硬措辞（禁止出现“中断续跑”“外置”“限次回注”“不盲重试”“步数触顶转只读”“有界规划”“须验证恢复”“值班人”“v0/v1/v2”“倒逼”等非人类自然表达）。',
+  '   - 严禁在正文里出现 `[待核实]` 填空尾巴（如“成功率与 Token 预算为[待核实]”）；没给数字就不强写数字句，把需要核对的数据口径统一放入 `metricsToVerify`。',
 ].join('\n');
 
 const VISIKY_PROJECT_CONTRAST_EXAMPLE = [
-  '大厂真人风写法对比（务必对齐【理想正例】，彻底杜绝以下 2 类反例）：',
-  '- 反例 1（AI 工程报告腔 + 术语轰炸）：项目背景：面向多集群告警风暴场景在无大规模专家标注约束下负责链路搭建。核心架构：采用前置轻量路由叠加 Markdown AST 标题树切分与动态 α 加权 RRF 融合并经 Cross-Encoder ONNX 批推理精排……量化成果：Recall@5 较基线提升 [待核实]，P95 压降至 [待核实]。',
-  '- 反例 2（过于空泛无技术抓手）：项目描述：公司内部问答系统。主要工作：1. 负责后端接口开发与日常维护 2. 参与检索模块优化，提升了系统性能 3. 配合团队完成上线，取得良好效果。',
-  '- 理想正例（极简两段式 + 大厂真人克制口吻 + 技术抓手自然融入）：',
-  '  · background（项目描述）：面向研发与运维团队的内部技术手册问答与排障工具，支持多版本文档检索、参数对照查询和工单辅助定位，定位类似内部版知识库排障助手。',
-  '  · architecture（主要工作总领）：在该项目中主要负责文档解析、混合检索建设以及离线评测治理',
+  '大厂真人风写法对照（务必对齐【理想正例】，彻底杜绝以下 2 类反例）：',
+  '- 反例 1（压缩代码设计文档腔 + 黑话堆砌 + [待核实] 尾巴 — 极差！）：',
+  '  · 项目描述：面向 Kubernetes 告警的安全自愈原型，接收 Alertmanager 事件……',
+  '  · 主要工作：主要负责 Python 模型与算法侧的状态编排和轨迹评测设计。1. 设计 LangGraph 显式状态图，用 TypedDict State 保存证据引用，执行前通过 Checkpointer 中断续跑…… 2. 证据原文外置、State 只留引用；工具参数经 Pydantic 校验并限次回注错误，写操作绑定 plan_hash 和唯一账本，不盲重试，步数触顶转只读。 3. 基于自然结案回放对比有界规划，成功须验证恢复且观察窗内不复发，成功率与 Token 预算为[待核实]。',
+  '- 反例 2（空泛敷衍、看不出任何技术抓手 — 极差！）：',
+  '  · 项目描述：公司内部运维问答系统。主要工作：1. 负责后端开发与日常维护 2. 参与系统优化，提升了性能 3. 配合团队完成上线，取得良好效果。',
+  '- 理想正例（高一层抽象 + 大厂真人克制口吻 + 一条只讲一件事 + 零代码变量堆砌与零 [待核实] 尾巴）：',
+  '  · background（项目描述）：面向 Kubernetes 线上告警的智能排障与安全自愈系统，接入 Alertmanager 告警事件，为值班工程师提供根因定位、可审批修复方案与恢复验证，定位类似带人工把关的智能运维值班助手。',
+  '  · architecture（主要工作总领）：在该项目中主要负责告警诊断编排、执行安全治理与效果评测体系建设',
   '  · challenges（主要工作分条，自动编号为 1. / 2. / 3.）：',
-  '    - 独立负责检索链路从 0 到 1 搭建，针对传统固定长度切片导致跨页参数表丢失表头的顽疾，改用 Markdown 标题树与表格结构化抽取保留完整父级上下文',
-  '    - 主导混合检索与精排优化，结合 BM25、BGE-M3 与 bge-reranker-v2-m3 解决精确报错码与口语排障混查漏检问题，并设计低分降级回原文定位的稳定性兜底机制',
-  '    - 建立可重复运行的离线回归评测集与 Badcase 排查流程，沉淀为团队可复用解析组件并在 3 个内部文档库落地复用',
+  '    - 独立负责告警诊断与自愈链路从 0 到 1 搭建，基于 LangGraph 将故障排查、方案审批与恢复验证拆解为可控状态流，变更前支持人工审批把关，缺少手册依据或越权操作自动转人工处理',
+  '    - 攻克大模型在运维场景下误操作与长上下文顽疾，收敛模型决策边界并引入参数校验与防重复执行机制，异常超限时自动降级为只读排查，保障线上操作安全可控',
+  '    - 结合历史告警与预发故障回放建立离线评测闭环，系统对比规则手册、自由规划与受控编排方案的排障效果与调用成本，支撑核心链路持续迭代落地',
   '  · outcomes：[]',
-  '  · techStack（仅作后台编辑与面试备考标签，导出简历不单列技术栈墙）：["Python", "Qdrant", "BM25", "BGE-M3", "bge-reranker-v2-m3", "FastAPI"]',
+  '  · techStack（仅作后台编辑与面试备考标签，导出简历不单列）：["Python", "LangGraph", "Kubernetes", "Alertmanager", "FastAPI", "Redis"]',
 ].join('\n');
 
 const PLAUSIBILITY_AND_STORY_RULES = [
@@ -597,6 +617,23 @@ function normalizeProjectBlueprint(
     ...(evidenceMode ? { evidenceMode } : {}),
     generatedAt: new Date().toISOString(),
   };
+}
+
+export function formatBlueprintForVisikyPrompt(blueprint: ProjectBlueprint): string {
+  const lines: string[] = [
+    '=== 项目演进蓝图高层摘要（仅用于对齐业务主线与真实前提；底层字段名、代码变量与分步实现已保存在复现手册供面试追问，写简历正文时请务必往上提一层抽象，绝不要把微观实现细节压缩堆进简历！） ===',
+    `【核心主线】${blueprint.storyArc}`,
+    blueprint.problemAndConstraints ? `【业务场景与约束】${blueprint.problemAndConstraints}` : '',
+    ...(blueprint.evolutionStages.length > 0
+      ? [
+          '【阶段主旨（仅作抽象参考，请改写为自然人话）】',
+          ...blueprint.evolutionStages.map(
+            (s, i) => `- 阶段 ${i + 1}（${s.stage}）：解决「${s.triggerBottleneck || '核心痛点'}」`,
+          ),
+        ]
+      : []),
+  ];
+  return lines.filter(Boolean).join('\n');
 }
 
 export function formatBlueprintForPrompt(blueprint: ProjectBlueprint): string {
@@ -811,15 +848,15 @@ function buildConcisenessRules(
   if (writingStyle === 'visiky') {
     const isConcise = mode === 'concise';
     return [
-      `篇幅与叙事约束（大厂真人风 · 项目描述 + 主要工作 · ${isConcise ? '精炼版 160-240 字' : '标准版 220-320 字'}）：用大厂资深工程师亲手写简历的克制自然中文口吻，只输出「项目描述」和「主要工作」，短句利落、点到为止，彻底去掉五段八股标签、AI 报告腔、机械词和满屏 [待核实]。`,
+      `篇幅与叙事约束（大厂真人风 · 项目描述 + 主要工作 · ${isConcise ? '精炼版 160-230 字' : '标准版 220-320 字'}）：像一线大厂资深工程师亲手写简历一样自然克制，视角往上一层抽象，只输出「项目描述」和「主要工作」，每条只讲 1 件完整的事，绝不把微观代码变量名、生造压缩黑话或 [待核实] 尾巴写进正文。`,
       '请只返回一个合法 JSON 对象：',
       '{',
-      `  "background": "项目描述（${isConcise ? '35-60 字，1 句' : '45-85 字，1-2 句'}）：用平实大白话讲清这是什么产品/系统、服务谁、核心功能是什么，可用一句行业熟知产品类比让人秒懂（不要塞满技术架构术语，不要贴 [待核实]）",`,
-      '  "architecture": "主要工作总领句（可选，15-40 字，例如：在该项目中主要负责……建设以及工程治理；若不需要总领可直接填空字符串 \\"\\"）",',
-      `  "challenges": ["主要工作分条，严格 ${isConcise ? '2-3' : '3-4'} 条，每条 ${isConcise ? '35-60' : '45-78'} 字（严禁自带 1./2. 序号前缀，渲染时会自动编号）：每条聚焦 1 件实打实主导搭建、攻克顽疾、工程治理或业务落地的核心事，把具体组件/机制、对比权衡和真实可验证变化自然融在人话里${isGrowthMode ? '，绝不硬凑虚假百分比或 [待核实]' : '，仅在确实需要标注缺失关键数字时最多用 1-2 处简短 [待核实]'}"] ,`,
+      `  "background": "项目描述（${isConcise ? '35-60 字，1 句' : '45-80 字，1-2 句'}）：用平实大方的大白话讲清这是什么产品/系统、服务谁、核心功能是什么，可用一句熟知产品类比让人秒懂（不要自贬为原型，不要塞技术术语，不要贴 [待核实]）",`,
+      '  "architecture": "主要工作总领句（可选，15-35 字，例如：在该项目中主要负责……编排、安全治理与效果评测建设；若不需要总领可直接填空字符串 \\"\\"）",',
+      `  "challenges": ["主要工作分条，严格 ${isConcise ? '2-3' : '3'} 条，每条 ${isConcise ? '38-62' : '48-75'} 字（严禁自带 1./2. 序号前缀，渲染时会自动编号）：每条只讲 1 件实打实主导搭建、攻克顽疾、稳定性治理或评测落地的事，最多自然带 1-2 个主流组件名，严禁出现 TypedDict/State/Checkpointer/Pydantic/plan_hash 等代码变量名、压缩黑话或 [待核实] 尾巴"],`,
       '  "outcomes": [],',
-      `  "techStack": ["${isConcise ? '4-6' : '4-7'} 项主线实际用到的具体工程组件名（仅供后台编辑与面试备考使用，导出简历不单列技术栈墙；严禁写 向量数据库/大模型/RAG 等大类统称）"],`,
-      '  "metricsToVerify": ["面试前需要候选人核对的个人职责边界、真实规模或待确认细节（不写入简历正文）"]',
+      `  "techStack": ["${isConcise ? '4-6' : '4-7'} 项主线实际用到的具体工程组件名（仅供后台编辑与面试备考使用，导出简历不单列；严禁写 向量数据库/大模型/RAG 等大类统称）"],`,
+      '  "metricsToVerify": ["面试前需要候选人核对的个人职责边界、真实规模或具体量化口径（只列在这里，绝不把 [待核实] 写进简历正文）"]',
       '}',
     ];
   }
@@ -924,44 +961,63 @@ async function expandProjectWithLlmInternal(
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: [
-        isVisikyStyle
-          ? '你是一名在一线大厂带过核心产品的资深工程师，擅长用克制、自然、极简的「项目描述 + 主要工作」两段式真人写法打磨简历项目：不堆砌 AI 报告腔和术语长句，但每条工作都实打实藏着真实架构取舍与可深挖的工程抓手。'
-          : '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一个真实可复现的工程演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
-        buildTrackGuardrails(params.track),
-        '',
-        PLAUSIBILITY_AND_STORY_RULES,
-        ...(isVisikyStyle ? ['', VISIKY_PROJECT_STYLE_RULES] : []),
-        ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
-        ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
-        '',
-        depthGuidance.promptBlock,
-        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
-        '',
-        isVisikyStyle
-          ? VISIKY_PROJECT_CONTRAST_EXAMPLE
-          : isGrowthMode
-            ? GROWTH_CONTRAST_EXAMPLE
-            : DEPTH_CONTRAST_EXAMPLE,
-        '',
-        githubContext
-          ? '当前场景（GitHub 真实仓库双层提炼）：系统已抓取该公开仓库的 README、依赖清单、目录树与核心源码并生成了演进蓝图。请把真实仓库的代码架构与工程取舍提炼成自然流畅、可直接放进简历的高真实度项目条目：绝不编造仓库外技术栈或虚假线上大数字；同时在返回 JSON 中额外提供 `"suggestedName"`（10-24 字的中文或中英双语简历项目名，避免原样照抄小写连字符 repo 名）。'
-          : activeBlueprint
-            ? isGrowthMode
-              ? '当前场景（双层提炼 · 无大数字解题对比与成长模式）：系统已完成【可复现项目演进蓝图】与前提排雷。请你把这份蓝图“翻译”成自然流畅的高含金量简历正文——重点讲透「棘手痛点 → 别人/常规做法为何失灵 → 我换了什么方案及 1-2 个最值得深挖的技术细节 → 实施前后可验证工程对比与复用沉淀」，把判断结论留给面试官、绝不自夸，严禁硬凑虚假百分比或空洞的 `[待核实]` KPI 模板。'
-              : '当前场景（双层提炼）：系统已完成【可复现项目演进蓝图】与前提排雷。请你把这份蓝图“翻译”成一段像资深工程师亲手写出来的自然流畅简历正文——保持蓝图里的真实数据/冷启动前提与层层递进因果链，聚焦 1 条清晰主线，彻底去掉 `v0/v1/v2`、`倒逼` 等机械词和电报体压缩感，且只在缺失的具体量化数字处标 `[待核实]`（绝不每句话都贴 `[待核实]`），所有需要确认的职责与数据口径统一放进 `metricsToVerify`。'
-            : isNameOnly
-              ? isGrowthMode
-                ? '当前场景（无大数字解题对比与成长模式）：用户仅提供了新项目名称（及少量线索），且不追求硬凑显赫线上大数字。请聚焦 1 条真实主线，严格按「问题现场 → 常规做法局限 → 我的方案亮点与最值得深挖的技术细节 → 实施前后客观对比与能力沉淀」写通写顺，提供扎实论据而不自夸，不套用“提升 [待核实]”凑数。'
-                : '当前场景：用户仅提供了一个新项目名称（及少量补充说明）。请结合候选人技术栈、目标 JD 与已挂载的官方框架技术知识库，聚焦 1 条最贴合本项目的真实主线，先确保数据来源与冷启动前提完全现实（严禁假设大规模专家标注），用自然通顺的工程人话写出层层递进的演进故事。只在缺失的具体量化数字处用简短 [待核实] 占位，并将核对口径与待确认职责写入 metricsToVerify。'
-              : isGrowthMode
-                ? '当前场景（无大数字解题对比与成长模式）：基于用户原简历项目进行深化重写。严禁篡改原项目基本事实，不强行编造不存在的线上大数字或塞满 `[待核实]`；把原文升级为「痛点约束 → 常规做法对比 → 我的解法与最自豪的技术细节 → 实施前后工程变化与复用沉淀」，点到为止、绝不自夸。'
-                : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；把原文偏泛化的表述升级为因果递进、前提合理、自然好读且能经得起 3 轮深挖的工程故事，仅在缺失的具体量化数字处用简短 [待核实] 标注。',
-        ...buildConcisenessRules(mode, evidenceMode, writingStyle),
-        ...(githubContext
-          ? ['补充字段：请在同一个 JSON 对象中增加 `"suggestedName": "专业简历项目名称（10-24字）"`。']
-          : []),
-      ].join('\n'),
+      content: isVisikyStyle
+        ? [
+            '你是一名在一线大厂带过核心产品与技术体系的资深工程师，正在用克制、松弛、自然的大厂真人风格打磨简历上的项目经历——视角往上一层抽象，说清产品定位、自己主导扛起了什么事、攻克了什么痛点以及带来了什么落地价值，绝不把微观代码实现细节压缩堆进简历。',
+            buildVisikyTrackGuardrails(params.track),
+            '',
+            VISIKY_PROJECT_STYLE_RULES,
+            ...(isGrowthMode
+              ? [
+                  '',
+                  '无大数字补充原则：本项目不依赖显赫线上大数字，请通过「攻克了什么常规做法难解的顽疾、建立了什么可复用能力或离线对比验证闭环」客观呈现工程价值，点到为止、绝不自夸、绝不塞 `[待核实]` 尾巴。',
+                ]
+              : []),
+            ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
+            '',
+            VISIKY_PROJECT_CONTRAST_EXAMPLE,
+            '',
+            githubContext
+              ? '当前场景（GitHub 真实仓库 → 大厂真人风简历）：请严格忠实于仓库真实技术栈与核心模块，往上提一层抽象写成自然克制的「项目描述 + 主要工作」，绝不堆砌源码文件名或微观变量名；同时在返回 JSON 中增加 `"suggestedName"`（10-24 字专业中文/双语简历项目名）。'
+              : activeBlueprint
+                ? '当前场景（基于演进蓝图 → 提炼大厂真人风简历）：蓝图里的底层数据结构、字段名和具体实施步骤已保存在复现手册里供面试深挖。请务必往上提一层抽象，把蓝图主线改写成 1-2 句平实「项目描述」+ 3 条干净利落的「主要工作」，每条只讲 1 件完整的事，绝不要把蓝图里的微观实现细节和 `[待核实]` 硬塞进简历正文！'
+                : '当前场景（大厂真人风项目撰写/润色）：请确保数据与业务前提真实可信，站在核心负责人/骨干的视角，用自然通顺的短句写清项目定位与 3 条最有分量的主要工作，不自贬、不自夸、不堆黑话、不贴 `[待核实]` 尾巴。',
+            ...buildConcisenessRules(mode, evidenceMode, 'visiky'),
+            ...(githubContext
+              ? ['补充字段：请在同一个 JSON 对象中增加 `"suggestedName": "专业简历项目名称（10-24字）"`。']
+              : []),
+          ].join('\n')
+        : [
+            '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一个真实可复现的工程演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
+            buildTrackGuardrails(params.track),
+            '',
+            PLAUSIBILITY_AND_STORY_RULES,
+            ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
+            ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
+            '',
+            depthGuidance.promptBlock,
+            ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+            '',
+            isGrowthMode ? GROWTH_CONTRAST_EXAMPLE : DEPTH_CONTRAST_EXAMPLE,
+            '',
+            githubContext
+              ? '当前场景（GitHub 真实仓库双层提炼）：系统已抓取该公开仓库的 README、依赖清单、目录树与核心源码并生成了演进蓝图。请把真实仓库的代码架构与工程取舍提炼成自然流畅、可直接放进简历的高真实度项目条目：绝不编造仓库外技术栈或虚假线上大数字；同时在返回 JSON 中额外提供 `"suggestedName"`（10-24 字的中文或中英双语简历项目名，避免原样照抄小写连字符 repo 名）。'
+              : activeBlueprint
+                ? isGrowthMode
+                  ? '当前场景（双层提炼 · 无大数字解题对比与成长模式）：系统已完成【可复现项目演进蓝图】与前提排雷。请你把这份蓝图“翻译”成自然流畅的高含金量简历正文——重点讲透「棘手痛点 → 别人/常规做法为何失灵 → 我换了什么方案及 1-2 个最值得深挖的技术细节 → 实施前后可验证工程对比与复用沉淀」，把判断结论留给面试官、绝不自夸，严禁硬凑虚假百分比或空洞的 `[待核实]` KPI 模板。'
+                  : '当前场景（双层提炼）：系统已完成【可复现项目演进蓝图】与前提排雷。请你把这份蓝图“翻译”成一段像资深工程师亲手写出来的自然流畅简历正文——保持蓝图里的真实数据/冷启动前提与层层递进因果链，聚焦 1 条清晰主线，彻底去掉 `v0/v1/v2`、`倒逼` 等机械词和电报体压缩感，且只在缺失的具体量化数字处标 `[待核实]`（绝不每句话都贴 `[待核实]`），所有需要确认的职责与数据口径统一放进 `metricsToVerify`。'
+                : isNameOnly
+                  ? isGrowthMode
+                    ? '当前场景（无大数字解题对比与成长模式）：用户仅提供了新项目名称（及少量线索），且不追求硬凑显赫线上大数字。请聚焦 1 条真实主线，严格按「问题现场 → 常规做法局限 → 我的方案亮点与最值得深挖的技术细节 → 实施前后客观对比与能力沉淀」写通写顺，提供扎实论据而不自夸，不套用“提升 [待核实]”凑数。'
+                    : '当前场景：用户仅提供了一个新项目名称（及少量补充说明）。请结合候选人技术栈、目标 JD 与已挂载的官方框架技术知识库，聚焦 1 条最贴合本项目的真实主线，先确保数据来源与冷启动前提完全现实（严禁假设大规模专家标注），用自然通顺的工程人话写出层层递进的演进故事。只在缺失的具体量化数字处用简短 [待核实] 占位，并将核对口径与待确认职责写入 metricsToVerify。'
+                  : isGrowthMode
+                    ? '当前场景（无大数字解题对比与成长模式）：基于用户原简历项目进行深化重写。严禁篡改原项目基本事实，不强行编造不存在的线上大数字或塞满 `[待核实]`；把原文升级为「痛点约束 → 常规做法对比 → 我的解法与最自豪的技术细节 → 实施前后工程变化与复用沉淀」，点到为止、绝不自夸。'
+                    : '当前场景：基于用户原简历中的项目经历进行专业深化与重写。严禁篡改原项目基本事实，保留用户已给出的真实指标；把原文偏泛化的表述升级为因果递进、前提合理、自然好读且能经得起 3 轮深挖的工程故事，仅在缺失的具体量化数字处用简短 [待核实] 标注。',
+            ...buildConcisenessRules(mode, evidenceMode, 'structured'),
+            ...(githubContext
+              ? ['补充字段：请在同一个 JSON 对象中增加 `"suggestedName": "专业简历项目名称（10-24字）"`。']
+              : []),
+          ].join('\n'),
     },
     {
       role: 'user',
@@ -981,7 +1037,14 @@ async function expandProjectWithLlmInternal(
           : params.project.originalText.trim()
             ? `原简历项目文本：\n${params.project.originalText}`
             : '（该项目由用户按项目名称新增，原简历中无原文。）',
-        ...(activeBlueprint ? ['', formatBlueprintForPrompt(activeBlueprint)] : []),
+        ...(activeBlueprint
+          ? [
+              '',
+              isVisikyStyle
+                ? formatBlueprintForVisikyPrompt(activeBlueprint)
+                : formatBlueprintForPrompt(activeBlueprint),
+            ]
+          : []),
       ]
         .filter(Boolean)
         .join('\n'),
@@ -1205,38 +1268,45 @@ export async function deepenProjectDraftWithLlm(
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: [
-        '你是一名一线大厂资深 AI/算法技术面试官。你的任务是对一份偏浅、前提存疑或逻辑跳跃的项目草稿做「前提排雷 + 演进叙事 + 底层原理与框架深度重构」，让招聘方能直接看到候选人对真实工程约束与 JD 技术栈的底层掌控力。',
-        buildTrackGuardrails(params.track),
-        '',
-        PLAUSIBILITY_AND_STORY_RULES,
-        ...(isVisikyStyle ? ['', VISIKY_PROJECT_STYLE_RULES] : []),
-        ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
-        '',
-        depthGuidance.promptBlock,
-        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
-        '',
-        isVisikyStyle
-          ? VISIKY_PROJECT_CONTRAST_EXAMPLE
-          : isGrowthMode
-            ? GROWTH_CONTRAST_EXAMPLE
-            : DEPTH_CONTRAST_EXAMPLE,
-        '',
-        '深度重构硬性要求：',
-        '1. 【前提合理性排雷与去电报体】先审视原草稿是否存在经不起推敲的前提（如凭空假设大规模专家标注、提了 LR/LightGBM/监督模型却未交代样本和标签来源、缺少基线直接跳重型架构），同时清理电报体缩写、`v0/v1/v2 倒逼` 机械腔、两套无关系统硬拼和满屏无意义的 `[待核实]`，改写为单主线聚焦、自然人话讲故事、层层递进的可复现叙事。',
-        '2. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 与已挂载官方框架知识库中真正契合主线的机制。',
-        '3. 聚焦 1 条主线的 2-3 个核心技术点往深写透，删去泛泛而谈的边角功能描述，不靠堆概念充数。',
-        '4. 将 techStack 中所有宽泛类别名（向量数据库、大模型、RAG、Agent、缓存等）替换为具体工程组件名（5-8 项）。',
-        isVisikyStyle
-          ? '5. 【大厂真人两段式收口】将整段项目收口为极简自然的「项目描述（background，1-2 句平实产品介绍）+ 主要工作总领（architecture，可选 1 句）+ 主要工作分条（challenges，3-4 条不带序号前缀的短句要点，将具体组件、顽疾攻克与可验证变化自然融入，outcomes 返回 []）」，总字数 220-320 字，彻底去掉 AI 报告腔。'
-          : isGrowthMode
-            ? '5. 【无大数字 · 对比成长改写】删去空洞自夸和生硬的“提升 [待核实] / 下降 [待核实]”凑数模板；把 architecture 与 challenges 改写为「遇到什么问题 → 常规/别人做法局限 → 我的方案改动与最自豪的底层细节 → 实施前后客观对比」，把 outcomes 改写为实施前后的可验证工程对比、消除的典型问题类别、可复用组件/评测资产沉淀或团队采纳事实，把判断结论留给面试官自己得出。'
-            : '5. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「相对基线的结果变化」句式，仅在缺失具体数值处使用简短 `[待核实]`（严禁贴在职责和方案句子末尾）。',
-        isVisikyStyle
-          ? '6. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，读起来克制利落、像一线资深工程师亲手写出来的简历。'
-          : '6. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，总字数控制在 320-440 字（自然表达可略放宽至 480 字），信息密度高且顺畅好读。',
-        '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
-      ].join('\n'),
+      content: isVisikyStyle
+        ? [
+            '你是一名在一线大厂带过核心产品与技术体系的资深工程师。你的任务是将一份偏压缩、偏代码文档腔或前提存疑的项目草稿，重写成「像大厂资深工程师亲手写出来的」极简两段式简历条目（项目描述 + 主要工作）。',
+            buildVisikyTrackGuardrails(params.track),
+            '',
+            VISIKY_PROJECT_STYLE_RULES,
+            '',
+            VISIKY_PROJECT_CONTRAST_EXAMPLE,
+            '',
+            '重写硬性要求：',
+            '1. 【前提排雷 + 拔高一层抽象】修正任何经不起推敲的前提（如假设大规模专家标注），同时把原草稿里堆砌的代码变量名（TypedDict/State/Checkpointer/Pydantic/plan_hash/唯一账本等）和生造压缩黑话（中断续跑/外置/限次回注/步数触顶/有界规划等）彻底翻译成人话！',
+            '2. 【大厂真人两段式收口】`background`（项目描述）1-2 句平实大方讲清系统定位与核心功能（不要自贬成原型）；`architecture`（主要工作总领）0-1 句；`challenges`（主要工作分条）严格 3 条、每条 48-75 字且只讲 1 件完整的事，最多自然带 1-2 个主流组件名；`outcomes` 返回 `[]`。',
+            '3. 【清理 [待核实] 尾巴】彻底删掉正文里“xx 为[待核实]”之类的填空尾巴，待确认指标统一写入 `metricsToVerify`；总字数控制在 220-320 字，读起来松弛、克制、像真人亲手写的。',
+            '4. `techStack` 保留 4-7 个具体组件名（仅作后台编辑与面试备考用，禁止宽泛统称）。',
+            '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [], "techStack": [...], "metricsToVerify": [...] }',
+          ].join('\n')
+        : [
+            '你是一名一线大厂资深 AI/算法技术面试官。你的任务是对一份偏浅、前提存疑或逻辑跳跃的项目草稿做「前提排雷 + 演进叙事 + 底层原理与框架深度重构」，让招聘方能直接看到候选人对真实工程约束与 JD 技术栈的底层掌控力。',
+            buildTrackGuardrails(params.track),
+            '',
+            PLAUSIBILITY_AND_STORY_RULES,
+            ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
+            '',
+            depthGuidance.promptBlock,
+            ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+            '',
+            isGrowthMode ? GROWTH_CONTRAST_EXAMPLE : DEPTH_CONTRAST_EXAMPLE,
+            '',
+            '深度重构硬性要求：',
+            '1. 【前提合理性排雷与去电报体】先审视原草稿是否存在经不起推敲的前提（如凭空假设大规模专家标注、提了 LR/LightGBM/监督模型却未交代样本和标签来源、缺少基线直接跳重型架构），同时清理电报体缩写、`v0/v1/v2 倒逼` 机械腔、两套无关系统硬拼和满屏无意义的 `[待核实]`，改写为单主线聚焦、自然人话讲故事、层层递进的可复现叙事。',
+            '2. 逐句排查草稿中的抽象口号（如“显式状态机编排”“混合检索及重排”“Schema 校验、幂等键、限时重试”“LoRA 微调小模型”），替换为具体框架内部机制、数据结构、算法/参数调优策略与工程权衡，优先对齐目标 JD 与已挂载官方框架知识库中真正契合主线的机制。',
+            '3. 聚焦 1 条主线的 2-3 个核心技术点往深写透，删去泛泛而谈的边角功能描述，不靠堆概念充数。',
+            '4. 将 techStack 中所有宽泛类别名（向量数据库、大模型、RAG、Agent、缓存等）替换为具体工程组件名（5-8 项）。',
+            isGrowthMode
+              ? '5. 【无大数字 · 对比成长改写】删去空洞自夸和生硬的“提升 [待核实] / 下降 [待核实]”凑数模板；把 architecture 与 challenges 改写为「遇到什么问题 → 常规/别人做法局限 → 我的方案改动与最自豪的底层细节 → 实施前后客观对比」，把 outcomes 改写为实施前后的可验证工程对比、消除的典型问题类别、可复用组件/评测资产沉淀或团队采纳事实，把判断结论留给面试官自己得出。'
+              : '5. 将 outcomes 中所有“按 XX 统计/监控/拆解了 YY 指标”的伪成果，改写为「相对基线的结果变化」句式，仅在缺失具体数值处使用简短 `[待核实]`（严禁贴在职责和方案句子末尾）。',
+            '6. 严格保留原草稿中的真实业务背景、职责边界和已核实数字，总字数控制在 320-440 字（自然表达可略放宽至 480 字），信息密度高且顺畅好读。',
+            '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
+          ].join('\n'),
     },
     {
       role: 'user',
@@ -1247,7 +1317,15 @@ export async function deepenProjectDraftWithLlm(
         '',
         `项目名称：${params.project.name}`,
         params.project.userHint ? `用户补充提示：${params.project.userHint}` : '',
-        ...(activeBlueprint ? ['', formatBlueprintForPrompt(activeBlueprint), ''] : []),
+        ...(activeBlueprint
+          ? [
+              '',
+              isVisikyStyle
+                ? formatBlueprintForVisikyPrompt(activeBlueprint)
+                : formatBlueprintForPrompt(activeBlueprint),
+              '',
+            ]
+          : []),
         `待深化的当前草稿（JSON）：\n${JSON.stringify(params.draft, null, 2)}`,
       ]
         .filter(Boolean)
@@ -1294,32 +1372,33 @@ export async function condenseProjectDraftWithLlm(
   const messages: ChatMessage[] = [
     {
       role: 'system',
-      content: [
-        '你是一名资深技术简历精修编辑。你的唯一任务是在不丢失具体框架底层机制、核心算法参数策略、工程权衡和真实数据的前提下，把一段偏长的项目草稿压成极度精炼的 A4 简历条目。',
-        buildTrackGuardrails(params.track),
-        ...(isVisikyStyle
-          ? [
-              '压缩硬规则（大厂真人两段式）：',
-              '- 全项正文总字数压到 150-220 字内，保持克制利落的真人工程师口吻，保留核心组件/机制抓手，严禁退化成空泛口号。',
-              '- background（项目描述）：1 句平实短句（30-55 字）。',
-              '- architecture（主要工作总领）：可选 1 句短句（0-30 字）。',
-              '- challenges（主要工作分条）：2-3 条，每条 30-55 字（不带 1./2. 序号前缀），自然融入具体做法、权衡与变化。',
-              '- outcomes：返回 []。',
-              '- techStack：4-6 个具体工程组件名。',
-            ]
-          : [
-              '压缩硬规则：',
-              '- 全项正文总字数压到 180-250 字内，砍掉背景铺垫、连接词、重复主语和空泛修饰，但必须保留具体机制名（如父子索引、BM25+RRF、Cross-Encoder、Checkpointer、vLLM 等）与具体组件名，严禁退化成抽象口号。',
-              '- background：1 句短句（25-45 字）。',
-              '- architecture：1-2 句短句（60-95 字），保留最核心底层机制与 1 个选型权衡。',
-              '- challenges：最多 2 条，每条 1 句短句（35-55 字）。',
-              isGrowthMode
-                ? '- outcomes：1-2 条，每条 1 句短句（25-50 字），保留「对比常规做法的工程变化 / 消除的故障类 / 可复用沉淀」论据，严禁硬塞 `[待核实]` 百分比。'
-                : '- outcomes：1-2 条，每条 1 句短句（25-45 字），保留变化方向句式；如果正文里有冗长的 [待核实: ...] 解释，一律压缩为简短 [待核实]，把核对说明保留在 metricsToVerify 里。',
-              '- techStack：4-6 个具体工程组件名。',
-            ]),
-        '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
-      ].join('\n'),
+      content: isVisikyStyle
+        ? [
+            '你是一名资深技术简历精修编辑，擅长将偏长或偏代码腔的项目草稿精炼成一线大厂真人工程师风格的两段式简历条目。',
+            buildVisikyTrackGuardrails(params.track),
+            '压缩硬规则（大厂真人两段式）：',
+            '- 全项正文总字数压到 160-230 字内，短句利落、像真人手写，去掉微观代码变量名、生造压缩黑话与 `[待核实]` 填空尾巴。',
+            '- background（项目描述）：1 句平实短句（35-55 字）。',
+            '- architecture（主要工作总领）：可选 1 句短句（0-30 字）。',
+            '- challenges（主要工作分条）：2-3 条，每条 38-60 字（不带 1./2. 序号前缀），每条只讲 1 件完整的事。',
+            '- outcomes：返回 []。',
+            '- techStack：4-6 个具体工程组件名。',
+            '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [], "techStack": [...], "metricsToVerify": [...] }',
+          ].join('\n')
+        : [
+            '你是一名资深技术简历精修编辑。你的唯一任务是在不丢失具体框架底层机制、核心算法参数策略、工程权衡和真实数据的前提下，把一段偏长的项目草稿压成极度精炼的 A4 简历条目。',
+            buildTrackGuardrails(params.track),
+            '压缩硬规则：',
+            '- 全项正文总字数压到 180-250 字内，砍掉背景铺垫、连接词、重复主语和空泛修饰，但必须保留具体机制名（如父子索引、BM25+RRF、Cross-Encoder、Checkpointer、vLLM 等）与具体组件名，严禁退化成抽象口号。',
+            '- background：1 句短句（25-45 字）。',
+            '- architecture：1-2 句短句（60-95 字），保留最核心底层机制与 1 个选型权衡。',
+            '- challenges：最多 2 条，每条 1 句短句（35-55 字）。',
+            isGrowthMode
+              ? '- outcomes：1-2 条，每条 1 句短句（25-50 字），保留「对比常规做法的工程变化 / 消除的故障类 / 可复用沉淀」论据，严禁硬塞 `[待核实]` 百分比。'
+              : '- outcomes：1-2 条，每条 1 句短句（25-45 字），保留变化方向句式；如果正文里有冗长的 [待核实: ...] 解释，一律压缩为简短 [待核实]，把核对说明保留在 metricsToVerify 里。',
+            '- techStack：4-6 个具体工程组件名。',
+            '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [...], "techStack": [...], "metricsToVerify": [...] }',
+          ].join('\n'),
     },
     {
       role: 'user',

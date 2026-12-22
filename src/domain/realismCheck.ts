@@ -320,6 +320,7 @@ export function lintProjectDraft(
   const CONCRETE_MECHANISM_REGEX =
     /(?:rrf|bm25|hnsw|cross-?encoder|bge|parent|父子|sub-?chunks?|ast|chunk|overlap|滑窗|payload|前置过滤|checkpointer|state|reducer|interrupt|send|tool\s*binding|动态绑定|动态加权|动态调权|加权融合|observation|前缀缓存|prefix\s*caching|vllm|pagedattention|awq|q_proj|rank|qlora|dpo|grpo|bf16|onnx|tensorrt|redis|kafka|celery|woe|psi|shap|oot|特征穿越|蒸馏|量化|globalpointer|crf|表格|deepdoc|yolov10|tsr|dla|title\s*chunker|pagerank|metadata_condition|infinity|pageindex|to\s*skills|compose\.workflow|decision_judge|datrie|session_pool|normalize|deermem|fts5|hybrid-v1|deferred|tool_search|subagent|turn_budget|recursion_limit|dangling|loop_detection|mcp_tasks|context_snapshot|aiosandbox|sandboxprovider|hitl|tool_receipt|task_continuity|skill_activation|middleware|paradedb|mmr|jaccard|headertrackerhook|compositescore|enrichedpassage|cleanpassage|selectmmr|negativequestions|docreader|rapidocr|query_expansion|raptor|graphrag)/i;
   if (
+    !isVisikyStyle &&
     archAndChallenges.length >= 60 &&
     HIGH_LEVEL_CONCEPTS_REGEX.test(archAndChallenges) &&
     !CONCRETE_MECHANISM_REGEX.test(archAndChallenges)

@@ -255,6 +255,24 @@ describe('realismCheck', () => {
     expect(lintProjectDraft(visikyDraft, '内部技术文档排障助手')).toEqual([]);
     expect(computeRealismScore(lintProjectDraft(visikyDraft, '内部技术文档排障助手'))).toBe(100);
 
+    // Visiky style mentioning LangGraph in natural senior-engineer prose without code-level field jargon must also score 100
+    const naturalK8sVisiky: ProjectStructuredDraft = {
+      writingStyle: 'visiky',
+      background:
+        '面向 Kubernetes 线上告警的智能排障与安全自愈系统，接入 Alertmanager 告警事件，为值班工程师提供根因定位、可审批修复方案与恢复验证，定位类似带人工把关的智能运维值班助手。',
+      architecture: '在该项目中主要负责告警诊断编排、执行安全治理与效果评测体系建设',
+      challenges: [
+        '独立负责告警诊断与自愈链路从 0 到 1 搭建，基于 LangGraph 将故障排查、方案审批与恢复验证拆解为可控状态流，变更前支持人工审批把关，缺少手册依据或越权操作自动转人工处理',
+        '攻克大模型在运维场景下误操作与长上下文顽疾，收敛模型决策边界并引入参数校验与防重复执行机制，异常超限时自动降级为只读排查，保障线上操作安全可控',
+        '结合历史告警与预发故障回放建立离线评测闭环，系统对比规则手册、自由规划与受控编排方案的排障效果与调用成本，支撑核心链路持续迭代落地',
+      ],
+      outcomes: [],
+      techStack: ['Python', 'LangGraph', 'Kubernetes', 'Alertmanager', 'FastAPI', 'Redis'],
+      metricsToVerify: [],
+    };
+    expect(lintProjectDraft(naturalK8sVisiky, 'Kubernetes 智能运维自愈系统')).toEqual([]);
+    expect(computeRealismScore(lintProjectDraft(naturalK8sVisiky, 'Kubernetes 智能运维自愈系统'))).toBe(100);
+
     const hollowVisiky: ProjectStructuredDraft = {
       writingStyle: 'visiky',
       background: '太短了',
