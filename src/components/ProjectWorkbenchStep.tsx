@@ -171,7 +171,9 @@ export function ProjectWorkbenchStep({
   const [githubUrl, setGithubUrl] = useState('');
   const [githubHint, setGithubHint] = useState('');
   const [githubGenerating, setGithubGenerating] = useState(false);
-  const [githubPhase, setGithubPhase] = useState<'fetching' | 'blueprint' | 'draft' | null>(null);
+  const [githubPhase, setGithubPhase] = useState<
+    'fetching' | 'auditing' | 'blueprint' | 'draft' | null
+  >(null);
   const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('standard');
   const [evidenceMode, setEvidenceMode] = useState<ProjectEvidenceMode>('metrics');
   const [writingStyle, setWritingStyle] = useState<ProjectWritingStyle>('structured');
@@ -343,7 +345,7 @@ export function ProjectWorkbenchStep({
         period: result.suggestedPeriod,
         role: result.suggestedRole,
         userHint: trimmedHint,
-        originalText: result.githubContext.originalTextDigest,
+        originalText: result.originalTextDigest,
         repoUrl: result.githubContext.repoUrl,
       });
       onUpdateDraft(newId, result.draft, result.blueprint);
@@ -352,12 +354,8 @@ export function ProjectWorkbenchStep({
       setGithubUrl('');
       setGithubHint('');
 
-      const fallbackNote =
-        result.githubContext.fetchMode === 'raw_fallback'
-          ? '（API 匿名限流，已自动直连读取 README 与依赖清单）'
-          : '';
       onNotify(
-        `已解析 GitHub 仓库「${result.githubContext.owner}/${result.githubContext.repo}」（读取 ${result.githubContext.fetchedFiles.length} 个核心文件）${fallbackNote}，生成「${result.suggestedName}」演进蓝图与简历正文（约 ${countDraftCharacters(result.draft)} 字）。`,
+        `已深度解析「${result.githubContext.owner}/${result.githubContext.repo}」共 ${result.githubContext.fetchedFiles.length} 个文件（含 ${result.githubContext.sourceFileCount} 个源码文件）并锁定技术栈白名单，生成「${result.suggestedName}」（约 ${countDraftCharacters(result.draft)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -856,17 +854,19 @@ export function ProjectWorkbenchStep({
                       <span>
                         {githubGenerating
                           ? githubPhase === 'fetching'
-                            ? '第 1/3 步：抓取仓库源码与清单...'
-                            : githubPhase === 'blueprint'
-                              ? '第 2/3 步：基于源码构思蓝图...'
-                              : '第 3/3 步：提炼高真实度简历...'
+                            ? '第 1/4 步：拉取目录树与核心源码...'
+                            : githubPhase === 'auditing'
+                              ? '第 2/4 步：深度审计源码与技术栈白名单...'
+                              : githubPhase === 'blueprint'
+                                ? '第 3/4 步：基于代码事实构思蓝图...'
+                                : '第 4/4 步：提炼高真实度简历...'
                           : '一键解析仓库并生成简历项目'}
                       </span>
                     </button>
                   </div>
                 </div>
                 <p className="text-[11px] text-[#57534e]">
-                  免代理直连公开仓库：自动扫描目录树并读取 README、依赖清单（package.json / pyproject.toml / go.mod 等）与核心源码，严格基于真实代码生成可复现蓝图与简历正文，绝不编造仓库外技术栈。
+                  深度源码解析：拉取完整目录树并跨子系统读取 15–20 个核心源码（提取类/函数大纲与实现片段 + 实测 import 依赖），先做无 JD 偏置的代码事实审计锁定技术栈白名单，再生成蓝图与简历；若遇 GitHub 匿名限流，在「模型配置」填入 Token 或运行最新版 companion 代理即可免限流。
                 </p>
               </div>
             ) : (

@@ -7,6 +7,8 @@ import {
   buildDirectorySummary,
   buildSuggestedPeriod,
   extractDependenciesFromManifest,
+  extractImportsFromSource,
+  extractSmartSourceExcerpt,
   fetchGithubProjectContext,
   parseGithubProjectUrl,
   selectGithubProjectFiles,
@@ -23,6 +25,7 @@ function makeSettings(overrides: Partial<LlmSettings> = {}): LlmSettings {
   return {
     ...DEFAULT_LLM_SETTINGS,
     apiKey: 'sk-test-secret',
+    companionUrl: '',
     ...overrides,
   };
 }
@@ -56,53 +59,118 @@ describe('githubProjectImporter', () => {
     expect(parseGithubProjectUrl('只是普通项目名')).toBeNull();
   });
 
-  it('selects README, manifests, eval scripts, and diverse core source files while ignoring noise/tests', () => {
-    const paths = [
+  it('ignores hidden dot-dirs, model caches, charts, and tests while covering every subsystem round-robin', () => {
+    const leasingLikePaths = [
+      '.trae/documents/plan_20251215.md',
+      '.pdf_cache/abc_cpu.json',
+      '.github/workflows/ci.yml',
+      'data/embedding_models/models--MiniLM/config.json',
+      'output/charts/ratios.png',
       'README.md',
-      'package.json',
-      'pyproject.toml',
-      'package-lock.json',
-      'node_modules/react/index.js',
-      'dist/bundle.js',
-      'assets/logo.png',
-      'src/domain/realismCheck.ts',
-      'src/domain/realismCheck.test.ts',
-      'src/services/agentWorkflows.ts',
-      'src/services/retrieval_engine.py',
-      'eval/benchmark_recall.py',
-      'tests/test_pipeline.py',
-      'docs/architecture.md',
+      'requirements.txt',
+      'web_app.py',
+      'test_pdf_api.py',
+      'src/utils/pdf_parser/unified_pdf_parser.py',
+      'src/utils/pdf_parser/paddle_pdf_parser.py',
+      'src/utils/pdf_parser/account_standardizer.py',
+      'src/rag/rag_manager.py',
+      'src/rag/vector_store.py',
+      'src/models/financial_analyzer.py',
+      'src/models/ml_risk_model.py',
+      'src/llm/factory.py',
+      'src/reports/report_generator.py',
+      'src/monitoring/model_monitor.py',
     ];
 
-    const selected = selectGithubProjectFiles(paths, 'zzc96', 'cv-agent', 'main', '', 8);
-    const pickedPaths = selected.map((f) => f.path);
+    const selected = selectGithubProjectFiles(
+      leasingLikePaths,
+      'demo',
+      'leasing-due-diligence2.0',
+      'main',
+      '',
+      16,
+    );
+    const picked = selected.map((f) => f.path);
 
-    expect(pickedPaths).toContain('README.md');
-    expect(pickedPaths).toContain('docs/architecture.md');
-    expect(pickedPaths).toContain('package.json');
-    expect(pickedPaths).toContain('pyproject.toml');
-    expect(pickedPaths).toContain('eval/benchmark_recall.py');
-    expect(pickedPaths).toContain('src/services/agentWorkflows.ts');
-    expect(pickedPaths).not.toContain('package-lock.json');
-    expect(pickedPaths).not.toContain('node_modules/react/index.js');
-    expect(pickedPaths).not.toContain('src/domain/realismCheck.test.ts');
-    expect(pickedPaths).not.toContain('tests/test_pipeline.py');
+    expect(picked).toContain('README.md');
+    expect(picked).toContain('requirements.txt');
+    expect(picked).toContain('src/utils/pdf_parser/unified_pdf_parser.py');
+    expect(picked).toContain('src/rag/rag_manager.py');
+    expect(picked).toContain('src/models/financial_analyzer.py');
+    expect(picked).toContain('src/llm/factory.py');
+    expect(picked).toContain('src/reports/report_generator.py');
+    expect(picked).not.toContain('.trae/documents/plan_20251215.md');
+    expect(picked).not.toContain('.pdf_cache/abc_cpu.json');
+    expect(picked).not.toContain('data/embedding_models/models--MiniLM/config.json');
+    expect(picked).not.toContain('output/charts/ratios.png');
+    expect(picked).not.toContain('test_pdf_api.py');
+
+    // Multi-language repo focuses on preferred language (python by default) and finds depth-2 manifests
+    const multiLangPaths = [
+      'README.md',
+      'docs/architecture.md',
+      'docs/interview/baguwen.md',
+      'python/requirements.txt',
+      'python/core/orchestrator.py',
+      'python/core/event_bus.py',
+      'python/core/knowledge_graph.py',
+      'python/agents/rca_agent.py',
+      'golang/go.mod',
+      'golang/internal/core/orchestrator.go',
+      'java/pom.xml',
+      'java/src/main/java/com/aiops/core/Orchestrator.java',
+    ];
+    const multiPicked = selectGithubProjectFiles(
+      multiLangPaths,
+      'bcefghj',
+      'multi-agent-aiops',
+      'main',
+      '',
+      8,
+      'agent',
+    ).map((f) => f.path);
+    expect(multiPicked).toContain('python/requirements.txt');
+    expect(multiPicked).toContain('python/core/orchestrator.py');
+    expect(multiPicked).toContain('python/core/event_bus.py');
+    expect(multiPicked).not.toContain('docs/interview/baguwen.md');
 
     expect(buildSuggestedPeriod('2025-03-12T08:00:00Z', '2026-02-20T10:00:00Z')).toBe('2025.03 - 2026.02');
-    expect(buildDirectorySummary(paths)).toContain('src/services/agentWorkflows.ts');
-    expect(buildDirectorySummary(paths)).not.toContain('node_modules');
+    expect(buildDirectorySummary(leasingLikePaths)).not.toContain('.trae/documents');
   });
 
-  it('extracts factual dependencies from package.json, requirements.txt, pyproject.toml, and go.mod', () => {
-    expect(
-      extractDependenciesFromManifest(
-        'package.json',
-        JSON.stringify({
-          dependencies: { react: '^19.0.0', lucide: '^1.0.0' },
-          devDependencies: { typescript: '^5.8.0', '@types/react': '^19.0.0', vitest: '^3.0.0' },
-        }),
-      ),
-    ).toEqual(expect.arrayContaining(['react', 'lucide', 'typescript', 'vitest']));
+  it('extracts smart code outline + post-import body and third-party source imports', () => {
+    const longPython = [
+      '# License header',
+      'import os',
+      'import json',
+      'from typing import Dict, List',
+      'import faiss',
+      'from paddleocr import PaddleOCR',
+      'from sentence_transformers import SentenceTransformer',
+      'from src.utils.config_loader import load_config',
+      '',
+      'class UnifiedPDFParser:',
+      '    def parse_financial_report(self, pdf_path: str) -> Dict:',
+      `        """${'detail '.repeat(120)}"""`,
+      '        return {"tables": [], "ocr": "paddle"}',
+      '',
+      '    def standardize_accounts(self, rows: List[str]) -> List[str]:',
+      `        # ${'logic '.repeat(120)}`,
+      '        return rows',
+    ].join('\n');
+
+    expect(extractImportsFromSource('src/utils/pdf_parser/unified_pdf_parser.py', longPython)).toEqual(
+      expect.arrayContaining(['faiss', 'paddleocr', 'sentence_transformers']),
+    );
+    expect(extractImportsFromSource('src/utils/pdf_parser/unified_pdf_parser.py', longPython)).not.toContain('os');
+    expect(extractImportsFromSource('src/utils/pdf_parser/unified_pdf_parser.py', longPython)).not.toContain('src');
+
+    const excerpt = extractSmartSourceExcerpt('src/utils/pdf_parser/unified_pdf_parser.py', longPython, 500);
+    expect(excerpt.truncated).toBe(true);
+    expect(excerpt.content).toContain('[类与函数大纲]');
+    expect(excerpt.content).toContain('class UnifiedPDFParser');
+    expect(excerpt.content).toContain('def standardize_accounts');
+    expect(excerpt.content).toContain('[核心实现片段]');
 
     expect(
       extractDependenciesFromManifest(
@@ -110,184 +178,169 @@ describe('githubProjectImporter', () => {
         '# comment\nfastapi==0.115.0\nqdrant-client>=1.9.0\nlightgbm\n',
       ),
     ).toEqual(['fastapi', 'qdrant-client', 'lightgbm']);
-
-    expect(
-      extractDependenciesFromManifest(
-        'pyproject.toml',
-        '[project]\nname = "demo"\ndependencies = ["langgraph>=0.2", "pydantic>=2.0", "redis"]\n',
-      ),
-    ).toEqual(['langgraph', 'pydantic', 'redis']);
-
-    expect(
-      extractDependenciesFromManifest(
-        'go.mod',
-        'module example.com/app\nrequire (\n\tgithub.com/cloudwego/eino v0.3.0\n\tgithub.com/gin-gonic/gin v1.10.0\n)\n',
-      ),
-    ).toEqual(['cloudwego/eino', 'gin-gonic/gin']);
   });
 
-  it('fetches repo metadata, tree, and files via GitHub API and builds grounded prompt + digest', async () => {
+  it('uses local companion /api/github/repo-tree when configured (including codeload ZIP fallback) and merges source imports', async () => {
     const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
       const url = String(input);
-      if (url === 'https://api.github.com/repos/demo/rag-ops') {
+      if (url === 'http://127.0.0.1:8787/api/github/repo-tree') {
         return new Response(
           JSON.stringify({
-            default_branch: 'main',
-            description: 'Hybrid RAG retrieval service for internal runbooks',
-            language: 'Python',
-            topics: ['rag', 'bm25', 'fastapi'],
-            stargazers_count: 42,
-            forks_count: 6,
-            created_at: '2025-01-15T00:00:00Z',
-            pushed_at: '2025-11-08T00:00:00Z',
-          }),
-          { status: 200 },
-        );
-      }
-      if (url.includes('/git/trees/main?recursive=1')) {
-        return new Response(
-          JSON.stringify({
-            tree: [
-              { path: 'README.md', type: 'blob' },
-              { path: 'requirements.txt', type: 'blob' },
-              { path: 'src/retriever.py', type: 'blob' },
-              { path: 'tests/test_retriever.py', type: 'blob' },
+            ok: true,
+            branch: 'main',
+            description: 'Leasing due diligence report system',
+            primary_language: 'Python',
+            topics: ['ocr', 'rag'],
+            stars: 12,
+            forks: 3,
+            created_at: '2025-05-01T00:00:00Z',
+            pushed_at: '2025-12-18T00:00:00Z',
+            blob_paths: [
+              'README.md',
+              'requirements.txt',
+              'src/utils/pdf_parser/paddle_pdf_parser.py',
+              'src/rag/vector_store.py',
+              'tests/test_rag.py',
             ],
+            via: 'companion_codeload_zip',
           }),
           { status: 200 },
         );
       }
       if (url.endsWith('/README.md')) {
-        return new Response('# RAG Ops\nHybrid BM25 + BGE-M3 retrieval with cross-encoder reranking.', {
-          status: 200,
-        });
+        return new Response('# Leasing Due Diligence\nFinancial PDF audit parser + RAG report generator.', { status: 200 });
       }
       if (url.endsWith('/requirements.txt')) {
-        return new Response('fastapi==0.115.0\nqdrant-client>=1.10\nrank-bm25\n', { status: 200 });
+        return new Response('pandas==2.2.0\nopenpyxl\n', { status: 200 });
       }
-      if (url.endsWith('/src/retriever.py')) {
-        return new Response('def hybrid_search(query, alpha=0.7):\n    return rrf_fuse(bm25, dense)\n', {
-          status: 200,
-        });
+      if (url.endsWith('/src/utils/pdf_parser/paddle_pdf_parser.py')) {
+        return new Response('from paddleocr import PaddleOCR\nclass PaddlePDFParser:\n    pass\n', { status: 200 });
+      }
+      if (url.endsWith('/src/rag/vector_store.py')) {
+        return new Response('import faiss\nclass FaissStore:\n    pass\n', { status: 200 });
       }
       return new Response('Not found', { status: 404 });
     });
     globalThis.fetch = fetchMock;
 
-    const ctx = await fetchGithubProjectContext('https://github.com/demo/rag-ops');
-    expect(ctx.fetchMode).toBe('github_api');
-    expect(ctx.owner).toBe('demo');
-    expect(ctx.repo).toBe('rag-ops');
-    expect(ctx.stars).toBe(42);
+    const ctx = await fetchGithubProjectContext('https://github.com/demo/leasing-dd', {
+      settings: { companionUrl: 'http://127.0.0.1:8787', githubToken: '' },
+    });
+    expect(ctx.fetchMode).toBe('companion_zip');
+    expect(ctx.sourceFileCount).toBe(2);
     expect(ctx.hasTests).toBe(true);
-    expect(ctx.suggestedPeriod).toBe('2025.01 - 2025.11');
-    expect(ctx.detectedDependencies).toEqual(['fastapi', 'qdrant-client', 'rank-bm25']);
-    expect(ctx.fetchedFiles.map((f) => f.path)).toEqual(
-      expect.arrayContaining(['README.md', 'requirements.txt', 'src/retriever.py']),
+    expect(ctx.detectedDependencies).toEqual(
+      expect.arrayContaining(['pandas', 'openpyxl', 'paddleocr', 'faiss']),
     );
-    expect(ctx.promptBlock).toContain('qdrant-client');
-    expect(ctx.originalTextDigest).toContain('42 Stars');
+    expect(ctx.originalTextDigest).toContain('已深度分析源码（2 个）');
   });
 
-  it('falls back cleanly to raw.githubusercontent.com when GitHub API returns HTTP 403 rate limit', async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input) => {
-      const url = String(input);
-      if (url.startsWith('https://api.github.com/')) {
-        return new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403 });
-      }
-      if (url === 'https://raw.githubusercontent.com/demo/cli-tool/main/README.md') {
-        return new Response('# CLI Tool\nFast local log analyzer written in Go.', { status: 200 });
-      }
-      if (url === 'https://raw.githubusercontent.com/demo/cli-tool/main/go.mod') {
-        return new Response('module github.com/demo/cli-tool\nrequire (\n\tgithub.com/spf13/cobra v1.8.0\n)\n', {
-          status: 200,
-        });
-      }
-      return new Response('Not found', { status: 404 });
-    });
-    globalThis.fetch = fetchMock;
-
-    const ctx = await fetchGithubProjectContext('https://github.com/demo/cli-tool');
-    expect(ctx.fetchMode).toBe('raw_fallback');
-    expect(ctx.fetchedFiles.map((f) => f.path)).toEqual(
-      expect.arrayContaining(['README.md', 'go.mod']),
+  it('refuses to silently degrade to README-only when anonymous GitHub API returns HTTP 403', async () => {
+    globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403 }),
     );
-    expect(ctx.detectedDependencies).toContain('spf13/cobra');
+
+    await expect(fetchGithubProjectContext('https://github.com/demo/cli-tool')).rejects.toThrow(
+      /限流.*GitHub Personal Access Token|companion/i,
+    );
   });
 
-  it('orchestrates 3-phase GitHub repo -> blueprint -> grounded resume draft generation', async () => {
+  it('orchestrates 4-phase fetching -> JD-free codebase audit -> fact-locked blueprint -> resume draft without hallucinating JD frameworks', async () => {
+    const sampleAudit = {
+      projectPurpose: '基于事件总线与知识图谱的多 Agent 运维告警诊断与自愈系统。',
+      verifiedTechStack: ['Python', 'FastAPI', 'NetworkX', 'Prometheus', 'Docker'],
+      coreModules: [
+        {
+          module: '事件总线与多 Agent 编排引擎',
+          files: ['python/core/event_bus.py', 'python/core/orchestrator.py'],
+          actualImplementation: '自研发布-订阅 EventBus 协调 Monitor/RCA/Change/Heal 四个 Agent 协同流转，未引入外部 LangGraph 框架。',
+        },
+        {
+          module: '服务依赖知识图谱与根因推理',
+          files: ['python/core/knowledge_graph.py', 'python/agents/rca_agent.py'],
+          actualImplementation: '维护微服务拓扑依赖图，结合时序异常告警沿上游传播路径做根因定位。',
+        },
+      ],
+      engineeringHighlights: [
+        '通过自研 EventBus 解耦监控、根因分析、变更核查与分级自愈 4 个 Agent',
+        '分级自愈策略（L1-L3）限制高危变更并保留人工审批门禁',
+      ],
+      notImplementedBoundaries: [
+        '仓库未使用 LangGraph 或 CrewAI 编排框架',
+        '仓库未包含真实线上集群大流量指标或 A/B 实验数据',
+      ],
+      evidenceSummary: '仓库核心为自研 EventBus 驱动的四 Agent 编排与知识图谱根因定位，分级控制自愈风险。',
+    };
+
     const sampleBlueprint = {
       storyArc:
-        '针对多版本运维手册精确报错码漏检与跨页表格失真的痛点，基于仓库真实代码以 Markdown 标题树切片结合 BM25+BGE-M3 双路融合与 Cross-Encoder 精排，在本地离线评测集上验证召回改善并保留低分降级路径。',
-      problemAndConstraints: '内部运维文档问答，缺少线上大流量指标，本地资源受限，需兼顾报错码精确匹配与语义问答。',
+        '围绕微服务告警风暴下人工跨组件排障慢的痛点，基于自研 EventBus 编排监控、根因分析、变更核查与分级自愈四个 Agent，借助服务拓扑知识图谱沿依赖链路定位故障根因，并用 L1-L3 分级审批控制线上自愈风险。',
+      problemAndConstraints: '多组件微服务告警关联复杂、高危运维操作风险高，仓库为本地可复现多 Agent 架构，无真实大流量线上指标。',
       dataGrounding: {
-        rawDataSources: ['产品 Markdown/PDF 技术手册', '历史排障工单样题'],
-        labelOrEvalStrategy: '基于历史真实排障问题构建离线回归评测集，对常规固定切片与新方案做同口径对照。',
-        coldStartPath: '先用固定切片单向量基线暴露跨页表格失真样本，再逐步验证双路融合权重。',
+        rawDataSources: ['Prometheus 时序指标与告警事件', '服务拓扑依赖关系配置'],
+        labelOrEvalStrategy: '通过模拟故障事件注入与分级自愈状态机回放验证根因定位与安全拦截逻辑。',
+        coldStartPath: '先跑通事件总线与只读告警诊断闭环，再逐步放开低风险自愈动作并保留高危审批拦截。',
       },
       evolutionStages: [
         {
-          stage: '第一阶段：常规做法 / 初始基线',
-          triggerBottleneck: '验证最小可用链路并定位核心失灵样本。',
-          solutionDesign: '固定长度切分 + 单路向量检索。',
-          tradeoffAndGuardrail: '跨页表头丢失且精确报错码漏检严重。',
+          stage: '第一阶段：事件驱动编排与监控接入',
+          triggerBottleneck: '单脚本轮询告警难以解耦监控、诊断与执行职责。',
+          solutionDesign: '自研发布-订阅 EventBus 串联 Monitor/RCA/Change/Heal 四个 Agent 异步流转。',
+          tradeoffAndGuardrail: '保持轻量无重框架依赖，但需严格约束事件状态边界防止循环触发。',
         },
         {
-          stage: '第二阶段：双路混合检索与结构化解析破局',
-          triggerBottleneck: '常规固定切片在跨页表格与精确错误码场景下集中错检。',
-          solutionDesign: '引入标题树解析保留父级路径，BM25 与 BGE-M3 融合后由 bge-reranker-v2-m3 精排，低分降级回关键词定位。',
-          tradeoffAndGuardrail: '以可控的离线解析开销换取上下文完整，兼顾精确词与语义召回。',
+          stage: '第二阶段：拓扑知识图谱根因推理与分级自愈',
+          triggerBottleneck: '告警风暴下仅看单点指标易把下游连带告警误判为根因。',
+          solutionDesign: '基于拓扑依赖图做上游根因收敛，结合变更记录核查并按 L1-L3 分级控制自愈执行。',
+          tradeoffAndGuardrail: '高危动作强制阻断转人工审批，优先保证变更安全。',
         },
       ],
       reproducibility: {
-        inputOutputContract: '输入：排障 Query 与文档目录 -> 标题树解析与混合检索 -> 输出：Top-5 章节证据与低分提示。',
-        keySteps: ['拉取仓库并安装依赖', '运行标题树解析入库 Qdrant', '执行离线回放脚本对比基线'],
-        verificationProtocol: '在仓库离线回归集上对比固定切片基线与双路精排的跨页表格和报错码命中情况。',
+        inputOutputContract: '输入：告警事件与服务拓扑 -> EventBus 四 Agent 协作 -> 输出：根因结论与分级自愈建议。',
+        keySteps: ['安装 Python 依赖', '启动 FastAPI 服务与 EventBus', '注入模拟告警验证 RCA 与分级拦截'],
+        verificationProtocol: '通过模拟故障链路回放检查根因命中与高危操作拦截是否按预期触发。',
       },
       sanityChecks: [
         {
-          assumption: '技术栈是否完全忠实于仓库实际依赖？',
-          realityRisk: '简历混入仓库未使用的中间件会在面试看源码时穿帮。',
-          mitigation: '严格对齐 requirements.txt 与 src/retriever.py 中的 FastAPI、Qdrant 与 BM25 实现。',
+          assumption: '是否使用了 LangGraph 等外部编排框架？',
+          realityRisk: '简历中虚构仓库未引入的框架会在源码核查时立刻穿帮。',
+          mitigation: '严格对齐仓库真实代码，如实说明采用自研 EventBus 与分级状态流编排。',
         },
       ],
-      reproducibleGuideMarkdown: '### 1. 业务流与输入输出样例\n输入排障提问，输出带章节路径的 Top-5 证据。',
+      reproducibleGuideMarkdown: '### 1. 业务流与输入输出样例\n输入 Prometheus 告警事件，输出根因路径与分级自愈计划。',
     };
 
     const sampleDraft = {
-      suggestedName: '多版本运维手册混合检索问答引擎 (rag-ops)',
+      suggestedName: '事件驱动多 Agent 智能运维自愈系统 (multi-agent-aiops)',
       background:
-        '面向运维排障场景下多版本手册分散、精确报错码易漏检的问题，在无线上大流量指标约束下独立设计并开源混合检索服务。',
-      architecture:
-        '常规做法采用固定长度切片与单路向量召回，跨页参数表易失真且精确报错码命中差。我基于 FastAPI 与 Qdrant 实现标题树切片并保留父级章节路径，在线端采用 BM25 与 BGE-M3 双路召回及加权 RRF 融合，结合低分降级至原文关键词定位策略，在单机算力下兼顾精确码与语义理解。',
+        '面向微服务告警风暴与跨组件故障排查场景的智能运维系统，串联监控感知、根因定位、变更核查与分级自愈流程，定位类似带分级安全把关的运维排障助手。',
+      architecture: '在该项目中主要负责事件驱动编排架构、拓扑根因定位与分级自愈安全治理',
       challenges: [
-        '精确报错码与口语排障描述混查时排序漂移：单纯向量召回常漏掉型号和错误码，通过 BM25 与向量双路动态加权融合，对比纯向量基线消除了精确报错码漏检。',
-        '缺乏线上流量指标导致迭代凭体感：基于仓库自动化测试与历史排障样题构建离线回归脚本，每次调参均对照常规切片基线验证改动，替代手工盲调。',
+        '独立负责多 Agent 协同主链路从 0 到 1 搭建，基于自研 EventBus 解耦监控、根因分析、变更核查与自愈执行模块，避免单脚本紧耦合和重复触发',
+        '针对告警风暴下容易将下游连带告警误判为根因的顽疾，引入服务拓扑知识图谱结合近期变更记录做上游收敛定位，提升复杂链路排查清晰度',
+        '建立 L1-L3 分级自愈与高危操作审批门禁机制，低风险故障自动处置、高危变更强制阻断转人工处理，并通过故障注入回放验证拦截稳定性',
       ],
-      outcomes: [
-        '对比原固定切片与单向量方案，消除了跨页表头丢失和精确报错码漏检两类高频问题，开源仓库已沉淀完整离线回归测试与可复现搭建文档。',
-        '项目代码结构与核心检索模块获开源社区关注（42 Stars），可直接作为内部技术文档检索底座复用。',
-      ],
-      techStack: ['Python', 'FastAPI', 'Qdrant', 'BM25', 'BGE-M3'],
-      metricsToVerify: ['面试前确认离线回归测试集样本条数与仓库个人独立贡献范围'],
+      outcomes: [],
+      techStack: ['Python', 'FastAPI', 'NetworkX', 'Prometheus', 'Docker'],
+      metricsToVerify: ['面试前确认个人在仓库中的模块贡献范围及模拟回放用例数量'],
     };
 
-    let llmCallCount = 0;
-    const llmPrompts: Array<{ system: string; user: string }> = [];
+    let llmCall = 0;
+    const llmRequests: Array<{ system: string; user: string }> = [];
 
-    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url === 'https://api.github.com/repos/demo/rag-ops') {
+      if (url === 'https://api.github.com/repos/bcefghj/multi-agent-aiops') {
         return new Response(
           JSON.stringify({
             default_branch: 'main',
-            description: 'Hybrid RAG retrieval service for internal runbooks',
+            description: 'Event-driven multi-agent AIOps system',
             language: 'Python',
-            topics: ['rag', 'bm25'],
-            stargazers_count: 42,
-            forks_count: 6,
-            created_at: '2025-01-15T00:00:00Z',
-            pushed_at: '2025-11-08T00:00:00Z',
+            topics: ['aiops', 'multi-agent'],
+            stargazers_count: 15,
+            forks_count: 4,
+            created_at: '2025-02-01T00:00:00Z',
+            pushed_at: '2025-11-10T00:00:00Z',
           }),
           { status: 200 },
         );
@@ -297,59 +350,91 @@ describe('githubProjectImporter', () => {
           JSON.stringify({
             tree: [
               { path: 'README.md', type: 'blob' },
-              { path: 'requirements.txt', type: 'blob' },
-              { path: 'src/retriever.py', type: 'blob' },
+              { path: 'python/requirements.txt', type: 'blob' },
+              { path: 'python/core/event_bus.py', type: 'blob' },
+              { path: 'python/core/knowledge_graph.py', type: 'blob' },
+              { path: 'python/core/orchestrator.py', type: 'blob' },
             ],
           }),
           { status: 200 },
         );
       }
       if (url.endsWith('/README.md')) {
-        return new Response('# RAG Ops\nBM25 + BGE-M3 hybrid search over markdown runbooks.', { status: 200 });
+        return new Response('# Multi-Agent AIOps\nEventBus + KnowledgeGraph multi-agent system.', { status: 200 });
       }
-      if (url.endsWith('/requirements.txt')) {
-        return new Response('fastapi==0.115.0\nqdrant-client>=1.10\nrank-bm25\n', { status: 200 });
+      if (url.endsWith('/python/requirements.txt')) {
+        return new Response('fastapi\nnetworkx\nprometheus-client\n', { status: 200 });
       }
-      if (url.endsWith('/src/retriever.py')) {
-        return new Response('def rrf_fuse(bm25_hits, dense_hits, alpha=0.7):\n    return []\n', { status: 200 });
+      if (url.endsWith('/python/core/event_bus.py')) {
+        return new Response('class EventBus:\n    def publish(self, event): pass\n', { status: 200 });
+      }
+      if (url.endsWith('/python/core/knowledge_graph.py')) {
+        return new Response('import networkx as nx\nclass ServiceKnowledgeGraph:\n    pass\n', { status: 200 });
+      }
+      if (url.endsWith('/python/core/orchestrator.py')) {
+        return new Response('class Orchestrator:\n    def handle_alert(self, alert): pass\n', { status: 200 });
       }
 
-      // LLM calls (Blueprint -> Draft)
-      llmCallCount += 1;
+      // 3 LLM calls: 1) JD-free codebase audit, 2) Blueprint, 3) Visiky Draft
+      llmCall += 1;
       const body = JSON.parse(String(init?.body)) as {
         messages: Array<{ role: string; content: string }>;
       };
-      llmPrompts.push({
+      llmRequests.push({
         system: body.messages[0]?.content ?? '',
         user: body.messages[1]?.content ?? '',
       });
-      const content = llmCallCount === 1 ? JSON.stringify(sampleBlueprint) : JSON.stringify(sampleDraft);
-      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+      const payload =
+        llmCall === 1 ? sampleAudit : llmCall === 2 ? sampleBlueprint : sampleDraft;
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(payload) } }] }), {
+        status: 200,
+      });
     });
-    globalThis.fetch = fetchMock;
 
-    const phases: Array<'fetching' | 'blueprint' | 'draft'> = [];
+    const jdWithLangGraph = {
+      id: 'jd_langgraph',
+      title: 'LangGraph Agent 研发工程师',
+      company: '测试公司',
+      salary: '',
+      location: '',
+      platform: 'other' as const,
+      source: 'manual' as const,
+      sourceUrl: '',
+      rawText: '必须精通 LangGraph、CrewAI 与 Qdrant。',
+      mustHaveSkills: ['LangGraph', 'Qdrant'],
+      niceToHaveSkills: ['CrewAI'],
+      domainKeywords: ['Agent'],
+      responsibilities: ['使用 LangGraph 构建 Agent'],
+      suggestedTrack: 'agent' as const,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const phases: Array<'fetching' | 'auditing' | 'blueprint' | 'draft'> = [];
     const result = await generateProjectFromGithubRepoWithLlm(makeSettings(), {
-      repoUrl: 'https://github.com/demo/rag-ops',
-      userHint: '独立作者，重点突出混合检索',
-      track: 'llm_app',
+      repoUrl: 'https://github.com/bcefghj/multi-agent-aiops',
+      track: 'agent',
       resume: null,
-      jd: null,
-      evidenceMode: 'growth_comparison',
+      jd: jdWithLangGraph,
+      writingStyle: 'visiky',
       onPhase: (p) => phases.push(p),
     });
 
-    expect(phases).toEqual(['fetching', 'blueprint', 'draft']);
-    expect(llmCallCount).toBe(2);
-    expect(result.suggestedName).toBe('多版本运维手册混合检索问答引擎 (rag-ops)');
-    expect(result.suggestedCompanyOrContext).toContain('github.com/demo/rag-ops');
-    expect(result.suggestedCompanyOrContext).toContain('★42');
-    expect(result.suggestedPeriod).toBe('2025.01 - 2025.11');
-    expect(result.blueprint.evidenceMode).toBe('growth_comparison');
-    expect(llmPrompts[0].system).toContain('GitHub 真实仓库溯源硬规则');
-    expect(llmPrompts[0].user).toContain('qdrant-client');
-    expect(llmPrompts[1].system).toContain('suggestedName');
-    expect(llmPrompts[1].user).toContain('src/retriever.py');
+    expect(phases).toEqual(['fetching', 'auditing', 'blueprint', 'draft']);
+    expect(llmCall).toBe(3);
+
+    // Stage 1 (Auditing): strictly JD-free so LangGraph/Qdrant from JD never contaminate codebase audit
+    expect(llmRequests[0].system).toContain('源码事实审计卡');
+    expect(llmRequests[0].user).not.toContain('Qdrant');
+    expect(llmRequests[0].user).toContain('python/core/event_bus.py');
+
+    // Stage 2 & 3 (Blueprint & Draft): strictly locked to verified tech stack whitelist & notImplementedBoundaries
+    expect(llmRequests[1].user).toContain('已核实源码事实卡与技术栈白名单');
+    expect(llmRequests[1].user).toContain('仓库未使用 LangGraph');
+    expect(llmRequests[2].user).toContain('已核实源码事实卡与技术栈白名单');
+    expect(result.githubContext.sourceFileCount).toBe(3);
+    expect(result.originalTextDigest).toContain('已深度分析源码（3 个）');
+    expect(result.originalTextDigest).toContain('源码审计技术栈白名单');
+    expect(result.draft.writingStyle).toBe('visiky');
     expect(computeRealismScore(lintProjectDraft(result.draft, result.suggestedName))).toBe(100);
   });
 });

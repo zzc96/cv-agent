@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import io
+import os
 import re
+import subprocess
+import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from bs4 import BeautifulSoup
 import httpx
@@ -27,6 +31,8 @@ from schemas import (
     DocsDiscoverResponse,
     DocsFetchResponse,
     FetchUrlRequest,
+    GithubRepoTreeRequest,
+    GithubRepoTreeResponse,
     HealthResponse,
     JdExtractResponse,
     LlmModelsProxyRequest,
@@ -486,6 +492,123 @@ async def fetch_official_docs_batch(request: DocsBatchFetchRequest) -> DocsBatch
         content=combined,
         truncated=truncated,
         error=None,
+    )
+
+
+def _resolve_local_github_token(explicit_token: str) -> str:
+    cleaned = explicit_token.strip()
+    if cleaned:
+        return cleaned
+    for env_key in ("GITHUB_TOKEN", "GH_TOKEN"):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            return val
+    try:
+        proc = subprocess.run(
+            ["gh", "auth", "token"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+@app.post("/api/github/repo-tree", response_model=GithubRepoTreeResponse)
+async def fetch_github_repo_tree(request: GithubRepoTreeRequest) -> GithubRepoTreeResponse:
+    owner = request.owner.strip()
+    repo = request.repo.strip()
+    requested_branch = request.branch.strip()
+    if not re.match(r"^[A-Za-z0-9_.-]+$", owner) or not re.match(r"^[A-Za-z0-9_.-]+$", repo):
+        raise HTTPException(status_code=400, detail="Invalid GitHub owner or repo name.")
+
+    token = _resolve_local_github_token(request.token)
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "cv-agent-companion",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    status = 0
+    async with httpx.AsyncClient(follow_redirects=True, timeout=22.0) as client:
+        try:
+            meta_resp = await client.get(f"https://api.github.com/repos/{owner}/{repo}", headers=headers)
+            status = meta_resp.status_code
+            if status == 200:
+                meta = meta_resp.json()
+                branch = requested_branch or str(meta.get("default_branch") or "main")
+                tree_resp = await client.get(
+                    f"https://api.github.com/repos/{owner}/{repo}/git/trees/{quote(branch, safe='')}?recursive=1",
+                    headers=headers,
+                )
+                if tree_resp.status_code == 200:
+                    tree_data = tree_resp.json()
+                    paths = [
+                        str(entry.get("path"))
+                        for entry in (tree_data.get("tree") or [])
+                        if isinstance(entry, dict) and entry.get("type") == "blob" and entry.get("path")
+                    ]
+                    return GithubRepoTreeResponse(
+                        ok=True,
+                        branch=branch,
+                        description=str(meta.get("description") or "").strip(),
+                        primary_language=str(meta.get("language") or "").strip(),
+                        topics=meta.get("topics") if isinstance(meta.get("topics"), list) else [],
+                        stars=int(meta.get("stargazers_count") or 0),
+                        forks=int(meta.get("forks_count") or 0),
+                        created_at=str(meta.get("created_at") or ""),
+                        pushed_at=str(meta.get("pushed_at") or ""),
+                        homepage=str(meta.get("homepage") or "").strip(),
+                        blob_paths=paths,
+                        via="companion_api_auth" if token else "companion_api",
+                    )
+        except httpx.RequestError:
+            pass
+
+        if status == 404:
+            return GithubRepoTreeResponse(
+                ok=False,
+                error="未找到该 GitHub 仓库（HTTP 404），请确认地址正确且仓库为公开可见（或配置可访问私有仓库的 GitHub Token）。",
+            )
+
+        # Fallback to codeload ZIP archive (zero GitHub API rate limit)
+        candidates: list[str] = []
+        for b in (requested_branch, "main", "master"):
+            if b and b not in candidates:
+                candidates.append(b)
+        for branch in candidates:
+            zip_url = f"https://codeload.github.com/{quote(owner)}/{quote(repo)}/zip/refs/heads/{quote(branch, safe='/')}"
+            try:
+                zip_resp = await client.get(zip_url, headers={"User-Agent": "cv-agent-companion"})
+                if zip_resp.status_code != 200:
+                    continue
+                with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+                    paths = []
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        parts = info.filename.split("/", 1)
+                        if len(parts) == 2 and parts[1]:
+                            paths.append(parts[1])
+                    if paths:
+                        return GithubRepoTreeResponse(
+                            ok=True,
+                            branch=branch,
+                            blob_paths=paths,
+                            via="companion_codeload_zip",
+                        )
+            except Exception:
+                continue
+
+    return GithubRepoTreeResponse(
+        ok=False,
+        error=f"无法读取该 GitHub 仓库目录树（HTTP {status}），请检查网络连接或配置 GitHub Token。",
     )
 
 

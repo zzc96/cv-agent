@@ -21,6 +21,7 @@ export interface LlmSettings {
   companionUrl: string;
   useCompanionProxy: boolean;
   magpieWebUrl: string;
+  githubToken?: string;
 }
 
 export interface ResumeProfile {

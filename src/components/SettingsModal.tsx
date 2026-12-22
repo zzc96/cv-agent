@@ -59,6 +59,7 @@ export function SettingsModal({
   onNotify,
 }: SettingsModalProps) {
   const [showKey, setShowKey] = useState(false);
+  const [showGithubToken, setShowGithubToken] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -515,6 +516,36 @@ export function SettingsModal({
                 </span>
               </label>
             </div>
+            <div className="border-t border-[#e5e5e0] pt-3">
+              <label
+                htmlFor="github-token"
+                className="mb-1 flex items-center justify-between text-xs font-medium text-[#171717]"
+              >
+                <span>GitHub Personal Access Token（可选 · 深度源码分析免限流）</span>
+                <span className="font-normal text-[#57534e]">仅存本地 · 导出 JSON 自动剥离</span>
+              </label>
+              <div className="relative">
+                <input
+                  id="github-token"
+                  type={showGithubToken ? 'text' : 'password'}
+                  value={settings.githubToken ?? ''}
+                  onChange={(e) => onUpdateSettings({ githubToken: e.target.value })}
+                  placeholder="ghp_... 或 github_pat_...（留空则优先复用本地代理 / gh CLI）"
+                  className="w-full rounded-md border border-[#e5e5e0] bg-white py-1.5 pr-9 pl-2.5 font-mono text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGithubToken((prev) => !prev)}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-[#57534e] hover:text-[#171717]"
+                  aria-label={showGithubToken ? '隐藏 GitHub Token' : '显示 GitHub Token'}
+                >
+                  {showGithubToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-[#57534e]">
+                可将 GitHub API 配额从匿名 60 次/小时提升至 5000 次/小时，并支持读取私有仓库完整源码；若本机已启动最新版代理（<code className="rounded bg-white px-1 font-mono text-[10px]">companion/proxy_zero_deps.py</code>），公开仓库无需填写也可免限流扫描完整代码树。
+              </p>
+            </div>
           </section>
 
           {/* Workspace Backup / Import / Reset */}
@@ -585,7 +616,7 @@ export function SettingsModal({
               </div>
             </div>
             <p className="text-[11px] text-[#57534e]">
-              导出 JSON 默认自动剥离 API Key；重置工作台不会清空你已配置的模型接口与 API Key。
+              导出 JSON 默认自动剥离 API Key 与 GitHub Token；重置工作台不会清空你已配置的模型接口与密钥。
             </p>
           </section>
         </div>

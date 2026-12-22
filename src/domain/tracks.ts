@@ -241,4 +241,5 @@ export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   companionUrl: 'http://127.0.0.1:8787',
   useCompanionProxy: false,
   magpieWebUrl: 'http://127.0.0.1:3430',
+  githubToken: '',
 };

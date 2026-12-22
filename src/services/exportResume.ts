@@ -242,6 +242,7 @@ export function exportWorkspaceJson(
     settings: {
       ...state.settings,
       apiKey: options.includeApiKey ? state.settings.apiKey : '',
+      githubToken: options.includeApiKey ? (state.settings.githubToken ?? '') : '',
     },
   };
   return JSON.stringify(cloned, null, 2);

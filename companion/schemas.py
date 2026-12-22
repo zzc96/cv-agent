@@ -100,3 +100,26 @@ class DocsBatchFetchResponse(BaseModel):
     truncated: bool = False
     error: Optional[str] = None
 
+
+class GithubRepoTreeRequest(BaseModel):
+    owner: str
+    repo: str
+    branch: str = ""
+    token: str = ""
+
+
+class GithubRepoTreeResponse(BaseModel):
+    ok: bool
+    branch: str = "main"
+    description: str = ""
+    primary_language: str = ""
+    topics: list[str] = Field(default_factory=list)
+    stars: int = 0
+    forks: int = 0
+    created_at: str = ""
+    pushed_at: str = ""
+    homepage: str = ""
+    blob_paths: list[str] = Field(default_factory=list)
+    via: str = ""
+    error: Optional[str] = None
+

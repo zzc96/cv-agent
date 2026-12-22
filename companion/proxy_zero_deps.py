@@ -7,13 +7,16 @@ Run with:
 
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 DEFAULT_HOST = os.environ.get("CV_AGENT_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("CV_AGENT_PORT", "8787"))
@@ -195,6 +198,9 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/docs/fetch-batch":
             self._handle_fetch_docs_batch(data)
+            return
+        if path == "/api/github/repo-tree":
+            self._handle_github_repo_tree(data)
             return
         if path == "/api/jd/fetch-url":
             self._handle_fetch_jd(data)
@@ -636,6 +642,172 @@ class CompanionProxyHandler(BaseHTTPRequestHandler):
                 "content": combined,
                 "truncated": truncated,
                 "error": None,
+            },
+        )
+
+    def _resolve_github_token(self, explicit_token):
+        token = str(explicit_token or "").strip()
+        if token:
+            return token
+        for env_name in ("GITHUB_TOKEN", "GH_TOKEN"):
+            val = os.environ.get(env_name, "").strip()
+            if val:
+                return val
+        try:
+            proc = subprocess.run(
+                ["gh", "auth", "token"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip()
+        except Exception:
+            pass
+        return ""
+
+    def _github_api_json(self, url, token, timeout=18):
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "cv-agent-companion",
+        }
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.getcode(), json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = {"message": raw}
+            return exc.code, parsed
+        except Exception as exc:
+            return 0, {"message": str(exc)}
+
+    def _fetch_codeload_tree(self, owner, repo, requested_branch):
+        candidates = []
+        for b in (requested_branch, "main", "master"):
+            if b and b not in candidates:
+                candidates.append(b)
+        for branch in candidates:
+            zip_url = "https://codeload.github.com/%s/%s/zip/refs/heads/%s" % (
+                urllib.parse.quote(owner),
+                urllib.parse.quote(repo),
+                urllib.parse.quote(branch, safe="/"),
+            )
+            req = urllib.request.Request(
+                zip_url,
+                headers={"User-Agent": "cv-agent-companion"},
+                method="GET",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    if resp.getcode() != 200:
+                        continue
+                    data = resp.read()
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    paths = []
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        parts = info.filename.split("/", 1)
+                        if len(parts) == 2 and parts[1]:
+                            paths.append(parts[1])
+                    if paths:
+                        return branch, paths
+            except Exception:
+                continue
+        return requested_branch or "main", []
+
+    def _handle_github_repo_tree(self, data):
+        owner = str(data.get("owner") or "").strip()
+        repo = str(data.get("repo") or "").strip()
+        requested_branch = str(data.get("branch") or "").strip()
+        if not re.match(r"^[A-Za-z0-9_.-]+$", owner) or not re.match(r"^[A-Za-z0-9_.-]+$", repo):
+            self._send_json(400, {"ok": False, "error": "Invalid GitHub owner or repo name."})
+            return
+
+        token = self._resolve_github_token(data.get("token"))
+        repo_url = "https://api.github.com/repos/%s/%s" % (owner, repo)
+        status, meta = self._github_api_json(repo_url, token)
+
+        if status == 200 and isinstance(meta, dict):
+            branch = requested_branch or str(meta.get("default_branch") or "main")
+            tree_url = "https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1" % (
+                owner,
+                repo,
+                urllib.parse.quote(branch, safe=""),
+            )
+            tree_status, tree_data = self._github_api_json(tree_url, token)
+            if tree_status == 200 and isinstance(tree_data, dict):
+                paths = [
+                    str(entry.get("path"))
+                    for entry in (tree_data.get("tree") or [])
+                    if isinstance(entry, dict) and entry.get("type") == "blob" and entry.get("path")
+                ]
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "branch": branch,
+                        "description": str(meta.get("description") or "").strip(),
+                        "primary_language": str(meta.get("language") or "").strip(),
+                        "topics": meta.get("topics") if isinstance(meta.get("topics"), list) else [],
+                        "stars": int(meta.get("stargazers_count") or 0),
+                        "forks": int(meta.get("forks_count") or 0),
+                        "created_at": str(meta.get("created_at") or ""),
+                        "pushed_at": str(meta.get("pushed_at") or ""),
+                        "homepage": str(meta.get("homepage") or "").strip(),
+                        "blob_paths": paths,
+                        "via": "companion_api_auth" if token else "companion_api",
+                        "error": None,
+                    },
+                )
+                return
+
+        if status == 404:
+            self._send_json(
+                200,
+                {
+                    "ok": False,
+                    "error": "未找到该 GitHub 仓库（HTTP 404），请确认地址正确且仓库为公开可见（或配置可访问私有仓库的 GitHub Token）。",
+                },
+            )
+            return
+
+        # Zero-API-rate-limit fallback via codeload.github.com ZIP archive (public repos)
+        zip_branch, zip_paths = self._fetch_codeload_tree(owner, repo, requested_branch)
+        if zip_paths:
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "branch": zip_branch,
+                    "description": "",
+                    "primary_language": "",
+                    "topics": [],
+                    "stars": 0,
+                    "forks": 0,
+                    "created_at": "",
+                    "pushed_at": "",
+                    "homepage": "",
+                    "blob_paths": zip_paths,
+                    "via": "companion_codeload_zip",
+                    "error": None,
+                },
+            )
+            return
+
+        self._send_json(
+            200,
+            {
+                "ok": False,
+                "error": "无法读取该 GitHub 仓库目录树（HTTP %s），请检查网络连接或配置 GitHub Token。" % status,
             },
         )
 

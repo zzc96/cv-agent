@@ -505,11 +505,144 @@ const GROWTH_CONTRAST_EXAMPLE = [
 ].join('\n');
 
 const GITHUB_REPO_GROUNDING_RULES = [
-  '【GitHub 真实仓库溯源硬规则（必须严格遵守）】',
-  '1. 严格以仓库 README、依赖清单、目录树与核心源码摘录为唯一技术事实来源：技术栈 `techStack` 与方案中提到的框架、数据库、中间件和算法机制必须在仓库依赖或源码中真实存在，严禁无中生有塞入仓库未使用的技术热词。',
-  '2. 将源码模块与文件结构“翻译”为资深工程师写简历的自然架构与难点叙事（讲清模块职责、数据流、底层机制与工程权衡，不要在简历正文里罗列源码文件名或函数名）。',
-  '3. 客观对待指标：仅当仓库 README/评测脚本/元数据中给出真实指标、测试规模或 Star 数时才引用；若仓库本身无线上大流量 KPI，严禁编造虚假并发或百分比收益，优先以「常规做法局限 → 本仓库方案亮点 → 实施前后可验证工程对比/测试沉淀」呈现论据，并将个人贡献边界或待补充实测口径写入 `metricsToVerify`。',
+  '【GitHub 真实仓库源码溯源与白名单锁定硬规则（最高优先级，严禁越界）】',
+  '1. 【严格技术栈白名单锁定】方案、蓝图与 `techStack` 中提到的每一个框架、数据库、中间件和算法机制，必须来自「已核实代码事实卡」或仓库真实依赖清单/源码 `import`；哪怕目标 JD 里写了某个热门框架（如 LangGraph、Qdrant、Kafka、vLLM），只要本仓库代码里没用，就绝对禁止写进简历或蓝图！',
+  '2. 【严格尊重未实现边界】凡在「已核实代码事实卡」中标明仓库未实现的能力（如无线上集群指标、无某类编排框架、无分布式调度），严禁凭空补写。',
+  '3. 【源码翻译为工程叙事】把仓库真实的类、模块划分、算法流程与容错降级设计“翻译”成简历级自然中文叙事，不要在正文里堆砌 `.py`/`.go` 文件名或代码变量名。',
+  '4. 【客观对待指标】仅当仓库 README/评测脚本/元数据中给出真实指标、测试规模或 Star 数时才引用；若仓库无线上大流量 KPI，严禁编造虚假并发或百分比收益，并将待确认的个人贡献边界或待补充实测数据写入 `metricsToVerify`。',
 ].join('\n');
+
+export interface GithubCodebaseAudit {
+  projectPurpose: string;
+  verifiedTechStack: string[];
+  coreModules: Array<{
+    module: string;
+    files: string[];
+    actualImplementation: string;
+  }>;
+  engineeringHighlights: string[];
+  notImplementedBoundaries: string[];
+  evidenceSummary: string;
+}
+
+function isRawGithubCodebaseAudit(val: unknown): val is Record<string, unknown> {
+  return (
+    isRecord(val) &&
+    typeof val.projectPurpose === 'string' &&
+    Array.isArray(val.verifiedTechStack) &&
+    Array.isArray(val.coreModules)
+  );
+}
+
+export function formatGithubAuditForPrompt(audit: GithubCodebaseAudit): string {
+  const lines: string[] = [
+    '=== 已核实源码事实卡与技术栈白名单（严格锁定，严禁引入白名单外框架或越界脑补！） ===',
+    `【仓库真实定位】${audit.projectPurpose}`,
+    audit.verifiedTechStack.length > 0
+      ? `【已核实技术栈白名单（仅允许从中或源码实际出现的技术选用）】${audit.verifiedTechStack.join(' / ')}`
+      : '',
+  ];
+
+  if (audit.coreModules.length > 0) {
+    lines.push('【代码真实核心模块与实现机制】');
+    for (const mod of audit.coreModules) {
+      const fileNote = mod.files.length > 0 ? `（源码：${mod.files.join('、')}）` : '';
+      lines.push(`- ${mod.module}${fileNote}：${mod.actualImplementation}`);
+    }
+  }
+
+  if (audit.engineeringHighlights.length > 0) {
+    lines.push(`【源码中真实存在的工程亮点与容错设计】\n- ${audit.engineeringHighlights.join('\n- ')}`);
+  }
+
+  if (audit.notImplementedBoundaries.length > 0) {
+    lines.push(
+      `【仓库明确未实现/不存在的边界（严禁写进蓝图或简历！）】\n- ${audit.notImplementedBoundaries.join('\n- ')}`,
+    );
+  }
+
+  return lines.filter(Boolean).join('\n');
+}
+
+export async function analyzeGithubCodebaseWithLlm(
+  settings: LlmSettings,
+  params: {
+    githubContext: GithubProjectContext;
+    userHint?: string;
+    signal?: AbortSignal;
+  },
+): Promise<GithubCodebaseAudit> {
+  // Intentionally omit target JD & track bias here so the audit is 100% faithful to the actual source code.
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一名极其严谨的代码审计专家兼资深系统架构师。',
+        '你的唯一任务是仔细通读给定 GitHub 仓库的目录树、依赖清单、README 和全部已抓取的核心源码（类/函数大纲与实现片段），输出一份 100% 忠实于真实代码的「源码事实审计卡」。',
+        '严苛事实红线：',
+        '1. 只能记录你在目录树、依赖清单或源码摘录里亲眼看到的模块、算法、框架和容错机制；绝对禁止猜测、拔高或塞入源码里没有出现的流行框架（例如代码是自己写的 EventBus/状态循环，就不能说成 LangGraph；代码是 FAISS/本地向量库，就不能说成 Qdrant）。',
+        '2. `verifiedTechStack` 必须只包含依赖清单或源码 `import` 中真实出现过的具体语言、框架与核心库（6-14 项）。',
+        '3. `coreModules` 按仓库实际子系统拆出 3-6 个核心模块，每个模块写出对应的真实源码路径与代码里具体是怎么实现的（例如多引擎 OCR 降级、会计科目标准化规则、事件总线派发、知识图谱根因推理、多大模型适配工厂等）。',
+        '4. `notImplementedBoundaries` 务必显式写出该仓库代码里【明确没有】的东西（例如：未引入 LangGraph/CrewAI 等外部 Agent 编排框架、无线上真实业务流量/A/B 指标、仅单机运行无分布式集群等），用于防止后续写简历时越界编造。',
+        '请只返回一个严格合法的 JSON 对象：',
+        '{',
+        '  "projectPurpose": "1-2 句基于真实代码的项目核心功能与目标用户定位",',
+        '  "verifiedTechStack": ["真实存在的具体技术组件名1", "组件2"],',
+        '  "coreModules": [',
+        '    {',
+        '      "module": "真实子系统/模块名称",',
+        '      "files": ["对应源码路径1", "路径2"],',
+        '      "actualImplementation": "60-130 字：代码里真实如何实现、核心类/算法逻辑、关键权衡或降级机制"',
+        '    }',
+        '  ],',
+        '  "engineeringHighlights": ["3-5 条源码中真实可考证的工程亮点、容错降级、多引擎适配或评测脚本事实"],',
+        '  "notImplementedBoundaries": ["2-4 条代码中明确不存在的能力/框架/线上数据边界，防止后续脑补"],',
+        '  "evidenceSummary": "120-200 字精炼中文代码事实摘要，概括该仓库真实架构与核心模块供人工快速核对"',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        params.userHint?.trim()
+          ? `用户补充关注重点（仅在源码中确实存在对应模块时重点核查，切勿凭空迎合）：${params.userHint.trim()}`
+          : '',
+        params.githubContext.promptBlock,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(
+    settings,
+    messages,
+    isRawGithubCodebaseAudit,
+    'GitHub 源码事实深度审计',
+    { temperature: 0.1, signal: params.signal },
+  );
+
+  const coreModules = Array.isArray(parsed.coreModules)
+    ? parsed.coreModules
+        .filter(isRecord)
+        .map((item) => ({
+          module: asString(item.module),
+          files: asStringArray(item.files).slice(0, 6),
+          actualImplementation: asString(item.actualImplementation),
+        }))
+        .filter((m) => m.module && m.actualImplementation)
+        .slice(0, 6)
+    : [];
+
+  return {
+    projectPurpose: asString(parsed.projectPurpose),
+    verifiedTechStack: asStringArray(parsed.verifiedTechStack).slice(0, 16),
+    coreModules,
+    engineeringHighlights: asStringArray(parsed.engineeringHighlights).slice(0, 6),
+    notImplementedBoundaries: asStringArray(parsed.notImplementedBoundaries).slice(0, 5),
+    evidenceSummary: asString(parsed.evidenceSummary),
+  };
+}
 
 const VISIKY_PROJECT_STYLE_RULES = [
   '【大厂真人风项目写法（极简两段式：项目描述 + 主要工作，务必严格遵守）】',
@@ -700,6 +833,7 @@ export async function generateProjectBlueprintWithLlm(
     jd: JobDescription | null;
     evidenceMode?: ProjectEvidenceMode;
     githubContext?: GithubProjectContext | null;
+    githubAudit?: GithubCodebaseAudit | null;
     skillContext?: FrameworkSkillContextInput;
     signal?: AbortSignal;
   },
@@ -707,6 +841,7 @@ export async function generateProjectBlueprintWithLlm(
   const evidenceMode: ProjectEvidenceMode = params.evidenceMode ?? 'metrics';
   const isGrowthMode = evidenceMode === 'growth_comparison';
   const githubContext = params.githubContext ?? null;
+  const githubAudit = params.githubAudit ?? null;
   const isNameOnly =
     !githubContext && params.project.source === 'added_by_name' && !params.project.originalText.trim();
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
@@ -728,11 +863,12 @@ export async function generateProjectBlueprintWithLlm(
         ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
         ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
         '',
-        depthGuidance.promptBlock,
-        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+        ...(githubContext
+          ? []
+          : [depthGuidance.promptBlock, ...(skillPromptBlock ? ['', skillPromptBlock] : [])]),
         '',
         githubContext
-          ? '当前场景（GitHub 真实仓库深度解析）：用户提供了一个公开 GitHub 仓库，系统已自动抓取其元数据、目录树、README、依赖清单与核心源码摘录。请你严格基于仓库真实代码与架构设计，反向提炼出一条逻辑闭环、可复现、经得起面试官逐行深挖的项目演进蓝图与 Markdown 复现手册，绝不编造仓库中不存在的技术栈或线上大数字。'
+          ? '当前场景（GitHub 真实仓库源码深度解析）：系统已完整读取该仓库的目录树、依赖清单与核心源码，并先完成了一份无 JD 偏置的「已核实源码事实卡」。请你 100% 严格基于源码事实卡与真实代码模块，梳理出一条经得起面试官逐行看源码追问的项目演进蓝图与复现手册；绝不允许为了迎合目标 JD 往蓝图里塞入仓库没用到的外部框架（如 LangGraph 等）！'
           : isNameOnly
             ? '当前场景：用户仅提供了项目名称与少量线索。你必须主动替候选人把关现实可行性——绝不默认“拥有大规模专家标注/现成高质量训练集/无限算力”，而是从真实世界最苛刻的冷启动约束出发，聚焦 1 条清晰连贯的核心主线（绝不把两套无关系统硬揉进一个项目），设计一份任何人看完都能点头认可、甚至照着就能一步步复现出来的技术演进蓝图与 Markdown 复现手册。'
             : '当前场景：用户提供了原简历项目文本。严格以原文本事实为锚点，不篡改已有真实经历与数字，帮其补全背后的因果演进链、真实数据/标签来源逻辑与可复现技术手册，并把原表述中可能被面试官质疑的前提漏洞在 sanityChecks 里显式排雷。',
@@ -805,7 +941,9 @@ export async function generateProjectBlueprintWithLlm(
       content: [
         formatResumeContext(params.resume),
         '',
-        formatJdContext(params.jd),
+        githubContext
+          ? `（以下目标 JD 仅用于调整真实亮点的表达侧重点，严禁为迎合 JD 编造源码事实卡中未出现的框架、算法或指标！）\n${formatJdContext(params.jd)}`
+          : formatJdContext(params.jd),
         '',
         `目标项目名称：${params.project.name}`,
         params.project.companyOrContext ? `所属公司/场景：${params.project.companyOrContext}` : '',
@@ -815,6 +953,7 @@ export async function generateProjectBlueprintWithLlm(
           ? `用户补充线索与现实约束（务必优先遵循）：${params.project.userHint}`
           : '',
         params.project.audit?.suggestedAngle ? `诊断建议切入点：${params.project.audit.suggestedAngle}` : '',
+        ...(githubAudit ? ['', formatGithubAuditForPrompt(githubAudit), ''] : []),
         githubContext
           ? githubContext.promptBlock
           : params.project.originalText.trim()
@@ -935,6 +1074,7 @@ async function expandProjectWithLlmInternal(
     evidenceMode?: ProjectEvidenceMode;
     writingStyle?: ProjectWritingStyle;
     githubContext?: GithubProjectContext | null;
+    githubAudit?: GithubCodebaseAudit | null;
     skillContext?: FrameworkSkillContextInput;
     blueprint?: ProjectBlueprint | null;
     signal?: AbortSignal;
@@ -945,6 +1085,7 @@ async function expandProjectWithLlmInternal(
     params.writingStyle ?? params.project.optimizedDraft?.writingStyle ?? 'structured';
   const isVisikyStyle = writingStyle === 'visiky';
   const githubContext = params.githubContext ?? null;
+  const githubAudit = params.githubAudit ?? null;
   const isNameOnly =
     !githubContext && params.project.source === 'added_by_name' && !params.project.originalText.trim();
   const activeBlueprint = params.blueprint ?? params.project.blueprint ?? null;
@@ -995,8 +1136,9 @@ async function expandProjectWithLlmInternal(
             ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
             ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
             '',
-            depthGuidance.promptBlock,
-            ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+            ...(githubContext
+              ? []
+              : [depthGuidance.promptBlock, ...(skillPromptBlock ? ['', skillPromptBlock] : [])]),
             '',
             isGrowthMode ? GROWTH_CONTRAST_EXAMPLE : DEPTH_CONTRAST_EXAMPLE,
             '',
@@ -1024,7 +1166,9 @@ async function expandProjectWithLlmInternal(
       content: [
         formatResumeContext(params.resume),
         '',
-        formatJdContext(params.jd),
+        githubContext
+          ? `（以下目标 JD 仅用于调整真实亮点的表达侧重点，严禁为迎合 JD 编造源码事实卡中未出现的框架、算法或指标！）\n${formatJdContext(params.jd)}`
+          : formatJdContext(params.jd),
         '',
         `目标项目名称：${params.project.name}`,
         params.project.companyOrContext ? `所属公司/场景：${params.project.companyOrContext}` : '',
@@ -1032,8 +1176,11 @@ async function expandProjectWithLlmInternal(
         params.project.period ? `时间段：${params.project.period}` : '',
         params.project.userHint ? `用户补充提示（优先遵循其中提到的框架与约束）：${params.project.userHint}` : '',
         params.project.audit?.suggestedAngle ? `诊断建议切入点：${params.project.audit.suggestedAngle}` : '',
+        ...(githubAudit ? ['', formatGithubAuditForPrompt(githubAudit), ''] : []),
         githubContext
-          ? githubContext.promptBlock
+          ? isVisikyStyle
+            ? `仓库目录与实测白名单参考：\n${githubContext.originalTextDigest}`
+            : githubContext.promptBlock
           : params.project.originalText.trim()
             ? `原简历项目文本：\n${params.project.originalText}`
             : '（该项目由用户按项目名称新增，原简历中无原文。）',
@@ -1113,10 +1260,12 @@ export async function generateProjectFromGithubRepoWithLlm(
     writingStyle?: ProjectWritingStyle;
     skillContext?: FrameworkSkillContextInput;
     signal?: AbortSignal;
-    onPhase?: (phase: 'fetching' | 'blueprint' | 'draft') => void;
+    onPhase?: (phase: 'fetching' | 'auditing' | 'blueprint' | 'draft') => void;
   },
 ): Promise<{
   githubContext: GithubProjectContext;
+  codebaseAudit: GithubCodebaseAudit;
+  originalTextDigest: string;
   suggestedName: string;
   suggestedRole: string;
   suggestedCompanyOrContext: string;
@@ -1128,8 +1277,30 @@ export async function generateProjectFromGithubRepoWithLlm(
   const writingStyle: ProjectWritingStyle = params.writingStyle ?? 'structured';
   params.onPhase?.('fetching');
   const githubContext = await fetchGithubProjectContext(params.repoUrl, {
+    focusHint: `${params.userHint ?? ''} ${params.track}`,
+    settings,
     signal: params.signal,
   });
+
+  params.onPhase?.('auditing');
+  const codebaseAudit = await analyzeGithubCodebaseWithLlm(settings, {
+    githubContext,
+    userHint: params.userHint,
+    signal: params.signal,
+  });
+
+  const auditedOriginalDigest = [
+    githubContext.originalTextDigest,
+    codebaseAudit.verifiedTechStack.length > 0
+      ? `源码审计技术栈白名单：${codebaseAudit.verifiedTechStack.join(' / ')}`
+      : '',
+    codebaseAudit.coreModules.length > 0
+      ? `源码核心模块：${codebaseAudit.coreModules.map((m) => `${m.module}(${m.files.slice(0, 2).join(', ')})`).join('；')}`
+      : '',
+    codebaseAudit.evidenceSummary ? `源码事实摘要：${codebaseAudit.evidenceSummary}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const starSuffix = githubContext.stars >= 10 ? ` (★${githubContext.stars})` : '';
   const suggestedCompanyOrContext = `开源项目 · github.com/${githubContext.owner}/${githubContext.repo}${starSuffix}`;
@@ -1145,7 +1316,7 @@ export async function generateProjectFromGithubRepoWithLlm(
     source: 'added_by_name',
     repoUrl: githubContext.repoUrl,
     userHint: params.userHint?.trim() ?? '',
-    originalText: githubContext.originalTextDigest,
+    originalText: auditedOriginalDigest,
     decision: 'keep',
     audit: null,
     optimizedDraft: null,
@@ -1161,6 +1332,7 @@ export async function generateProjectFromGithubRepoWithLlm(
     jd: params.jd,
     evidenceMode,
     githubContext,
+    githubAudit: codebaseAudit,
     skillContext: params.skillContext,
     signal: params.signal,
   });
@@ -1175,6 +1347,7 @@ export async function generateProjectFromGithubRepoWithLlm(
     evidenceMode,
     writingStyle,
     githubContext,
+    githubAudit: codebaseAudit,
     skillContext: params.skillContext,
     blueprint,
     signal: params.signal,
@@ -1182,6 +1355,8 @@ export async function generateProjectFromGithubRepoWithLlm(
 
   return {
     githubContext,
+    codebaseAudit,
+    originalTextDigest: auditedOriginalDigest,
     suggestedName: suggestedName || githubContext.repo,
     suggestedRole,
     suggestedCompanyOrContext,
