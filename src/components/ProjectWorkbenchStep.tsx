@@ -186,7 +186,7 @@ function formatGithubPhaseLabel(
 ): string {
   if (phase === 'fetching') return '第 1/4 步：拉取目录树与核心源码...';
   if (phase === 'auditing') return '第 2/4 步：深度审计源码与技术栈白名单...';
-  if (phase === 'blueprint') return '第 3/4 步：基于代码事实构思蓝图...';
+  if (phase === 'blueprint') return '第 3/4 步：基于代码事实提炼技术实施方案...';
   return '第 4/4 步：提炼高真实度简历...';
 }
 
@@ -578,7 +578,7 @@ export function ProjectWorkbenchStep({
               ? '精炼紧凑版'
               : '深度主力版';
       onNotify(
-        `已完成「${project.name}」双层生成：可复现演进蓝图（${blueprint.evolutionStages.length} 阶段）+ ${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
+        `已完成「${project.name}」双层生成：技术实施方案（${blueprint.evolutionStages.length} 阶段）+ ${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -623,7 +623,7 @@ export function ProjectWorkbenchStep({
               ? '精炼紧凑版'
               : '深度主力版';
       onNotify(
-        `已按当前演进蓝图重炼「${project.name}」的${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
+        `已按当前技术实施方案重炼「${project.name}」的${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -797,8 +797,8 @@ export function ProjectWorkbenchStep({
                 </div>
                 <span className="rounded bg-[#faf9f6] px-2 py-0.5 text-[11px] text-[#57534e]">
                   {quickAddMode === 'github'
-                    ? `直连读取 README / 依赖清单 / 核心源码 → 生成蓝图与简历（${TRACK_REGISTRY[targetTrack].shortLabel}）`
-                    : `双层生成（${TRACK_REGISTRY[targetTrack].shortLabel}）：先构思可复现演进蓝图与前提自审，再提炼层层递进简历正文`}
+                    ? `直连读取 README / 依赖清单 / 核心源码 → 生成技术实施方案与简历（${TRACK_REGISTRY[targetTrack].shortLabel}）`
+                    : `双层生成（${TRACK_REGISTRY[targetTrack].shortLabel}）：先构思核心技术实施方案与前提自审，再提炼层层递进简历正文`}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1350,8 +1350,8 @@ export function ProjectWorkbenchStep({
                         {project.blueprint && (
                           <span className="rounded bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
                             {project.blueprint.evidenceMode === 'growth_comparison'
-                              ? '对比成长蓝图'
-                              : '含复现蓝图'}
+                              ? '对比成长方案'
+                              : '含实施方案'}
                           </span>
                         )}
                         {!project.optimizedDraft && (
@@ -1798,19 +1798,19 @@ export function ProjectWorkbenchStep({
                     <span>
                       {expandingId === selectedProject.id
                         ? expandPhase === 'blueprint'
-                          ? '第 1/2 步：构思可复现蓝图与前提自审...'
-                          : '第 2/2 步：基于蓝图提炼简历正文...'
+                          ? '第 1/2 步：构思技术实施方案与前提自审...'
+                          : '第 2/2 步：基于方案提炼简历正文...'
                         : writingStyle === 'visiky'
                           ? conciseness === 'concise'
-                            ? '双层生成：蓝图 + 精炼真人风'
-                            : '双层生成：蓝图 + 大厂真人风'
+                            ? '双层生成：方案 + 精炼真人风'
+                            : '双层生成：方案 + 大厂真人风'
                           : evidenceMode === 'growth_comparison'
                             ? conciseness === 'concise'
-                              ? '双层生成：蓝图 + 精炼对比版'
-                              : '双层生成：蓝图 + 对比成长版'
+                              ? '双层生成：方案 + 精炼对比版'
+                              : '双层生成：方案 + 对比成长版'
                             : conciseness === 'concise'
-                              ? '双层生成：蓝图 + 精炼简历'
-                              : '双层生成：蓝图 + 深度简历'}
+                              ? '双层生成：方案 + 精炼简历'
+                              : '双层生成：方案 + 深度简历'}
                     </span>
                   </button>
 
@@ -1999,7 +1999,7 @@ export function ProjectWorkbenchStep({
                         }`}
                       >
                         <Compass className="h-3.5 w-3.5" />
-                        <span>可复现演进蓝图</span>
+                        <span>技术实施方案</span>
                         <span className="rounded bg-[#f0efea] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#57534e]">
                           {selectedProject.blueprint.evolutionStages.length}阶段 · 不导出
                         </span>
@@ -2036,12 +2036,12 @@ export function ProjectWorkbenchStep({
                   onClear={() => {
                     onUpdateBlueprint(selectedProject.id, null);
                     setDetailTab('draft');
-                    onNotify('已清除该项目的演进蓝图（保留当前简历正文）。', 'info');
+                    onNotify('已清除该项目的技术实施方案（保留当前简历正文）。', 'info');
                   }}
                   onCopyGuide={(text) => {
                     void navigator.clipboard
                       .writeText(text)
-                      .then(() => onNotify('已复制项目可复现手册（Markdown）到剪贴板。', 'success'))
+                      .then(() => onNotify('已复制项目技术实施方案（Markdown）到剪贴板。', 'success'))
                       .catch(() => onNotify('复制失败，请手动选中文本复制。', 'error'));
                   }}
                 />
@@ -2053,7 +2053,7 @@ export function ProjectWorkbenchStep({
                       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                         <Compass className="h-3.5 w-3.5 shrink-0 text-[#0f766e]" />
                         <span className="line-clamp-1 text-[11px] text-[#292524]" title={selectedProject.blueprint.storyArc}>
-                          <strong className="font-semibold text-[#0f766e]">已同步生成演进蓝图：</strong>
+                          <strong className="font-semibold text-[#0f766e]">已同步生成技术实施方案：</strong>
                           {selectedProject.blueprint.storyArc}
                         </span>
                       </div>
@@ -2062,7 +2062,7 @@ export function ProjectWorkbenchStep({
                         onClick={() => setDetailTab('blueprint')}
                         className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#0f766e]/30 bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] hover:bg-[#0f766e]/8"
                       >
-                        <span>查看故事与复现步骤</span>
+                        <span>查看核心技术方案</span>
                         <ArrowRight className="h-3 w-3" />
                       </button>
                     </div>
@@ -2514,12 +2514,12 @@ function RealismLinterPanel({ findings }: { findings: ProjectItem['realismFindin
 
 function buildBlueprintMarkdownExport(blueprint: ProjectBlueprint): string {
   const parts: string[] = [
-    `## 讲故事主线\n\n${blueprint.storyArc}`,
+    `## 方案演进主线\n\n${blueprint.storyArc}`,
     blueprint.problemAndConstraints ? `## 现实约束与职责边界\n\n${blueprint.problemAndConstraints}` : '',
     blueprint.reproducibleGuideMarkdown
-      ? `## 完整工程复现手册\n\n${blueprint.reproducibleGuideMarkdown}`
+      ? `## 核心技术实施方案详述\n\n${blueprint.reproducibleGuideMarkdown}`
       : [
-          '## 数据与冷启动',
+          '## 数据处理与冷启动策略',
           blueprint.dataGrounding.rawDataSources.length
             ? `- 原始数据源：${blueprint.dataGrounding.rawDataSources.join('；')}`
             : '',
@@ -2530,10 +2530,10 @@ function buildBlueprintMarkdownExport(blueprint: ProjectBlueprint): string {
             ? `- Day-1 冷启动：${blueprint.dataGrounding.coldStartPath}`
             : '',
           blueprint.reproducibility.inputOutputContract
-            ? `## 输入输出契约\n\n${blueprint.reproducibility.inputOutputContract}`
+            ? `## 核心数据流\n\n${blueprint.reproducibility.inputOutputContract}`
             : '',
           blueprint.reproducibility.keySteps.length
-            ? `## 复现步骤\n\n${blueprint.reproducibility.keySteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`
+            ? `## 核心技术实施链路\n\n${blueprint.reproducibility.keySteps.map((s, i) => `${i + 1}. ${s}`).join('\n')}`
             : '',
         ]
           .filter(Boolean)
@@ -2571,7 +2571,7 @@ function ProjectBlueprintPanel({
         <div className="flex flex-wrap items-center gap-2">
           <Compass className="h-4 w-4 shrink-0 text-[#0f766e]" />
           <span className="text-xs font-semibold text-[#171717]">
-            可复现项目演进蓝图（故事主线与复现手册）
+            技术实施方案蓝图（演进逻辑与核心方案详述）
           </span>
           {blueprint.evidenceMode === 'growth_comparison' && (
             <span className="rounded border border-[#0f766e]/30 bg-[#0f766e]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
@@ -2579,7 +2579,7 @@ function ProjectBlueprintPanel({
             </span>
           )}
           <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
-            仅用于复现与面试备考 · 不导出到简历
+            聚焦核心算法/数据/模型/Agent·RAG 逻辑 · 省略安装部署 · 不导出
           </span>
         </div>
 
@@ -2588,10 +2588,10 @@ function ProjectBlueprintPanel({
             type="button"
             onClick={() => onCopyGuide(buildBlueprintMarkdownExport(blueprint))}
             className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-white px-2 py-1 text-[11px] font-medium text-[#57534e] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e]"
-            title="复制整份可复现演进蓝图与手册（Markdown）"
+            title="复制整份技术实施方案（Markdown）"
           >
             <ClipboardCopy className="h-3 w-3" />
-            <span>复制手册</span>
+            <span>复制方案</span>
           </button>
           <button
             type="button"
@@ -2605,11 +2605,11 @@ function ProjectBlueprintPanel({
             disabled={busy}
             onClick={onRedistill}
             className="inline-flex items-center gap-1 rounded-md border border-[#0f766e]/35 bg-white px-2.5 py-1 text-[11px] font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/8 disabled:opacity-50"
-            title="保留当前蓝图，按上方所选模式与篇幅重新提炼简历正文"
+            title="保留当前技术实施方案，按上方所选模式与篇幅重新提炼简历正文"
           >
             <Sparkles className="h-3 w-3" />
             <span>
-              按蓝图重炼
+              按方案重炼
               {writingStyle === 'visiky'
                 ? conciseness === 'concise'
                   ? '精炼真人风'
@@ -2628,18 +2628,18 @@ function ProjectBlueprintPanel({
             disabled={busy}
             onClick={onRebuild}
             className="inline-flex items-center gap-1 rounded-md border border-[#e5e5e0] bg-white px-2 py-1 text-[11px] font-medium text-[#57534e] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e] disabled:opacity-50"
-            title="结合最新提示与 JD 重新构思演进蓝图并生成简历正文"
+            title="结合最新提示与 JD 重新构思技术实施方案并生成简历正文"
           >
             <RefreshCw className="h-3 w-3" />
-            <span>重演蓝图</span>
+            <span>重构方案</span>
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={onClear}
             className="rounded-md p-1 text-[#57534e] hover:bg-white hover:text-[#be123c] disabled:opacity-50"
-            aria-label="清除演进蓝图"
-            title="清除演进蓝图（保留下方简历正文）"
+            aria-label="清除技术实施方案"
+            title="清除技术实施方案（保留下方简历正文）"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -2725,7 +2725,7 @@ function ProjectBlueprintPanel({
                       )}
                       {stage.solutionDesign && (
                         <p className="text-[#171717]">
-                          <strong className="font-medium">可复现方案：</strong>
+                          <strong className="font-medium">核心方案：</strong>
                           {stage.solutionDesign}
                         </p>
                       )}
@@ -2742,14 +2742,14 @@ function ProjectBlueprintPanel({
             </div>
           )}
 
-          {/* 4. End-to-End Reproducibility Spec */}
+          {/* 4. Core Technical Flow & Implementation Logic */}
           <div className="space-y-2 rounded-lg border border-[#e5e5e0] bg-white p-3.5">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#171717]">
               <ListChecks className="h-3.5 w-3.5 text-[#0f766e]" />
-              <span>端到端复现规格（输入输出 · 实施步骤 · 验证协议）</span>
+              <span>核心技术链路（数据流 · 实施逻辑 · 评测协议）</span>
             </div>
             {blueprint.reproducibility.inputOutputContract && (
-              <div className="rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 font-mono text-[11px] leading-relaxed text-[#292524]">
+              <div className="rounded-md border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 text-[11px] leading-relaxed text-[#292524]">
                 {blueprint.reproducibility.inputOutputContract}
               </div>
             )}
@@ -2768,13 +2768,13 @@ function ProjectBlueprintPanel({
             )}
           </div>
 
-          {/* 4.5 Full Reproducible Markdown Handbook */}
+          {/* 4.5 Detailed Technical Solution Handbook */}
           {blueprint.reproducibleGuideMarkdown && (
             <div className="space-y-2.5 rounded-lg border border-[#0f766e]/25 bg-white p-4">
               <div className="flex items-center justify-between gap-2 border-b border-[#f0efea] pb-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0f766e]">
                   <FileText className="h-3.5 w-3.5" />
-                  <span>完整工程复现手册（输入输出样例 · 样本构造 · 分步搭建 · 离线评测）</span>
+                  <span>核心技术实施方案详述（架构数据流 · 数据加工 · 算法/模型/Agent·RAG 设计 · 评测归因）</span>
                 </div>
               </div>
               <CoachMarkdown content={blueprint.reproducibleGuideMarkdown} />

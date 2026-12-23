@@ -679,6 +679,16 @@ const VISIKY_PROJECT_CONTRAST_EXAMPLE = [
   '  · techStack（仅作后台编辑与面试备考标签，导出简历不单列）：["Python", "LangGraph", "Kubernetes", "Alertmanager", "FastAPI", "Redis"]',
 ].join('\n');
 
+const BLUEPRINT_SOLUTION_GRANULARITY_RULES = [
+  '【方案粒度硬边界（核心实施方案视角，务必严格遵守）】',
+  '1. 定位为「技术解决方案 / 核心实施方案」，面向技术评审与资深面试官，只聚焦真正决定效果与技术深度的逻辑层：',
+  '   - 数据处理与样本/特征/知识加工（清洗、切分/解析、正负样本与银标构造、特征工程、防穿越/去偏策略）；',
+  '   - 核心算法、模型选型、训练与调优（建模范式对比、损失/打分/融合/重排逻辑、微调或训练策略、超参与阈值权衡）；',
+  '   - Agent / RAG 核心架构与控制流设计（检索与重排链路、路由与状态编排、上下文与记忆管理、工具边界与安全护栏、降级兜底逻辑）；',
+  '   - 方案演进取舍与离线/回放评测归因口径。',
+  '2. 【明确省略低价值工程操作细节】严禁在任何字段（包括 keySteps 与 reproducibleGuideMarkdown）中写入：环境安装（pip/conda/npm/依赖安装）、Docker/K8s/服务器部署、服务启动命令、端口/环境变量配置、API 路由脚手架、逐字段 JSON/DDL 建表样例、日志运维接入或本地调试排错步骤！',
+].join('\n');
+
 const PLAUSIBILITY_AND_STORY_RULES = [
   '真实前提、单主线故事与可复现硬红线（必须严格遵守）：',
   '1. 【杜绝假大空数据/标注前提】严禁凭空假设“天然拥有大规模专家精标样本”或“完美黄金数据集”。凡涉及预测/分类/排序/微调/RL/评测，必须先讲清现实可落地的样本与标签来源（如：业务自然闭环结果如违约/流失/变更确认/巡检结案/用户点击日志、等待窗稳定正常区间负例、规则冷启动，或仅对高不确定性边界样本做少量专家抽检校准），并明确规避右删失、标注延迟与特征穿越。',
@@ -755,7 +765,7 @@ function normalizeProjectBlueprint(
 
 export function formatBlueprintForVisikyPrompt(blueprint: ProjectBlueprint): string {
   const lines: string[] = [
-    '=== 项目演进蓝图高层摘要（仅用于对齐业务主线与真实前提；底层字段名、代码变量与分步实现已保存在复现手册供面试追问，写简历正文时请务必往上提一层抽象，绝不要把微观实现细节压缩堆进简历！） ===',
+    '=== 项目技术实施方案高层摘要（仅用于对齐业务主线与真实前提；底层算法逻辑、数据处理与实施方案详述已保存在技术方案手册供面试追问，写简历正文时请务必往上提一层抽象，绝不要把微观实现细节压缩堆进简历！） ===',
     `【核心主线】${blueprint.storyArc}`,
     blueprint.problemAndConstraints ? `【业务场景与约束】${blueprint.problemAndConstraints}` : '',
     ...(blueprint.evolutionStages.length > 0
@@ -772,7 +782,7 @@ export function formatBlueprintForVisikyPrompt(blueprint: ProjectBlueprint): str
 
 export function formatBlueprintForPrompt(blueprint: ProjectBlueprint): string {
   const lines: string[] = [
-    '=== 项目可复现演进蓝图（严格以此为叙事主线与技术底座，禁止偏离或编造蓝图外未出现的组件） ===',
+    '=== 项目技术实施方案蓝图（严格以此为叙事主线与技术底座，禁止偏离或编造方案外未出现的组件） ===',
     ...(blueprint.evidenceMode === 'growth_comparison'
       ? [
           '【叙事证据策略】无大数字 · 解题对比与成长导向（侧重常规/别人做法局限对比、1-2 个最值得深挖的技术细节钩子与实施前后可验证工程变化，不强凑虚假 KPI 百分比）',
@@ -797,18 +807,18 @@ export function formatBlueprintForPrompt(blueprint: ProjectBlueprint): string {
     for (const stage of blueprint.evolutionStages) {
       lines.push(`- ${stage.stage}`);
       if (stage.triggerBottleneck) lines.push(`  · 触发瓶颈：${stage.triggerBottleneck}`);
-      if (stage.solutionDesign) lines.push(`  · 可复现方案：${stage.solutionDesign}`);
+      if (stage.solutionDesign) lines.push(`  · 核心技术方案：${stage.solutionDesign}`);
       if (stage.tradeoffAndGuardrail) lines.push(`  · 权衡与兜底：${stage.tradeoffAndGuardrail}`);
     }
   }
 
-  lines.push('【端到端复现规格】');
+  lines.push('【核心数据流与技术实施链路】');
   if (blueprint.reproducibility.inputOutputContract) {
-    lines.push(`- 输入/输出契约：${blueprint.reproducibility.inputOutputContract}`);
+    lines.push(`- 核心数据流定义：${blueprint.reproducibility.inputOutputContract}`);
   }
   if (blueprint.reproducibility.keySteps.length > 0) {
     lines.push(
-      `- 复现实施步骤：\n${blueprint.reproducibility.keySteps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`,
+      `- 核心技术实施链路：\n${blueprint.reproducibility.keySteps.map((s, i) => `  ${i + 1}. ${s}`).join('\n')}`,
     );
   }
   if (blueprint.reproducibility.verificationProtocol) {
@@ -857,8 +867,10 @@ export async function generateProjectBlueprintWithLlm(
       role: 'system',
       content: [
         '你是一名在一线互联网与 AI 团队带过多个生产系统的 Principal 架构师兼严苛的技术评审官。',
-        '你的任务不是直接写一段简历，而是先为候选人的这个项目构思一份「像讲故事一样层层递进、前提完全经得起推敲、看完就能照着复现搭建」的端到端工程演进蓝图（Project Blueprint）。',
+        '你的任务不是直接写一段简历，也不是写流水账式的部署操作手册，而是先为候选人的这个项目构思一份「像讲故事一样层层递进、前提完全经得起推敲、聚焦核心算法/数据处理/模型训练调优/Agent 与 RAG 设计逻辑」的技术解决方案与实施方案蓝图（Project Solution Blueprint）。',
         buildTrackGuardrails(params.track),
+        '',
+        BLUEPRINT_SOLUTION_GRANULARITY_RULES,
         '',
         PLAUSIBILITY_AND_STORY_RULES,
         ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
@@ -869,10 +881,10 @@ export async function generateProjectBlueprintWithLlm(
           : [depthGuidance.promptBlock, ...(skillPromptBlock ? ['', skillPromptBlock] : [])]),
         '',
         githubContext
-          ? '当前场景（GitHub 真实仓库源码深度解析）：系统已完整读取该仓库的目录树、依赖清单与核心源码，并先完成了一份无 JD 偏置的「已核实源码事实卡」。请你 100% 严格基于源码事实卡与真实代码模块，梳理出一条经得起面试官逐行看源码追问的项目演进蓝图与复现手册；绝不允许为了迎合目标 JD 往蓝图里塞入仓库没用到的外部框架（如 LangGraph 等）！'
+          ? '当前场景（GitHub 真实仓库源码深度解析）：系统已完整读取该仓库的目录树、依赖清单与核心源码，并先完成了一份无 JD 偏置的「已核实源码事实卡」。请你 100% 严格基于源码事实卡与真实代码模块，提炼出一份经得起面试官深挖的项目技术实施方案（聚焦核心算法、数据处理、模型或 Agent/RAG 设计逻辑，省略环境安装、依赖配置、服务启动与部署调试）；绝不允许为了迎合目标 JD 往方案里塞入仓库没用到的外部框架（如 LangGraph 等）！'
           : isNameOnly
-            ? '当前场景：用户仅提供了项目名称与少量线索。你必须主动替候选人把关现实可行性——绝不默认“拥有大规模专家标注/现成高质量训练集/无限算力”，而是从真实世界最苛刻的冷启动约束出发，聚焦 1 条清晰连贯的核心主线（绝不把两套无关系统硬揉进一个项目），设计一份任何人看完都能点头认可、甚至照着就能一步步复现出来的技术演进蓝图与 Markdown 复现手册。'
-            : '当前场景：用户提供了原简历项目文本。严格以原文本事实为锚点，不篡改已有真实经历与数字，帮其补全背后的因果演进链、真实数据/标签来源逻辑与可复现技术手册，并把原表述中可能被面试官质疑的前提漏洞在 sanityChecks 里显式排雷。',
+            ? '当前场景：用户仅提供了项目名称与少量线索。你必须主动替候选人把关现实可行性——绝不默认“拥有大规模专家标注/现成高质量训练集/无限算力”，而是从真实世界最苛刻的冷启动约束出发，聚焦 1 条清晰连贯的核心主线（绝不把两套无关系统硬揉进一个项目），设计一份方案粒度精准、省去安装部署与调试杂项、把数据处理、核心算法/模型训练调优或 Agent/RAG 架构逻辑讲透的技术实施方案。'
+            : '当前场景：用户提供了原简历项目文本。严格以原文本事实为锚点，不篡改已有真实经历与数字，帮其补全背后的因果演进链、真实数据/标签来源逻辑与核心技术实施方案详述（省略安装部署与调试细节），并把原表述中可能被面试官质疑的前提漏洞在 sanityChecks 里显式排雷。',
         '',
         '请只返回一个严格合法的 JSON 对象，结构如下：',
         '{',
@@ -891,7 +903,7 @@ export async function generateProjectBlueprintWithLlm(
           ? '      "stage": "第一阶段：常规做法 / 初始基线（写清别人通常怎么做）",'
           : '      "stage": "第一阶段：冷启动基线（写清核心做法名称）",',
         '      "triggerBottleneck": "为什么要先做这个最简版本（冷启动/零标注/验证业务闭环约束）",',
-        '      "solutionDesign": "90-150 字：可复现的具体实现机制、核心数据流与参数/规则策略",',
+        '      "solutionDesign": "90-150 字：聚焦该阶段的核心技术方案设计（数据处理、基线算法/模型/规则或基础 RAG/Agent 逻辑，省略安装部署细节）",',
         isGrowthMode
           ? '      "tradeoffAndGuardrail": "50-90 字：该常规做法在具体场景下暴露出的明显局限与踩坑证据（为下一阶段对比做铺垫）"'
           : '      "tradeoffAndGuardrail": "50-90 字：该阶段的明显局限、兜底边界以及暴露出的下一阶段瓶颈"',
@@ -901,7 +913,7 @@ export async function generateProjectBlueprintWithLlm(
           ? '      "stage": "第二阶段：核心破局方案（我的改动与最自豪的技术细节）",'
           : '      "stage": "第二阶段：核心瓶颈破局（写清引入的新机制）",',
         '      "triggerBottleneck": "第一阶段暴露的哪类具体 Badcase / 误杀 / 召回缺失 / 特征瓶颈促成了这一步升级",',
-        '      "solutionDesign": "90-150 字：具体可复现的数据构造、特征/检索/模型/编排改造方案",',
+        '      "solutionDesign": "90-150 字：聚焦核心数据加工、特征工程、模型训练/调优、检索重排或 Agent 编排控制流改造逻辑",',
         isGrowthMode
           ? '      "tradeoffAndGuardrail": "50-90 字：对比常规方案具体好在哪里、付出了什么代价/权衡，以及最值得面试追问的技术钩子"'
           : '      "tradeoffAndGuardrail": "50-90 字：为什么选它而非替代方案，以及成本/延迟/偏差权衡"',
@@ -909,31 +921,31 @@ export async function generateProjectBlueprintWithLlm(
         '    {',
         isGrowthMode
           ? '      "stage": "第三阶段：实施前后对比验证与能力沉淀",'
-          : '      "stage": "第三阶段：规模化优化与线上治理",',
+          : '      "stage": "第三阶段：效果调优、评测闭环与边界兜底",',
         '      "triggerBottleneck": "第二阶段放量或长尾场景下暴露的新矛盾（延迟/成本/漂移/幻觉/特征一致性/缺乏回归验证）",',
-        '      "solutionDesign": "90-150 字：具体可复现的工程优化、降级熔断、回放评测脚本或可复用组件沉淀机制",',
+        '      "solutionDesign": "90-150 字：聚焦策略调优、上下文/推理优化、离线回放评测与异常降级熔断逻辑（不写运维部署细节）",',
         isGrowthMode
           ? '      "tradeoffAndGuardrail": "50-90 字：不靠编造大数字，如何客观验证实施前后差异（消除的故障类/回放对比/团队复用边界）"'
-          : '      "tradeoffAndGuardrail": "50-90 字：线上监控指标、拒答/降级阈值与已知边界"',
+          : '      "tradeoffAndGuardrail": "50-90 字：核心监控指标、拒答/降级阈值与已知边界"',
         '    }',
         '  ],',
         '  "reproducibility": {',
-        '    "inputOutputContract": "90-160 字：端到端输入字段/触发时机 -> 核心流水线模块 -> 输出 Schema 与下游消费方",',
-        '    "keySteps": ["5-7 条按顺序照着就能复现搭建的具体实施步骤（包含数据/表结构准备、基线构建、核心模块实现、离线验证与上线兜底）"],',
+        '    "inputOutputContract": "80-150 字：核心技术链路的数据流与输入输出定义（业务输入形态 -> 关键数据加工/算法推理/检索或编排模块 -> 决策输出与约束边界；严禁写接口 URL 或逐字段 JSON 样例）",',
+        '    "keySteps": ["4-6 条核心技术实施链路（按数据处理与样本/特征构造 -> 基线设计 -> 核心算法/模型训练调优或 RAG/Agent 核心逻辑 -> 离线评测与降级策略的逻辑顺序编写；严禁出现安装依赖、配置环境、启动服务、部署或联调调试步骤）"],',
         isGrowthMode
-          ? '    "verificationProtocol": "70-130 字：在没有大流量 A/B 指标的前提下，如何用本地回放测试集、Badcase 切片对照表、实施前后耗时/故障对比来客观证明本方案优于常规做法"'
+          ? '    "verificationProtocol": "70-130 字：在没有大流量 A/B 指标的前提下，如何用离线回放评测集、Badcase 切片对照与实施前后效果/故障对比来客观证明本方案优于常规做法"'
           : '    "verificationProtocol": "70-130 字：如何验证每一版真的比上一版好（跨期 OOT / 离线黄金集 / Badcase 切片 / 影子评估与灰度 A/B 口径）"',
         '  },',
         '  "sanityChecks": [',
         '    {',
         '      "assumption": "行家/面试官最可能质疑的 1 个隐含前提（如：样本标签从哪来？为什么不用更简单方案？线上线下特征如何对齐？）",',
         '      "realityRisk": "如果按粗糙做法，为什么在真实生产中会翻车",',
-        '      "mitigation": "本蓝图是如何务实破解该风险的（若涉及候选人真实口径，注明需核实点）"',
+        '      "mitigation": "本方案是如何务实破解该风险的（若涉及候选人真实口径，注明需核实点）"',
         '    }',
         '  ],',
         isGrowthMode
-          ? '  "reproducibleGuideMarkdown": "900-1600 字的完整 Markdown 工程复现手册（JSON 内用 \\n 换行，禁止未转义双引号），按以下 4 个 ### 小节写清到看了就能照着动手复现的粒度：### 1. 业务流与输入输出样例（给出 1 条具体输入字段与输出 JSON/表结构示例）\\n### 2. 常规方案局限 vs 本方案对比（用 Markdown 对比表讲清别人/原做法卡在哪、本方案最自豪的 1-2 个改动细节与权衡）\\n### 3. 核心方案逐步实现（按顺序给出可直接复现的数据构造、模块逻辑与关键参数/阈值标定思路）\\n### 4. 实施前后本地验证清单（不靠大流量 KPI，给出可重复执行的回放评测用例、Badcase 切片排查与降级兜底策略）"'
-          : '  "reproducibleGuideMarkdown": "900-1600 字的完整 Markdown 工程复现手册（JSON 内用 \\n 换行，禁止未转义双引号），按以下 4 个 ### 小节写清到看了就能照着动手复现的粒度：### 1. 业务流与输入输出样例（给出 1 条具体输入字段与输出 JSON/表结构示例）\\n### 2. 数据与标签构建实操（用 Markdown 表格或时间窗切分规则讲清正负样本定义、剔除规则与防穿越做法）\\n### 3. 核心方案逐步实现（按顺序给出可直接复现的模块逻辑、关键特征/检索/编排步骤、核心超参或阈值标定思路）\\n### 4. 离线评测与线上兜底清单（给出基线对比指标表、Badcase 切片排查步骤与降级回退策略）"',
+          ? '  "reproducibleGuideMarkdown": "850-1500 字的技术实施方案详述（Markdown 格式，JSON 内用 \\n 换行，禁止未转义双引号；严格保持方案级粒度，省略所有环境安装、依赖配置、服务启动、部署运维、调试命令与逐字段 JSON 样例），按以下 4 个 ### 小节展开：### 1. 整体技术方案与核心数据流（用清晰逻辑梳理端到端输入、核心模块划分、数据流转与业务约束边界）\\n### 2. 常规方案局限 vs 本方案核心改动对比（用 Markdown 对比表讲清常规/原做法在算法、数据或 RAG/Agent 逻辑上的瓶颈，以及本方案最核心的 1-2 个设计改动与权衡）\\n### 3. 核心算法 / 数据处理 / 模型调优与 Agent·RAG 设计逻辑（按本项目实际方向展开核心数据加工与样本构造、特征/模型训练与调优、或 RAG 检索重排与 Agent 路由/状态编排/安全护栏逻辑，涉及公式或权重可用 LaTeX 或表格表达）\\n### 4. 实施前后效果验证与 Badcase 归因逻辑（不靠编造大流量 KPI，给出离线回放评测维度、分层 Badcase 切片排查路径与异常降级策略）"'
+          : '  "reproducibleGuideMarkdown": "850-1500 字的技术实施方案详述（Markdown 格式，JSON 内用 \\n 换行，禁止未转义双引号；严格保持方案级粒度，省略所有环境安装、依赖配置、服务启动、部署运维、调试命令与逐字段 JSON 样例），按以下 4 个 ### 小节展开：### 1. 整体技术架构与核心数据流（讲清端到端模块划分、输入输出形态与关键控制流边界）\\n### 2. 数据处理、样本构造与特征/知识加工（用 Markdown 表格或规则讲清原始数据清洗、文档切分/解析、正负样本与银标定义、特征工程及防穿越/去偏设计）\\n### 3. 核心算法 / 模型训练调优 / RAG 与 Agent 逻辑设计（按本项目实际方向讲透核心算法、模型选型与训练调优策略、或 RAG 混合检索/重排融合公式、Agent 路由/状态编排/上下文与工具护栏设计，涉及打分/损失/权重可用 LaTeX 写清逻辑）\\n### 4. 离线评测体系、Badcase 归因与降级兜底（给出基线对比指标表、切片评测与 Badcase 定位逻辑以及模型/检索异常时的降级回退策略）"',
         '}',
       ].join('\n'),
     },
@@ -960,8 +972,8 @@ export async function generateProjectBlueprintWithLlm(
           : params.project.originalText.trim()
             ? `原简历项目文本：\n${params.project.originalText}`
             : isGrowthMode
-              ? '（该项目仅提供项目名称，且无显赫大数字指标。请从真实工程约束出发，重点构思「常规做法局限 → 我的方案破局与最自豪细节 → 实施前后可验证对比与成长沉淀」的完整可复现蓝图，绝不硬凑虚假 KPI。）'
-              : '（该项目仅提供项目名称，请严格从真实工程冷启动约束出发，构思一条逻辑闭环、可复现、经得起行家深挖的完整演进蓝图。）',
+              ? '（该项目仅提供项目名称，且无显赫大数字指标。请从真实业务与数据约束出发，聚焦核心算法、数据处理、模型调优或 Agent/RAG 设计逻辑，省略安装部署与调试细节，重点构思「常规做法局限 → 我的核心方案破局 → 实施前后对比验证」的技术实施方案。）'
+              : '（该项目仅提供项目名称，请严格从真实冷启动约束出发，省略安装部署与调试细节，聚焦数据处理、核心算法/模型训练调优或 Agent/RAG 架构设计，构思一条逻辑闭环、经得起行家深挖的技术实施方案。）',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -972,7 +984,7 @@ export async function generateProjectBlueprintWithLlm(
     settings,
     messages,
     isRawProjectBlueprint,
-    '可复现项目演进蓝图构思',
+    '项目技术实施方案构思',
     { temperature: 0.3, signal: params.signal },
   );
 
@@ -1122,7 +1134,7 @@ async function expandProjectWithLlmInternal(
             githubContext
               ? '当前场景（GitHub 真实仓库 → 大厂真人风简历）：请严格忠实于仓库真实技术栈与核心模块，往上提一层抽象写成自然克制的「项目描述 + 主要工作」，绝不堆砌源码文件名或微观变量名；同时在返回 JSON 中增加 `"suggestedName"`（10-24 字专业中文/双语简历项目名）。'
               : activeBlueprint
-                ? '当前场景（基于演进蓝图 → 提炼大厂真人风简历）：蓝图里的底层数据结构、字段名和具体实施步骤已保存在复现手册里供面试深挖。请务必往上提一层抽象，把蓝图主线改写成 1-2 句平实「项目描述」+ 3 条干净利落的「主要工作」，每条只讲 1 件完整的事，绝不要把蓝图里的微观实现细节和 `[待核实]` 硬塞进简历正文！'
+                ? '当前场景（基于技术实施方案蓝图 → 提炼大厂真人风简历）：方案里的底层算法细节、数据处理与核心实施逻辑已保存在技术方案手册里供面试深挖。请务必往上提一层抽象，把方案主线改写成 1-2 句平实「项目描述」+ 3 条干净利落的「主要工作」，每条只讲 1 件完整的事，绝不要把微观实现细节和 `[待核实]` 硬塞进简历正文！'
                 : '当前场景（大厂真人风项目撰写/润色）：请确保数据与业务前提真实可信，站在核心负责人/骨干的视角，用自然通顺的短句写清项目定位与 3 条最有分量的主要工作，不自贬、不自夸、不堆黑话、不贴 `[待核实]` 尾巴。',
             ...buildConcisenessRules(mode, evidenceMode, 'visiky'),
             ...(githubContext
@@ -1130,7 +1142,7 @@ async function expandProjectWithLlmInternal(
               : []),
           ].join('\n')
         : [
-            '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一个真实可复现的工程演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
+            '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一份扎实的技术实施方案与演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
             buildTrackGuardrails(params.track),
             '',
             PLAUSIBILITY_AND_STORY_RULES,
@@ -1144,11 +1156,11 @@ async function expandProjectWithLlmInternal(
             isGrowthMode ? GROWTH_CONTRAST_EXAMPLE : DEPTH_CONTRAST_EXAMPLE,
             '',
             githubContext
-              ? '当前场景（GitHub 真实仓库双层提炼）：系统已抓取该公开仓库的 README、依赖清单、目录树与核心源码并生成了演进蓝图。请把真实仓库的代码架构与工程取舍提炼成自然流畅、可直接放进简历的高真实度项目条目：绝不编造仓库外技术栈或虚假线上大数字；同时在返回 JSON 中额外提供 `"suggestedName"`（10-24 字的中文或中英双语简历项目名，避免原样照抄小写连字符 repo 名）。'
+              ? '当前场景（GitHub 真实仓库双层提炼）：系统已抓取该公开仓库的 README、依赖清单、目录树与核心源码并生成了技术实施方案蓝图。请把真实仓库的代码架构与核心设计取舍提炼成自然流畅、可直接放进简历的高真实度项目条目：绝不编造仓库外技术栈或虚假线上大数字；同时在返回 JSON 中额外提供 `"suggestedName"`（10-24 字的中文或中英双语简历项目名，避免原样照抄小写连字符 repo 名）。'
               : activeBlueprint
                 ? isGrowthMode
-                  ? '当前场景（双层提炼 · 无大数字解题对比与成长模式）：系统已完成【可复现项目演进蓝图】与前提排雷。请你把这份蓝图“翻译”成自然流畅的高含金量简历正文——重点讲透「棘手痛点 → 别人/常规做法为何失灵 → 我换了什么方案及 1-2 个最值得深挖的技术细节 → 实施前后可验证工程对比与复用沉淀」，把判断结论留给面试官、绝不自夸，严禁硬凑虚假百分比或空洞的 `[待核实]` KPI 模板。'
-                  : '当前场景（双层提炼）：系统已完成【可复现项目演进蓝图】与前提排雷。请你把这份蓝图“翻译”成一段像资深工程师亲手写出来的自然流畅简历正文——保持蓝图里的真实数据/冷启动前提与层层递进因果链，聚焦 1 条清晰主线，彻底去掉 `v0/v1/v2`、`倒逼` 等机械词和电报体压缩感，且只在缺失的具体量化数字处标 `[待核实]`（绝不每句话都贴 `[待核实]`），所有需要确认的职责与数据口径统一放进 `metricsToVerify`。'
+                  ? '当前场景（双层提炼 · 无大数字解题对比与成长模式）：系统已完成【项目技术实施方案蓝图】与前提排雷。请你把这份方案“翻译”成自然流畅的高含金量简历正文——重点讲透「棘手痛点 → 别人/常规做法为何失灵 → 我换了什么方案及 1-2 个最值得深挖的技术细节 → 实施前后可验证工程对比与复用沉淀」，把判断结论留给面试官、绝不自夸，严禁硬凑虚假百分比或空洞的 `[待核实]` KPI 模板。'
+                  : '当前场景（双层提炼）：系统已完成【项目技术实施方案蓝图】与前提排雷。请你把这份方案“翻译”成一段像资深工程师亲手写出来的自然流畅简历正文——保持方案里的真实数据/冷启动前提与层层递进因果链，聚焦 1 条清晰主线，彻底去掉 `v0/v1/v2`、`倒逼` 等机械词和电报体压缩感，且只在缺失的具体量化数字处标 `[待核实]`（绝不每句话都贴 `[待核实]`），所有需要确认的职责与数据口径统一放进 `metricsToVerify`。'
                 : isNameOnly
                   ? isGrowthMode
                     ? '当前场景（无大数字解题对比与成长模式）：用户仅提供了新项目名称（及少量线索），且不追求硬凑显赫线上大数字。请聚焦 1 条真实主线，严格按「问题现场 → 常规做法局限 → 我的方案亮点与最值得深挖的技术细节 → 实施前后客观对比与能力沉淀」写通写顺，提供扎实论据而不自夸，不套用“提升 [待核实]”凑数。'
@@ -1712,7 +1724,7 @@ function formatInterviewProject(project: ProjectItem): string {
   const header = [project.name, project.companyOrContext, project.role, project.period].filter(Boolean);
   const detail = project.optimizedDraft ? JSON.stringify(project.optimizedDraft) : projectBody(project);
   const blueprintNote = project.blueprint
-    ? `\n（以下为候选人内部复现与备考参考蓝图，可用于深挖冷启动、v0→v1→v2 演进与可复现步骤；其中涉及待核实假设须先向候选人确认真实边界）\n${formatBlueprintForPrompt(project.blueprint)}`
+    ? `\n（以下为候选人内部技术实施方案与面试备考蓝图，可用于深挖数据处理、核心算法/模型调优、RAG/Agent 架构演进与评测权衡；其中涉及待核实假设须先向候选人确认真实边界）\n${formatBlueprintForPrompt(project.blueprint)}`
     : '';
   return [
     header.join(' | '),

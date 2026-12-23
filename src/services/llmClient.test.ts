@@ -1906,9 +1906,11 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       messages: Array<{ role: string; content: string }>;
     };
     expect(stage1Body.messages[0].content).toContain('严禁凭空假设“天然拥有大规模专家精标样本”');
+    expect(stage1Body.messages[0].content).toContain('方案粒度硬边界');
+    expect(stage1Body.messages[0].content).toContain('省略所有环境安装、依赖配置、服务启动、部署运维、调试命令');
     expect(stage1Body.messages[0].content).toContain('reproducibleGuideMarkdown');
     expect(stage2Body.messages[0].content).toContain('严禁把 [待核实] 贴在普通职责、架构方案或每句话末尾');
-    expect(stage2Body.messages[1].content).toContain('项目可复现演进蓝图');
+    expect(stage2Body.messages[1].content).toContain('项目技术实施方案蓝图');
     expect(stage2Body.messages[1].content).toContain('v0 零标注规则基线');
 
     // Interview QAs also receive blueprint context when present
@@ -2216,7 +2218,7 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(expandReq.messages[0].content).not.toContain('TypedDict State + Annotated Reducer');
     expect(expandReq.messages[0].content).not.toContain('单个项目正文通常只需 2-4 处');
     // Blueprint passed to visiky Layer 2 must be high-level summary, not raw micro-implementation steps
-    expect(expandReq.messages[1].content).toContain('项目演进蓝图高层摘要');
+    expect(expandReq.messages[1].content).toContain('项目技术实施方案高层摘要');
     expect(expandReq.messages[1].content).not.toContain('plan_hash 账本');
 
     const deepened = await deepenProjectDraftWithLlm(makeSettings(), {
