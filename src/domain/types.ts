@@ -181,6 +181,23 @@ export interface InterviewQA {
   redFlags: string[];
 }
 
+export interface GithubProjectAnalysisSummary {
+  repoUrl: string;
+  branch: string;
+  fetchMode: 'github_api' | 'github_api_auth' | 'companion_api' | 'companion_zip';
+  totalRepoFiles: number;
+  docFiles: string[];
+  sourceFiles: string[];
+  verifiedTechStack: string[];
+  coreModules: Array<{
+    module: string;
+    files: string[];
+    summary: string;
+  }>;
+  notImplementedBoundaries: string[];
+  analyzedAt: string;
+}
+
 export interface ProjectItem {
   id: string;
   name: string;
@@ -189,6 +206,7 @@ export interface ProjectItem {
   role: string;
   source: ProjectSource;
   repoUrl?: string;
+  githubAnalysis?: GithubProjectAnalysisSummary | null;
   userHint: string;
   originalText: string;
   decision: ProjectDecision;

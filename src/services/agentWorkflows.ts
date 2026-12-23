@@ -14,6 +14,7 @@ import type {
   EducationEntry,
   FrameworkKnowledgeTopic,
   FrameworkSkill,
+  GithubProjectAnalysisSummary,
   InterviewCategory,
   InterviewQA,
   JobDescription,
@@ -1265,6 +1266,7 @@ export async function generateProjectFromGithubRepoWithLlm(
 ): Promise<{
   githubContext: GithubProjectContext;
   codebaseAudit: GithubCodebaseAudit;
+  githubAnalysis: GithubProjectAnalysisSummary;
   originalTextDigest: string;
   suggestedName: string;
   suggestedRole: string;
@@ -1353,9 +1355,31 @@ export async function generateProjectFromGithubRepoWithLlm(
     signal: params.signal,
   });
 
+  const githubAnalysis: GithubProjectAnalysisSummary = {
+    repoUrl: githubContext.repoUrl,
+    branch: githubContext.branch,
+    fetchMode: githubContext.fetchMode,
+    totalRepoFiles: githubContext.totalFiles,
+    docFiles: githubContext.fetchedFiles
+      .filter((f) => f.role === 'readme' || f.role === 'manifest')
+      .map((f) => f.path),
+    sourceFiles: githubContext.fetchedFiles
+      .filter((f) => f.role === 'source' || f.role === 'eval_config')
+      .map((f) => f.path),
+    verifiedTechStack: codebaseAudit.verifiedTechStack,
+    coreModules: codebaseAudit.coreModules.map((m) => ({
+      module: m.module,
+      files: m.files,
+      summary: m.actualImplementation,
+    })),
+    notImplementedBoundaries: codebaseAudit.notImplementedBoundaries,
+    analyzedAt: new Date().toISOString(),
+  };
+
   return {
     githubContext,
     codebaseAudit,
+    githubAnalysis,
     originalTextDigest: auditedOriginalDigest,
     suggestedName: suggestedName || githubContext.repo,
     suggestedRole,

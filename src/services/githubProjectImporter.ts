@@ -658,9 +658,9 @@ async function tryCompanionRepoTree(
   ref: GithubRepoRef,
   token: string,
   signal?: AbortSignal,
-): Promise<ResolvedRepoTree | null> {
+): Promise<{ tree: ResolvedRepoTree | null; outdatedProxy: boolean }> {
   const base = companionUrl.trim().replace(/\/+$/, '');
-  if (!base) return null;
+  if (!base) return { tree: null, outdatedProxy: false };
   try {
     const resp = await fetch(`${base}/api/github/repo-tree`, {
       method: 'POST',
@@ -673,7 +673,10 @@ async function tryCompanionRepoTree(
       }),
       signal,
     });
-    if (!resp.ok) return null;
+    if (resp.status === 404) {
+      return { tree: null, outdatedProxy: true };
+    }
+    if (!resp.ok) return { tree: null, outdatedProxy: false };
     const data = (await resp.json()) as {
       ok?: boolean;
       branch?: string;
@@ -693,26 +696,29 @@ async function tryCompanionRepoTree(
       if (data.error && /404/.test(data.error)) {
         throw new Error(data.error);
       }
-      return null;
+      return { tree: null, outdatedProxy: false };
     }
     return {
-      branch: data.branch || ref.branch || 'main',
-      description: data.description || '',
-      primaryLanguage: data.primary_language || '',
-      topics: Array.isArray(data.topics) ? data.topics : [],
-      stars: Number(data.stars ?? 0) || 0,
-      forks: Number(data.forks ?? 0) || 0,
-      createdAt: data.created_at || '',
-      pushedAt: data.pushed_at || '',
-      homepage: data.homepage || '',
-      blobPaths: data.blob_paths,
-      fetchMode: data.via === 'companion_codeload_zip' ? 'companion_zip' : 'companion_api',
+      outdatedProxy: false,
+      tree: {
+        branch: data.branch || ref.branch || 'main',
+        description: data.description || '',
+        primaryLanguage: data.primary_language || '',
+        topics: Array.isArray(data.topics) ? data.topics : [],
+        stars: Number(data.stars ?? 0) || 0,
+        forks: Number(data.forks ?? 0) || 0,
+        createdAt: data.created_at || '',
+        pushedAt: data.pushed_at || '',
+        homepage: data.homepage || '',
+        blobPaths: data.blob_paths,
+        fetchMode: data.via === 'companion_codeload_zip' ? 'companion_zip' : 'companion_api',
+      },
     };
   } catch (err) {
     if (err instanceof Error && /404/.test(err.message)) {
       throw err;
     }
-    return null;
+    return { tree: null, outdatedProxy: false };
   }
 }
 
@@ -720,6 +726,7 @@ async function fetchDirectRepoTree(
   ref: GithubRepoRef,
   token: string,
   signal?: AbortSignal,
+  outdatedProxy = false,
 ): Promise<ResolvedRepoTree> {
   const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
   if (token) {
@@ -733,7 +740,9 @@ async function fetchDirectRepoTree(
 
   if (repoResp.status === 403) {
     throw new Error(
-      'GitHub 匿名 API 触发限流（60 次/小时），无法拉取完整目录树与源码文件（仅读 README 极易导致模型脱离真实代码脑补技术栈）。请任选以下方式解决：1) 在右上角「模型配置」中填写一个 GitHub Personal Access Token（配额提升至 5000 次/小时）；2) 启动/更新最新版 companion 本地代理（python3 companion/proxy_zero_deps.py，自动免限流拉取完整源码树）。',
+      outdatedProxy
+        ? '检测到本机运行的是旧版 companion 代理（缺少 /api/github/repo-tree 免限流接口），且浏览器直连 GitHub API 触发匿名限流（403）。请重启最新版 python3 companion/proxy_zero_deps.py，或在右上角「模型配置」填入一个 GitHub Personal Access Token。'
+        : 'GitHub 匿名 API 触发限流（60 次/小时），无法拉取完整目录树与源码文件（仅读 README 极易导致模型脱离真实代码脑补技术栈）。请任选以下方式解决：1) 在右上角「模型配置」中填写一个 GitHub Personal Access Token（配额提升至 5000 次/小时）；2) 启动/重启最新版 companion 本地代理（python3 companion/proxy_zero_deps.py，自动免限流拉取完整源码树）。',
     );
   }
   if (repoResp.status === 404) {
@@ -863,14 +872,17 @@ export async function fetchGithubProjectContext(
   // 2) Local Companion /api/github/repo-tree (uses local gh auth token OR codeload ZIP with zero rate limit!)
   // 3) Direct browser anonymous GitHub API (throws actionable guidance on 403 rather than silently faking from README)
   let resolvedTree: ResolvedRepoTree | null = null;
+  let outdatedProxy = false;
   if (token) {
     resolvedTree = await fetchDirectRepoTree(ref, token, options.signal);
   } else {
     if (companionUrl) {
-      resolvedTree = await tryCompanionRepoTree(companionUrl, ref, token, options.signal);
+      const companionRes = await tryCompanionRepoTree(companionUrl, ref, token, options.signal);
+      resolvedTree = companionRes.tree;
+      outdatedProxy = companionRes.outdatedProxy;
     }
     if (!resolvedTree) {
-      resolvedTree = await fetchDirectRepoTree(ref, '', options.signal);
+      resolvedTree = await fetchDirectRepoTree(ref, '', options.signal, outdatedProxy);
     }
   }
 
@@ -958,9 +970,17 @@ export async function fetchGithubProjectContext(
     throw new Error('仓库核心源码拉取失败，请检查网络连接（私有仓库请在「模型配置」中填入 GitHub Token）。');
   }
 
+  const selectedSourceCount = selected.filter(
+    (f) => f.role === 'source' || f.role === 'eval_config',
+  ).length;
   const sourceFileCount = fetchedFiles.filter(
     (f) => f.role === 'source' || f.role === 'eval_config',
   ).length;
+  if (selectedSourceCount > 0 && sourceFileCount === 0) {
+    throw new Error(
+      `已发现 ${selectedSourceCount} 个源码文件，但拉取源码原文均失败（仅拿到文档/清单）。请检查访问 raw.githubusercontent.com 的网络状况，或在「模型配置」中填写 GitHub Token 后重试。`,
+    );
+  }
   const hasTests = resolvedTree.blobPaths.some((p) => TEST_PATH_REGEX.test(p));
 
   const baseContext = {

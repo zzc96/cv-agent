@@ -5,6 +5,7 @@ import type {
   CoachMessage,
   CoachMode,
   FrameworkSkill,
+  GithubProjectAnalysisSummary,
   InterviewQA,
   JobDescription,
   LlmSettings,
@@ -50,6 +51,7 @@ export type WorkspaceAction =
       userHint?: string;
       originalText?: string;
       repoUrl?: string;
+      githubAnalysis?: GithubProjectAnalysisSummary | null;
     }
   | {
       type: 'UPDATE_PROJECT_META';
@@ -57,7 +59,7 @@ export type WorkspaceAction =
       patch: Partial<
         Pick<
           ProjectItem,
-          'name' | 'companyOrContext' | 'period' | 'role' | 'userHint' | 'originalText'
+          'name' | 'companyOrContext' | 'period' | 'role' | 'userHint' | 'originalText' | 'repoUrl' | 'githubAnalysis'
         >
       >;
     }
@@ -601,6 +603,7 @@ function reduceWorkspace(state: WorkspaceState, action: WorkspaceAction): Worksp
         role: action.role?.trim() ?? '',
         source: 'added_by_name',
         ...(action.repoUrl?.trim() ? { repoUrl: action.repoUrl.trim() } : {}),
+        ...(action.githubAnalysis ? { githubAnalysis: action.githubAnalysis } : {}),
         userHint: action.userHint?.trim() ?? '',
         originalText: action.originalText?.trim() ?? '',
         decision: 'keep',

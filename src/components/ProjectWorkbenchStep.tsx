@@ -41,6 +41,7 @@ import { computeRealismScore } from '../domain/realismCheck';
 import { projectBody } from '../domain/resumeContent';
 import { TRACK_REGISTRY } from '../domain/tracks';
 import type {
+  GithubProjectAnalysisSummary,
   JobDescription,
   LlmSettings,
   ProjectAudit,
@@ -88,11 +89,22 @@ interface ProjectWorkbenchStepProps {
     userHint?: string;
     originalText?: string;
     repoUrl?: string;
+    githubAnalysis?: GithubProjectAnalysisSummary | null;
   }) => void;
   onUpdateProjectMeta: (
     projectId: string,
     patch: Partial<
-      Pick<ProjectItem, 'name' | 'companyOrContext' | 'period' | 'role' | 'userHint' | 'originalText'>
+      Pick<
+        ProjectItem,
+        | 'name'
+        | 'companyOrContext'
+        | 'period'
+        | 'role'
+        | 'userHint'
+        | 'originalText'
+        | 'repoUrl'
+        | 'githubAnalysis'
+      >
     >,
   ) => void;
   onRemoveProject: (projectId: string) => void;
@@ -143,6 +155,41 @@ function createEmptyResumeFallback(): ResumeDoc {
   };
 }
 
+const GITHUB_FETCH_MODE_LABELS: Record<GithubProjectAnalysisSummary['fetchMode'], string> = {
+  github_api: 'GitHub 公开 API',
+  github_api_auth: 'GitHub Token 认证 API',
+  companion_api: 'Companion 本地代理（API）',
+  companion_zip: 'Companion 免限流源码包（ZIP）',
+};
+
+function resolveProjectRepoUrl(project: ProjectItem): string {
+  if (project.repoUrl?.trim()) return project.repoUrl.trim();
+  if (project.githubAnalysis?.repoUrl?.trim()) return project.githubAnalysis.repoUrl.trim();
+  const match = project.originalText.match(
+    /https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/(?:tree|blob)\/[^\s，。、)）]+)?/i,
+  );
+  if (!match) return '';
+  return match[0].replace(/[.,;:)）]+$/, '');
+}
+
+function buildGithubFileBlobUrl(repoUrl: string, branch: string, filePath: string): string {
+  const cleanRepo = repoUrl.replace(/\/+$/, '');
+  const encodedPath = filePath
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  return `${cleanRepo}/blob/${encodeURIComponent(branch || 'main')}/${encodedPath}`;
+}
+
+function formatGithubPhaseLabel(
+  phase: 'fetching' | 'auditing' | 'blueprint' | 'draft' | null,
+): string {
+  if (phase === 'fetching') return '第 1/4 步：拉取目录树与核心源码...';
+  if (phase === 'auditing') return '第 2/4 步：深度审计源码与技术栈白名单...';
+  if (phase === 'blueprint') return '第 3/4 步：基于代码事实构思蓝图...';
+  return '第 4/4 步：提炼高真实度简历...';
+}
+
 export function ProjectWorkbenchStep({
   projects,
   selectedProjectId,
@@ -171,9 +218,11 @@ export function ProjectWorkbenchStep({
   const [githubUrl, setGithubUrl] = useState('');
   const [githubHint, setGithubHint] = useState('');
   const [githubGenerating, setGithubGenerating] = useState(false);
+  const [rescanningGithubId, setRescanningGithubId] = useState<string | null>(null);
   const [githubPhase, setGithubPhase] = useState<
     'fetching' | 'auditing' | 'blueprint' | 'draft' | null
   >(null);
+  const [showGithubAnalysisDetails, setShowGithubAnalysisDetails] = useState(false);
   const [conciseness, setConciseness] = useState<ProjectConcisenessMode>('standard');
   const [evidenceMode, setEvidenceMode] = useState<ProjectEvidenceMode>('metrics');
   const [writingStyle, setWritingStyle] = useState<ProjectWritingStyle>('structured');
@@ -347,10 +396,12 @@ export function ProjectWorkbenchStep({
         userHint: trimmedHint,
         originalText: result.originalTextDigest,
         repoUrl: result.githubContext.repoUrl,
+        githubAnalysis: result.githubAnalysis,
       });
       onUpdateDraft(newId, result.draft, result.blueprint);
       onSelectProject(newId);
       setDetailTab('draft');
+      setShowGithubAnalysisDetails(true);
       setGithubUrl('');
       setGithubHint('');
 
@@ -363,6 +414,57 @@ export function ProjectWorkbenchStep({
       onNotify(err instanceof Error ? err.message : '通过 GitHub 仓库生成简历项目失败。', 'error');
     } finally {
       setGithubGenerating(false);
+      setGithubPhase(null);
+    }
+  }
+
+  async function handleRescanGithubProject(project: ProjectItem, repoUrl: string) {
+    const cleanUrl = repoUrl.trim();
+    if (!cleanUrl || !parseGithubProjectUrl(cleanUrl)) {
+      onNotify('未识别到有效的 GitHub 仓库链接，请检查仓库地址。', 'error');
+      return;
+    }
+    const request = generation.current;
+    setRescanningGithubId(project.id);
+    setGithubPhase('fetching');
+    try {
+      const result = await generateProjectFromGithubRepoWithLlm(settings, {
+        repoUrl: cleanUrl,
+        userHint: project.userHint,
+        role: project.role,
+        track: targetTrack,
+        resume,
+        jd: activeJd,
+        conciseness,
+        evidenceMode,
+        writingStyle,
+        skillContext,
+        onPhase: (phase) => {
+          if (request === generation.current) setGithubPhase(phase);
+        },
+      });
+      if (request !== generation.current) return;
+
+      onUpdateProjectMeta(project.id, {
+        companyOrContext: project.companyOrContext || result.suggestedCompanyOrContext,
+        period: project.period || result.suggestedPeriod,
+        role: project.role || result.suggestedRole,
+        originalText: result.originalTextDigest,
+        repoUrl: result.githubContext.repoUrl,
+        githubAnalysis: result.githubAnalysis,
+      });
+      onUpdateDraft(project.id, result.draft, result.blueprint);
+      setDetailTab('draft');
+      setShowGithubAnalysisDetails(true);
+      onNotify(
+        `已重新深度扫描「${result.githubContext.owner}/${result.githubContext.repo}」共 ${result.githubContext.fetchedFiles.length} 个文件（含 ${result.githubContext.sourceFileCount} 个源码文件），并刷新源码分析凭证与简历正文（约 ${countDraftCharacters(result.draft)} 字）。`,
+        'success',
+      );
+    } catch (err) {
+      if (request !== generation.current) return;
+      onNotify(err instanceof Error ? err.message : '重新拉取 GitHub 源码失败。', 'error');
+    } finally {
+      setRescanningGithubId(null);
       setGithubPhase(null);
     }
   }
@@ -843,7 +945,12 @@ export function ProjectWorkbenchStep({
                     <button
                       type="button"
                       onClick={() => void handleGenerateFromGithub()}
-                      disabled={!githubUrl.trim() || githubGenerating || expandingId !== null}
+                      disabled={
+                        !githubUrl.trim() ||
+                        githubGenerating ||
+                        rescanningGithubId !== null ||
+                        expandingId !== null
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
                     >
                       {githubGenerating ? (
@@ -853,13 +960,7 @@ export function ProjectWorkbenchStep({
                       )}
                       <span>
                         {githubGenerating
-                          ? githubPhase === 'fetching'
-                            ? '第 1/4 步：拉取目录树与核心源码...'
-                            : githubPhase === 'auditing'
-                              ? '第 2/4 步：深度审计源码与技术栈白名单...'
-                              : githubPhase === 'blueprint'
-                                ? '第 3/4 步：基于代码事实构思蓝图...'
-                                : '第 4/4 步：提炼高真实度简历...'
+                          ? formatGithubPhaseLabel(githubPhase)
                           : '一键解析仓库并生成简历项目'}
                       </span>
                     </button>
@@ -1195,11 +1296,29 @@ export function ProjectWorkbenchStep({
                       </div>
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        {project.source === 'added_by_name' && (
-                          <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
-                            {project.repoUrl ? 'GitHub 导入' : '按名称新增'}
-                          </span>
-                        )}
+                        {project.source === 'added_by_name' && (() => {
+                          const hasRepo = Boolean(resolveProjectRepoUrl(project));
+                          const srcCount = project.githubAnalysis?.sourceFiles.length ?? 0;
+                          if (hasRepo && srcCount > 0) {
+                            return (
+                              <span className="rounded border border-[#0f766e]/30 bg-[#0f766e]/8 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                                GitHub · {srcCount}源码
+                              </span>
+                            );
+                          }
+                          if (hasRepo) {
+                            return (
+                              <span className="rounded border border-[#fde68a] bg-[#fffbeb] px-1.5 py-0.5 text-[10px] font-medium text-[#b45309]">
+                                GitHub · 待重扫源码
+                              </span>
+                            );
+                          }
+                          return (
+                            <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                              按名称新增
+                            </span>
+                          );
+                        })()}
                         {project.audit?.recommendation === 'drop_candidate' && (
                           <span className="rounded bg-[#fff1f2] px-1.5 py-0.5 text-[10px] font-medium text-[#be123c]">
                             建议剔除 ({project.audit.fitScore})
@@ -1363,21 +1482,251 @@ export function ProjectWorkbenchStep({
                         className="rounded-md border border-[#e5e5e0] px-2.5 py-1.5 text-xs text-[#171717] focus:border-[#0f766e] focus:outline-none"
                       />
                     </div>
-                    {selectedProject.repoUrl && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-[#57534e]">
-                        <GitBranch className="h-3.5 w-3.5 text-[#0f766e]" />
-                        <span>溯源仓库：</span>
-                        <a
-                          href={selectedProject.repoUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-[#0f766e] hover:underline"
-                        >
-                          <span>{selectedProject.repoUrl.replace(/^https?:\/\//i, '')}</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      </div>
-                    )}
+                    {(() => {
+                      const effectiveRepoUrl = resolveProjectRepoUrl(selectedProject);
+                      if (!effectiveRepoUrl) return null;
+                      const analysis = selectedProject.githubAnalysis;
+                      const hasDeepSourceScan = Boolean(analysis && analysis.sourceFiles.length > 0);
+                      const isRescanningThis = rescanningGithubId === selectedProject.id;
+                      const isBusy =
+                        isRescanningThis ||
+                        githubGenerating ||
+                        expandingId === selectedProject.id ||
+                        condensingId === selectedProject.id ||
+                        deepeningId === selectedProject.id;
+
+                      return (
+                        <div className="space-y-2 pt-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534e]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <GitBranch className="h-3.5 w-3.5 text-[#0f766e]" />
+                              <span>溯源仓库：</span>
+                              <a
+                                href={effectiveRepoUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-[#0f766e] hover:underline"
+                              >
+                                <span>{effectiveRepoUrl.replace(/^https?:\/\//i, '')}</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleRescanGithubProject(selectedProject, effectiveRepoUrl)
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-60 ${
+                                hasDeepSourceScan
+                                  ? 'border-[#0f766e]/35 bg-white text-[#0f766e] hover:bg-[#0f766e]/8'
+                                  : 'border-[#d97706] bg-[#d97706] text-white hover:bg-[#b45309]'
+                              }`}
+                              title="重新拉取该 GitHub 仓库完整目录树与核心源码，做无 JD 偏置代码审计并原地刷新简历正文"
+                            >
+                              {isRescanningThis ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <RefreshCw className="h-3 w-3" />
+                              )}
+                              <span>
+                                {isRescanningThis
+                                  ? formatGithubPhaseLabel(githubPhase)
+                                  : '重新拉取源码并重生成'}
+                              </span>
+                            </button>
+                          </div>
+
+                          {!hasDeepSourceScan ? (
+                            <div className="flex items-start gap-2 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-3 py-2 text-[11px] leading-relaxed text-[#92400e]">
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d97706]" />
+                              <div>
+                                <span className="font-semibold">
+                                  当前项目尚无深度源码分析凭证（属早期仅读 README 的历史缓存卡片）：
+                                </span>
+                                点击下方的「双层生成」不会重新拉取 GitHub 仓库；请点击右侧橙色按钮「重新拉取源码并重生成」，实时拉取仓库源码、核实真实技术栈白名单并刷新对比原文与简历。
+                              </div>
+                            </div>
+                          ) : (
+                            analysis && (
+                              <div className="rounded-lg border border-[#0f766e]/25 bg-[#0f766e]/[0.03] px-3 py-2 text-[11px]">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[#115e59]">
+                                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#0f766e]" />
+                                    <span className="font-semibold">GitHub 源码分析凭证：</span>
+                                    <span>
+                                      已深度读取{' '}
+                                      <strong className="font-semibold text-[#0f766e]">
+                                        {analysis.sourceFiles.length} 个源码文件
+                                      </strong>
+                                      {analysis.docFiles.length > 0
+                                        ? ` + ${analysis.docFiles.length} 个文档/清单`
+                                        : ''}
+                                      （全仓 {analysis.totalRepoFiles} 文件 · 通道：
+                                      {GITHUB_FETCH_MODE_LABELS[analysis.fetchMode]}）
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowGithubAnalysisDetails((prev) => !prev)}
+                                    className="inline-flex items-center gap-1 rounded border border-[#0f766e]/25 bg-white px-2 py-0.5 text-[10px] font-medium text-[#0f766e] hover:bg-[#0f766e]/8"
+                                  >
+                                    <span>
+                                      {showGithubAnalysisDetails
+                                        ? '收起源码清单'
+                                        : '查看已读源码与审计白名单'}
+                                    </span>
+                                    {showGithubAnalysisDetails ? (
+                                      <ChevronUp className="h-3 w-3" />
+                                    ) : (
+                                      <ChevronDown className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                </div>
+
+                                {!showGithubAnalysisDetails &&
+                                  analysis.verifiedTechStack.length > 0 && (
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                      <span className="text-[10px] text-[#57534e]">
+                                        实测技术栈白名单：
+                                      </span>
+                                      {analysis.verifiedTechStack.slice(0, 10).map((tech) => (
+                                        <span
+                                          key={tech}
+                                          className="rounded border border-[#0f766e]/20 bg-white px-1.5 py-0.5 text-[10px] text-[#115e59]"
+                                        >
+                                          {tech}
+                                        </span>
+                                      ))}
+                                      {analysis.verifiedTechStack.length > 10 && (
+                                        <span className="text-[10px] text-[#57534e]">
+                                          +{analysis.verifiedTechStack.length - 10}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+
+                                {showGithubAnalysisDetails && (
+                                  <div className="mt-2.5 space-y-2.5 border-t border-[#0f766e]/15 pt-2.5 text-[11px] text-[#44403c]">
+                                    <div>
+                                      <div className="mb-1 font-semibold text-[#171717]">
+                                        已深度分析的源码文件（{analysis.sourceFiles.length} 个，点击可直达 GitHub 原文）：
+                                      </div>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {analysis.sourceFiles.map((filePath) => (
+                                          <a
+                                            key={filePath}
+                                            href={buildGithubFileBlobUrl(
+                                              analysis.repoUrl,
+                                              analysis.branch,
+                                              filePath,
+                                            )}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="inline-flex items-center gap-1 rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#0f766e] hover:bg-[#0f766e]/8 hover:underline"
+                                          >
+                                            <span>{filePath}</span>
+                                            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                          </a>
+                                        ))}
+                                      </div>
+                                    </div>
+
+                                    {analysis.docFiles.length > 0 && (
+                                      <div>
+                                        <div className="mb-1 font-semibold text-[#171717]">
+                                          已读文档与依赖清单（{analysis.docFiles.length} 个）：
+                                        </div>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {analysis.docFiles.map((filePath) => (
+                                            <a
+                                              key={filePath}
+                                              href={buildGithubFileBlobUrl(
+                                                analysis.repoUrl,
+                                                analysis.branch,
+                                                filePath,
+                                              )}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="inline-flex items-center gap-1 rounded border border-[#e5e5e0] bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]"
+                                            >
+                                              <span>{filePath}</span>
+                                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                            </a>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {analysis.verifiedTechStack.length > 0 && (
+                                      <div>
+                                        <div className="mb-1 font-semibold text-[#171717]">
+                                          源码审计锁定技术栈白名单（禁止模型凭 JD 脑补外部框架）：
+                                        </div>
+                                        <div className="flex flex-wrap gap-1">
+                                          {analysis.verifiedTechStack.map((tech) => (
+                                            <span
+                                              key={tech}
+                                              className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#115e59]"
+                                            >
+                                              {tech}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {analysis.coreModules.length > 0 && (
+                                      <div>
+                                        <div className="mb-1 font-semibold text-[#171717]">
+                                          源码核心模块核查：
+                                        </div>
+                                        <ul className="space-y-1">
+                                          {analysis.coreModules.map((mod) => (
+                                            <li
+                                              key={mod.module}
+                                              className="rounded border border-[#e5e5e0] bg-white px-2 py-1"
+                                            >
+                                              <span className="font-semibold text-[#171717]">
+                                                {mod.module}
+                                              </span>
+                                              {mod.files.length > 0 && (
+                                                <span className="ml-1.5 font-mono text-[10px] text-[#0f766e]">
+                                                  [{mod.files.join(', ')}]
+                                                </span>
+                                              )}
+                                              {mod.summary && (
+                                                <p className="mt-0.5 text-[11px] text-[#57534e]">
+                                                  {mod.summary}
+                                                </p>
+                                              )}
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )}
+
+                                    {analysis.notImplementedBoundaries.length > 0 && (
+                                      <div>
+                                        <div className="mb-1 font-semibold text-[#92400e]">
+                                          源码未实现边界（防幻觉护栏）：
+                                        </div>
+                                        <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-[#78350f]">
+                                          {analysis.notImplementedBoundaries.map((item, idx) => (
+                                            <li key={`${idx}-${item}`}>{item}</li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1435,7 +1784,8 @@ export function ProjectWorkbenchStep({
                     disabled={
                       expandingId === selectedProject.id ||
                       condensingId === selectedProject.id ||
-                      deepeningId === selectedProject.id
+                      deepeningId === selectedProject.id ||
+                      rescanningGithubId === selectedProject.id
                     }
                     onClick={() => void handleExpandSelected(selectedProject)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#115e59] disabled:opacity-60"
@@ -1471,7 +1821,8 @@ export function ProjectWorkbenchStep({
                         disabled={
                           deepeningId === selectedProject.id ||
                           expandingId === selectedProject.id ||
-                          condensingId === selectedProject.id
+                          condensingId === selectedProject.id ||
+                          rescanningGithubId === selectedProject.id
                         }
                         onClick={() => void handleDeepenSelected(selectedProject)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f766e]/40 bg-[#0f766e]/8 px-3 py-2 text-xs font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/15 disabled:opacity-60"
@@ -1492,7 +1843,8 @@ export function ProjectWorkbenchStep({
                         disabled={
                           condensingId === selectedProject.id ||
                           expandingId === selectedProject.id ||
-                          deepeningId === selectedProject.id
+                          deepeningId === selectedProject.id ||
+                          rescanningGithubId === selectedProject.id
                         }
                         onClick={() => void handleCondenseSelected(selectedProject)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 text-xs font-medium text-[#171717] transition-colors hover:border-[#0f766e]/40 hover:text-[#0f766e] disabled:opacity-60"

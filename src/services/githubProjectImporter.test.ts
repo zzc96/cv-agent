@@ -245,6 +245,58 @@ describe('githubProjectImporter', () => {
     );
   });
 
+  it('detects outdated companion proxy (404 on /api/github/repo-tree) when direct GitHub API hits 403', async () => {
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === 'http://127.0.0.1:8787/api/github/repo-tree') {
+        return new Response('Not Found', { status: 404 });
+      }
+      return new Response(JSON.stringify({ message: 'API rate limit exceeded' }), { status: 403 });
+    });
+
+    await expect(
+      fetchGithubProjectContext('https://github.com/demo/cli-tool', {
+        settings: { companionUrl: 'http://127.0.0.1:8787', githubToken: '' },
+      }),
+    ).rejects.toThrow(/旧版 companion 代理.*proxy_zero_deps\.py/);
+  });
+
+  it('throws instead of silently returning README-only when all selected source files fail to download', async () => {
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === 'https://api.github.com/repos/demo/only-readme-fail') {
+        return new Response(
+          JSON.stringify({
+            default_branch: 'main',
+            description: 'Demo repo',
+            language: 'Python',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/git/trees/main?recursive=1')) {
+        return new Response(
+          JSON.stringify({
+            tree: [
+              { path: 'README.md', type: 'blob' },
+              { path: 'src/engine.py', type: 'blob' },
+              { path: 'src/router.py', type: 'blob' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/README.md')) {
+        return new Response('# Demo\nOnly README is reachable.', { status: 200 });
+      }
+      return new Response('Upstream error', { status: 502 });
+    });
+
+    await expect(fetchGithubProjectContext('https://github.com/demo/only-readme-fail')).rejects.toThrow(
+      /已发现 2 个源码文件，但拉取源码原文均失败/,
+    );
+  });
+
   it('orchestrates 4-phase fetching -> JD-free codebase audit -> fact-locked blueprint -> resume draft without hallucinating JD frameworks', async () => {
     const sampleAudit = {
       projectPurpose: '基于事件总线与知识图谱的多 Agent 运维告警诊断与自愈系统。',
@@ -432,6 +484,24 @@ describe('githubProjectImporter', () => {
     expect(llmRequests[1].user).toContain('仓库未使用 LangGraph');
     expect(llmRequests[2].user).toContain('已核实源码事实卡与技术栈白名单');
     expect(result.githubContext.sourceFileCount).toBe(3);
+    expect(result.githubAnalysis).toMatchObject({
+      repoUrl: 'https://github.com/bcefghj/multi-agent-aiops',
+      branch: 'main',
+      fetchMode: 'github_api',
+      totalRepoFiles: 5,
+      docFiles: ['README.md', 'python/requirements.txt'],
+      sourceFiles: [
+        'python/core/event_bus.py',
+        'python/core/knowledge_graph.py',
+        'python/core/orchestrator.py',
+      ],
+      verifiedTechStack: ['Python', 'FastAPI', 'NetworkX', 'Prometheus', 'Docker'],
+    });
+    expect(result.githubAnalysis.coreModules).toHaveLength(2);
+    expect(result.githubAnalysis.notImplementedBoundaries).toContain(
+      '仓库未使用 LangGraph 或 CrewAI 编排框架',
+    );
+    expect(result.githubAnalysis.analyzedAt).toBeTruthy();
     expect(result.originalTextDigest).toContain('已深度分析源码（3 个）');
     expect(result.originalTextDigest).toContain('源码审计技术栈白名单');
     expect(result.draft.writingStyle).toBe('visiky');
