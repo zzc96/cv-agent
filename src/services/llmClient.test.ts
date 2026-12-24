@@ -2304,7 +2304,13 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
         docFiles: ['README.md', 'eval/MEASURED.md'],
         sourceFiles: ['app/agents/graph.py', 'app/retrieval/hybrid.py'],
         verifiedTechStack: ['Python', 'LangGraph', 'FastAPI', 'bge-reranker-base'],
-        coreModules: [],
+        coreModules: [
+          {
+            module: '混合检索与精排链路',
+            files: ['app/retrieval/hybrid.py', 'app/retrieval/reranker.py'],
+            summary: 'BM25 + bge-small-zh-v1.5 经 RRF 融合后交本地 bge-reranker-base 精排',
+          },
+        ],
         notImplementedBoundaries: ['未接入 Cohere API，精排使用本地 bge-reranker-base'],
         analyzedAt: '2026-12-24T00:00:00Z',
       },
@@ -2334,7 +2340,11 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
       messages: Array<{ role: string; content: string }>;
     };
     expect(expandReq.messages[0].content).toContain('硬核模块风项目写法');
+    expect(expandReq.messages[0].content).toContain('严禁把具体算法与机制稀释成空话');
     expect(expandReq.messages[0].content).toContain('数字必须带口径');
+    expect(expandReq.messages[1].content).toContain('已持久化 GitHub 源码审计事实卡与技术栈白名单');
+    expect(expandReq.messages[1].content).toContain('混合检索与精排链路');
+    expect(expandReq.messages[1].content).toContain('未接入 Cohere API');
 
     const { generateProjectSpokenPitchWithLlm } = await import('./agentWorkflows');
     const pitch = await generateProjectSpokenPitchWithLlm(makeSettings(), {

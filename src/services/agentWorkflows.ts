@@ -574,6 +574,36 @@ export function formatGithubAuditForPrompt(audit: GithubCodebaseAudit): string {
   return lines.filter(Boolean).join('\n');
 }
 
+export function formatPersistedGithubAnalysisForPrompt(
+  analysis: GithubProjectAnalysisSummary,
+): string {
+  const lines: string[] = [
+    '=== 已持久化 GitHub 源码审计事实卡与技术栈白名单（严格锁定，必须完整保留已核实算法与机制名，严禁引入白名单外框架！） ===',
+    `【溯源仓库】${analysis.repoUrl}（已深度分析 ${analysis.sourceFiles.length} 个核心源码 + ${analysis.docFiles.length} 个文档清单）`,
+    analysis.verifiedTechStack.length > 0
+      ? `【已核实技术栈白名单（仅允许从中或源码实际出现的技术选用）】${analysis.verifiedTechStack.join(' / ')}`
+      : '',
+  ];
+
+  if (analysis.coreModules.length > 0) {
+    lines.push(
+      '【代码真实核心模块与实现机制（硬核模块风下请逐模块映射为加粗分条，务必保留其中的具体算法名、统计方法、数据结构、参数/规则数与组件名！）】',
+    );
+    for (const mod of analysis.coreModules) {
+      const fileNote = mod.files.length > 0 ? `（源码：${mod.files.join('、')}）` : '';
+      lines.push(`- ${mod.module}${fileNote}：${mod.summary}`);
+    }
+  }
+
+  if (analysis.notImplementedBoundaries.length > 0) {
+    lines.push(
+      `【仓库明确未实现/不存在的边界（严禁写进蓝图或简历，严禁编造虚假线上百分比！）】\n- ${analysis.notImplementedBoundaries.join('\n- ')}`,
+    );
+  }
+
+  return lines.filter(Boolean).join('\n');
+}
+
 export async function analyzeGithubCodebaseWithLlm(
   settings: LlmSettings,
   params: {
@@ -693,27 +723,33 @@ const VISIKY_PROJECT_CONTRAST_EXAMPLE = [
 
 const MODULAR_PROJECT_STYLE_RULES = [
   '【硬核模块风项目写法（项目概述 + 分技术模块要点，借鉴 Adaptive-RAG 工程简历范式，务必严格遵守）】',
-  '目标观感：面向 AI / 算法 / RAG / Agent 主力项目的高信息密度简历写法——先用 1 句话定调项目定位，再按真实子系统拆出 4-6 个加粗模块条目，每条严格遵守「动作 + 具体技术/模型/参数阈值 + 可量化对比或带口径结果」，让面试官 5 秒扫清全链路技术深度且每条都经得起追问！',
+  '目标观感：面向 AI / 算法 / RAG / Agent 主力项目的高信息密度简历写法——先用 1 句话定调项目定位，再按真实子系统拆出 4-6 个加粗模块条目，每条严格遵守「动作 + 具体算法/模型/参数阈值 + 可量化对比或带口径结果」，让面试官 5 秒扫清全链路技术深度且每条都经得起逐行源码追问！',
   '1. 【固定两段式结构】',
-  '   - `background`（项目概述，1 句 45-85 字）：采用「针对传统方案的痛点 A 与痛点 B，设计并实现了基于 XXX 的 YYY 系统」的紧凑句式，直击业务场景与核心问题。',
-  '   - `architecture`：必须返回空字符串 `""`（全部技术方案按模块拆进 `challenges`，不写冗余总领段）。',
-  '   - `challenges`（核心技术模块分条，标准版 4-6 条、精炼版 3-4 条，每条 55-105 字）：',
-  '     · 每条必须以 **`模块名：`** 开头（严禁带 `-`、`1.` 或 `**` 符号，渲染层会自动加粗模块名），例如：`架构设计：`、`检索阶段：`、`检索优化：`、`上下文压缩与记忆管理：`、`工具与权限体系：`、`兜底与护栏机制：`、`数据处理与特征工程：`、`模型训练与调优：`；',
-  '     · 每条内部遵循 **「动词动作 + 具体组件/模型名/关键阈值或策略 + 前后量化对比与口径（或明确的工程保障结果）」**。',
-  '   - `outcomes`：必须返回空数组 `[]`（量化结果与对比口径直接融入对应技术模块条目末尾，不再单独拆「量化成果」段落）。',
-  '2. 【三条硬核真实性底线（绝对不可突破）】',
-  '   - 【底线一：数字必须带口径】写指标必须带前后基线变化与条件（如 `Precision@1 由 76.9% 提升至 89.2%（65 条评测集）`、`同模型裁判`、`含规则覆盖层`），严禁写“大幅提升”“显著优化”等空词，严禁孤立甩无基线百分比，更严禁把区间误写成提升幅度；无真实实测数字时，可写明确工程阈值/触发条件、实施前后工程对比或在缺失数字处用简短 `[待核实]`（全项不超过 3 处）并把待核对口径写入 `metricsToVerify`。',
-  '   - 【底线二：模型名/方法名 100% 与代码或真实方案一致】绝不张冠李戴（例如实际用本地 `bge-reranker-base` 绝不能写成 `Cohere`；实际用自研 EventBus 绝不能写成 LangGraph），面试官一旦对照源码追问立刻穿帮。',
-  '   - 【底线三：只写落地逻辑，不写环境部署流水账】每条对应一个高含金量子系统（路由/编排、数据/特征、检索/精排、模型/微调、上下文/记忆、权限/护栏），删去泛化动词与无关杂项。',
+  '   - `background`（项目概述，1 句 45-85 字）：严格采用「针对传统方案的痛点 A 与痛点 B，设计并实现了基于 XXX 的 YYY 系统」的紧凑句式，直击业务场景与核心问题；**严禁出现“类似……助手”等类比句**！',
+  '   - `architecture`：必须返回空字符串 `""`（全部技术方案按模块拆进 `challenges`，**严禁写“主要负责……”总领段**）。',
+  '   - `challenges`（核心技术模块分条，标准版 4-6 条、精炼版 3-4 条，每条 65-115 字）：',
+  '     · 每条必须以 **`模块名：`** 开头（严禁带 `-`、`1.` 或 `**` 符号，渲染层会自动加粗模块名），例如：`架构设计：`、`状态机与事件编排：`、`时序异常检测与告警收敛：`、`知识图谱与根因推理：`、`检索优化：`、`上下文压缩与记忆管理：`、`分级自愈与安全护栏：`、`变更风险评分与审批审计：`；',
+  '     · 若输入材料（如源码审计事实卡）列出了 4-6 个真实核心模块，请**直接一一对应拆条**，不要把多个硬核模块合并压扁成 3 句泛化话；',
+  '     · 每条内部遵循 **「动词动作 + 具体算法/模型/数据结构/参数或规则策略 + 前后量化对比与口径（或明确的工程防错/回放验证结果）」**。',
+  '   - `outcomes`：必须返回空数组 `[]`（量化结果与验证口径直接融入对应技术模块条目末尾，不再单独拆「量化成果」段落）。',
+  '2. 【严禁把具体算法与机制稀释成空话（最高优先级）】',
+  '   - 凡源码审计、蓝图或原文中已经核实的具体算法名、统计方法、数据结构、规则维度与组件名（例如 `3-Sigma`、`EWMA`、`孤立森林投票集成`、`MD5 指纹去重`、`图 BFS + 贝叶斯根因推理`、`Playbook 分级自愈 + 熔断护栏`、`五因子风险加权评分`、`自研 Orchestrator 状态机 + EventBus`、`BM25 + RRF + bge-reranker-base`、`128k 预算 50%~70% / >85% 三层压缩`），**必须原汁原味写进对应的 `模块名：` 条目里**！绝不允许把它们稀释成“多维评分”“串联四个环节”“引入集成方法”等丢失硬核含金量的概括句。',
+  '3. 【三条硬核真实性底线（绝对不可突破）】',
+  '   - 【底线一：数字必须带口径，无实测时不造假】有实测数据时写清基线 → 提升后数值与条件（如 `Precision@1 由 76.9% 提升至 89.2%（65 条评测集）`、`同模型裁判`、`含规则覆盖层`），严禁写“大幅提升”或无口径百分比，更严禁把波动区间误写成提升幅度；若项目/仓库本身不含真实线上大流量或公开评测百分比，以具体算法参数、防错/熔断阈值、本地故障回放或单测覆盖作为收尾论据，绝不编造虚假线上百分比。',
+  '   - 【底线二：模型名/方法名 100% 与代码或真实方案一致】绝不张冠李戴（例如实际用本地 `bge-reranker-base` 绝不能写成 `Cohere`；实际用自研 Orchestrator / EventBus 绝不能写成 LangGraph）。',
+  '   - 【底线三：只写核心技术与算法落地逻辑，不写安装部署流水账】。',
 ].join('\n');
 
 const MODULAR_PROJECT_CONTRAST_EXAMPLE = [
-  '硬核模块风写法对照（务必对齐【理想正例】，彻底杜绝以下反例）：',
-  '- 反例（空话连篇、数字无口径、模型名张冠李戴 — 极差！）：',
+  '硬核模块风写法对照（务必对齐【理想正例】，彻底杜绝以下 2 类反例）：',
+  '- 反例 1（空话连篇、数字无口径、模型名张冠李戴 — 极差！）：',
   '  · 项目概述：开发了一个大模型智能客服系统，效果显著。',
   '  · 架构设计：负责系统开发与优化，接入了大模型和向量库，大幅提升了回复准确率。',
   '  · 检索优化：做了混合检索并调用 Cohere 重排序（实际代码是本地 bge-reranker），准确率达到 99.9%。',
-  '- 理想正例（1 句项目概述 + 4-6 个加粗技术模块 + 动作/具体技术阈值/带口径结果）：',
+  '- 反例 2（把硬核算法稀释成泛化大厂真人腔、只写 3 条且无模块前缀 — 不符合模块风！）：',
+  '  · 项目概述：面向微服务告警处置的开源智能运维系统，类似带安全把关的智能排障助手。',
+  '  · 主要负责故障诊断算法、状态机编排与自愈安全治理。1. 用自研状态机串联四个环节… 2. 引入孤立森林收敛信号并做贝叶斯排序… 3. 建立多维风险评分与审批机制…（把 3-Sigma/EWMA/MD5/图BFS/Playbook/五因子评分/EventBus 全扔掉了！）',
+  '- 理想正例（1 句痛点式项目概述 + 4-6 个加粗技术模块 + 原汁原味算法/阈值 + 带口径结果或真实边界）：',
   '  · background（项目概述）：针对传统 FAQ 客服长尾问题命中率低、人工介入成本高，以及常规 RAG 多跳推理弱、幻觉率高的痛点，设计并实现了基于 Adaptive-RAG 的多智能体电商客服系统。',
   '  · architecture：""',
   '  · challenges（渲染时自动加粗模块名）：',
@@ -899,6 +935,8 @@ export async function generateProjectBlueprintWithLlm(
   const isGrowthMode = evidenceMode === 'growth_comparison';
   const githubContext = params.githubContext ?? null;
   const githubAudit = params.githubAudit ?? null;
+  const persistedGithub = !githubAudit ? (params.project.githubAnalysis ?? null) : null;
+  const hasGithubGrounding = Boolean(githubContext || githubAudit || persistedGithub);
   const isNameOnly =
     !githubContext && params.project.source === 'added_by_name' && !params.project.originalText.trim();
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, params.project);
@@ -920,13 +958,13 @@ export async function generateProjectBlueprintWithLlm(
         '',
         PLAUSIBILITY_AND_STORY_RULES,
         ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
-        ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
+        ...(hasGithubGrounding ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
         '',
-        ...(githubContext
+        ...(hasGithubGrounding
           ? []
           : [depthGuidance.promptBlock, ...(skillPromptBlock ? ['', skillPromptBlock] : [])]),
         '',
-        githubContext
+        hasGithubGrounding
           ? '当前场景（GitHub 真实仓库源码深度解析）：系统已完整读取该仓库的目录树、依赖清单与核心源码，并先完成了一份无 JD 偏置的「已核实源码事实卡」。请你 100% 严格基于源码事实卡与真实代码模块，提炼出一份经得起面试官深挖的项目技术实施方案（聚焦核心算法、数据处理、模型或 Agent/RAG 设计逻辑，省略环境安装、依赖配置、服务启动与部署调试）；绝不允许为了迎合目标 JD 往方案里塞入仓库没用到的外部框架（如 LangGraph 等）！'
           : isNameOnly
             ? '当前场景：用户仅提供了项目名称与少量线索。你必须主动替候选人把关现实可行性——绝不默认“拥有大规模专家标注/现成高质量训练集/无限算力”，而是从真实世界最苛刻的冷启动约束出发，聚焦 1 条清晰连贯的核心主线（绝不把两套无关系统硬揉进一个项目），设计一份方案粒度精准、省去安装部署与调试杂项、把数据处理、核心算法/模型训练调优或 Agent/RAG 架构逻辑讲透的技术实施方案。'
@@ -1013,6 +1051,7 @@ export async function generateProjectBlueprintWithLlm(
           : '',
         params.project.audit?.suggestedAngle ? `诊断建议切入点：${params.project.audit.suggestedAngle}` : '',
         ...(githubAudit ? ['', formatGithubAuditForPrompt(githubAudit), ''] : []),
+        ...(persistedGithub ? ['', formatPersistedGithubAnalysisForPrompt(persistedGithub), ''] : []),
         githubContext
           ? githubContext.promptBlock
           : params.project.originalText.trim()
@@ -1062,12 +1101,12 @@ function buildConcisenessRules(
   if (writingStyle === 'modular') {
     const isConcise = mode === 'concise';
     return [
-      `篇幅与叙事约束（硬核模块风 · 项目概述 + 分模块加粗要点 · ${isConcise ? '精炼版 260-360 字，3-4 个模块' : '主力版 380-520 字，4-6 个模块'}）：高信息密度、按真实技术子系统拆分，每条严格遵循「模块名：动作 + 具体技术/模型/参数阈值 + 带口径对比结果」。`,
+      `篇幅与叙事约束（硬核模块风 · 项目概述 + 分模块加粗要点 · ${isConcise ? '精炼版 280-390 字，3-4 个模块' : '主力版 400-580 字，4-6 个模块'}）：高信息密度、按真实技术子系统一一拆分，每条严格遵循「模块名：动作 + 原汁原味具体算法/模型/参数阈值 + 带口径对比或工程防错/验证结果」，严禁稀释具体算法名。`,
       '请只返回一个合法 JSON 对象：',
       '{',
-      '  "background": "项目概述（1 句 45-85 字）：针对传统方案的核心痛点，设计并实现了基于 XXX 的 YYY 系统",',
+      '  "background": "项目概述（1 句 45-85 字）：针对传统方案的核心痛点，设计并实现了基于 XXX 的 YYY 系统（严禁写 类似……助手 类比）",',
       '  "architecture": "",',
-      `  "challenges": ["严格 ${isConcise ? '3-4' : '4-6'} 条技术模块分条，每条 ${isConcise ? '55-85' : '60-105'} 字，必须以「模块名：」开头（如 架构设计： / 数据处理： / 检索优化： / 模型训练与调优： / 上下文与记忆管理： / 兜底与护栏机制：，严禁带 - 或 ** 或数字编号），遵循 动作 + 具体技术/模型/阈值 + 带口径前后对比结果（严禁模型名与源码不符、严禁无口径孤立百分比或大幅提升）"],`,
+      `  "challenges": ["严格 ${isConcise ? '3-4' : '4-6'} 条技术模块分条，每条 ${isConcise ? '60-90' : '65-115'} 字，必须以「模块名：」开头（严禁带 - 或 ** 或数字编号），完整保留源码/方案中已核实的具体算法名、数据结构、参数阈值与组件名，并以带口径前后对比结果或明确的防错/熔断/回放验证机制收尾（严禁模型名与源码不符、严禁无口径百分比或大幅提升）"],`,
       '  "outcomes": [],',
       `  "techStack": ["${isConcise ? '5-6' : '5-8'} 项具体工程组件/模型名（后台编辑与面试备考用，导出简历不单列；严禁写 向量数据库/大模型/RAG 等大类统称）"],`,
       '  "metricsToVerify": ["面试前需逐项核对的指标口径（数据集规模、基线数值、裁判模型或模型版本一致性清单）"]',
@@ -1162,6 +1201,8 @@ async function expandProjectWithLlmInternal(
   const isModularStyle = writingStyle === 'modular';
   const githubContext = params.githubContext ?? null;
   const githubAudit = params.githubAudit ?? null;
+  const persistedGithub = !githubAudit ? (params.project.githubAnalysis ?? null) : null;
+  const hasGithubGrounding = Boolean(githubContext || githubAudit || persistedGithub);
   const isNameOnly =
     !githubContext && params.project.source === 'added_by_name' && !params.project.originalText.trim();
   const activeBlueprint = params.blueprint ?? params.project.blueprint ?? null;
@@ -1190,7 +1231,7 @@ async function expandProjectWithLlmInternal(
                   '无大数字补充原则：本项目不依赖显赫线上大数字，请通过「攻克了什么常规做法难解的顽疾、建立了什么可复用能力或离线对比验证闭环」客观呈现工程价值，点到为止、绝不自夸、绝不塞 `[待核实]` 尾巴。',
                 ]
               : []),
-            ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
+            ...(hasGithubGrounding ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
             '',
             VISIKY_PROJECT_CONTRAST_EXAMPLE,
             '',
@@ -1211,16 +1252,16 @@ async function expandProjectWithLlmInternal(
               '',
               MODULAR_PROJECT_STYLE_RULES,
               ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
-              ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
+              ...(hasGithubGrounding ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
               '',
-              ...(githubContext
+              ...(hasGithubGrounding
                 ? []
                 : [depthGuidance.promptBlock, ...(skillPromptBlock ? ['', skillPromptBlock] : [])]),
               '',
               MODULAR_PROJECT_CONTRAST_EXAMPLE,
               '',
-              githubContext
-                ? '当前场景（GitHub 真实仓库 → 硬核模块风简历）：请严格以「已核实源码事实卡」和仓库实测评测报告为准，按仓库真实子系统拆出 4-6 个模块条目，模型名/方法名 100% 与代码一致，指标严格带实测口径（无实测数据绝不编造）；同时在返回 JSON 中增加 `"suggestedName"`（10-24 字专业中文/双语简历项目名）。'
+              hasGithubGrounding
+                ? `当前场景（GitHub 真实仓库 → 硬核模块风简历）：请严格以「已核实源码事实卡」和仓库实测评测报告为准，把其中的核心源码模块逐一拆成 4-6 个加粗模块条目，完整保留已核实的具体算法名、数据结构、规则维度与组件名，绝不稀释为空泛概括、绝不引入白名单外框架或编造虚假线上百分比${githubContext ? '；同时在返回 JSON 中增加 `"suggestedName"`（10-24 字专业中文/双语简历项目名）' : ''}。`
                 : activeBlueprint
                   ? '当前场景（基于技术实施方案蓝图 → 提炼硬核模块风简历）：把实施方案拆解为「1 句项目概述 + 4-6 个按子系统划分的加粗模块条目」，每条落到「动作 + 具体技术/模型/参数阈值 + 带口径前后对比结果」，彻底告别空泛口号与无口径百分比。'
                   : '当前场景（硬核模块风项目撰写/深化）：确保数据前提真实可落地，按核心子系统拆分 4-6 个加粗模块要点，突出硬核技术抓手、参数阈值与带基线口径的结果变化。',
@@ -1278,6 +1319,7 @@ async function expandProjectWithLlmInternal(
         params.project.userHint ? `用户补充提示（优先遵循其中提到的框架与约束）：${params.project.userHint}` : '',
         params.project.audit?.suggestedAngle ? `诊断建议切入点：${params.project.audit.suggestedAngle}` : '',
         ...(githubAudit ? ['', formatGithubAuditForPrompt(githubAudit), ''] : []),
+        ...(persistedGithub ? ['', formatPersistedGithubAnalysisForPrompt(persistedGithub), ''] : []),
         githubContext
           ? isVisikyStyle
             ? `仓库目录与实测白名单参考：\n${githubContext.originalTextDigest}`
@@ -1577,6 +1619,7 @@ export async function deepenProjectDraftWithLlm(
   const isGrowthMode = evidenceMode === 'growth_comparison';
   const isVisikyStyle = writingStyle === 'visiky';
   const isModularStyle = writingStyle === 'modular';
+  const persistedGithub = params.project.githubAnalysis ?? null;
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, projectWithDraft);
   const skillPromptBlock = buildFrameworkSkillPromptBlock(
     params.skillContext,
@@ -1610,15 +1653,17 @@ export async function deepenProjectDraftWithLlm(
               '',
               MODULAR_PROJECT_STYLE_RULES,
               ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
+              ...(persistedGithub ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
               '',
-              depthGuidance.promptBlock,
-              ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+              ...(persistedGithub
+                ? []
+                : [depthGuidance.promptBlock, ...(skillPromptBlock ? ['', skillPromptBlock] : [])]),
               '',
               MODULAR_PROJECT_CONTRAST_EXAMPLE,
               '',
               '深度重构硬性要求：',
-              '1. 【前提排雷 + 代码一致性核对】修正不现实前提（如大规模专家标注），排查并替换任何与真实组件冲突或过于宽泛的技术名词；每条模块都必须落到具体框架机制、阈值参数或工程护栏。',
-              '2. 【模块化收口】`background` 为 1 句 45-85 字项目概述；`architecture` 返回 `""`；`challenges` 严格 4-6 条、每条以 `模块名：` 开头（60-105 字）且遵循「动作 + 具体技术/阈值 + 前后对比带口径结果」；`outcomes` 返回 `[]`。',
+              '1. 【前提排雷 + 代码一致性核对】修正不现实前提（如大规模专家标注），排查并替换任何与真实组件冲突或过于宽泛的技术名词；若提供了已持久化源码审计事实卡，必须把其中的 4-6 个真实核心模块和具体算法名（如 3-Sigma/EWMA/孤立森林/MD5/BFS/贝叶斯/Playbook/五因子评分等）原汁原味写入对应模块条目，绝不稀释为空泛概括！',
+              '2. 【模块化收口】`background` 为 1 句 45-85 字痛点式项目概述（禁写“类似……助手”）；`architecture` 返回 `""`（禁写“主要负责……”总领）；`challenges` 严格 4-6 条、每条以 `模块名：` 开头（65-115 字）且遵循「动作 + 具体算法/模型/阈值 + 带口径对比或工程防错/验证结果」；`outcomes` 返回 `[]`。',
               '3. 【指标口径底线】彻底删去“大幅提升”等空话与无口径百分比，核对口径统一写入 `metricsToVerify`；`techStack` 保留 5-8 个具体组件名。',
               '请只返回合法 JSON：{ "background": "...", "architecture": "", "challenges": [...], "outcomes": [], "techStack": [...], "metricsToVerify": [...] }',
             ].join('\n')
@@ -1655,6 +1700,7 @@ export async function deepenProjectDraftWithLlm(
         '',
         `项目名称：${params.project.name}`,
         params.project.userHint ? `用户补充提示：${params.project.userHint}` : '',
+        ...(persistedGithub ? ['', formatPersistedGithubAnalysisForPrompt(persistedGithub), ''] : []),
         ...(activeBlueprint
           ? [
               '',

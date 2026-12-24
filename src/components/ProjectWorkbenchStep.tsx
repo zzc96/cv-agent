@@ -190,6 +190,48 @@ function formatGithubPhaseLabel(
   return '第 4/4 步：提炼高真实度简历...';
 }
 
+const STYLE_SHORT_LABELS: Record<ProjectWritingStyle, string> = {
+  structured: '标准结构化',
+  visiky: '大厂真人风',
+  modular: '硬核模块风',
+};
+
+function detectDraftStyleMismatch(draft: ProjectStructuredDraft): string | null {
+  const style: ProjectWritingStyle = draft.writingStyle ?? 'structured';
+  const nonEmptyChallenges = draft.challenges.map((c) => c.trim()).filter(Boolean);
+  if (style === 'modular') {
+    const modularPrefixedCount = nonEmptyChallenges.filter((c) =>
+      /^(?:[-•*▪]\s*)?(?:\*\*)?[^：:\n]{2,22}(?:\*\*)?[：:]\s*\S/.test(c),
+    ).length;
+    if (draft.architecture.trim()) {
+      return '检测到正文中仍残留旧风格的「主要负责…」总领段，且尚未按「模块名：」重构';
+    }
+    if (nonEmptyChallenges.length > 0 && modularPrefixedCount < Math.ceil(nonEmptyChallenges.length * 0.6)) {
+      return '检测到正文条目缺少「模块名：」加粗前缀（大概率还是之前其他风格的正文）';
+    }
+    if (/类似[^，。；;]{2,20}助手/.test(draft.background)) {
+      return '检测到项目概述仍残留「大厂真人风」类比句式，尚未按硬核模块风重写';
+    }
+    return null;
+  }
+  if (style === 'visiky') {
+    if (draft.outcomes.some((o) => o.trim())) {
+      return '检测到正文仍拆分了独立的量化成果段落，尚未收口为「项目描述 + 主要工作」';
+    }
+    const modularPrefixedCount = nonEmptyChallenges.filter((c) =>
+      /^(?:[-•*▪]\s*)?(?:\*\*)?[^：:\n]{2,16}(?:\*\*)?[：:]\s*\S/.test(c),
+    ).length;
+    if (nonEmptyChallenges.length > 0 && modularPrefixedCount >= Math.ceil(nonEmptyChallenges.length * 0.6)) {
+      return '检测到正文仍带有「模块名：」结构，尚未重写为大厂真人风短句';
+    }
+    return null;
+  }
+  if (!draft.architecture.trim() && draft.outcomes.every((o) => !o.trim())) {
+    return '检测到正文缺少「架构与选型权衡」与「工程与业务结果」段落，尚未按标准五段式重写';
+  }
+  return null;
+}
+
 export function ProjectWorkbenchStep({
   projects,
   selectedProjectId,
@@ -640,6 +682,66 @@ export function ProjectWorkbenchStep({
     } finally {
       setExpandingId(null);
       setExpandPhase(null);
+    }
+  }
+
+  async function handleRewriteDraftInStyle(
+    project: ProjectItem,
+    targetStyle: ProjectWritingStyle,
+  ) {
+    setWritingStyle(targetStyle);
+    const request = generation.current;
+    setDeepeningId(project.id);
+    try {
+      const rewritten = project.blueprint
+        ? await expandProjectWithLlm(settings, {
+            project,
+            track: targetTrack,
+            resume,
+            jd: activeJd,
+            conciseness,
+            evidenceMode,
+            writingStyle: targetStyle,
+            blueprint: project.blueprint,
+            skillContext,
+          })
+        : project.optimizedDraft
+          ? await deepenProjectDraftWithLlm(settings, {
+              project,
+              track: targetTrack,
+              resume,
+              jd: activeJd,
+              draft: project.optimizedDraft,
+              evidenceMode,
+              writingStyle: targetStyle,
+              blueprint: null,
+              skillContext,
+            })
+          : await expandProjectWithLlm(settings, {
+              project,
+              track: targetTrack,
+              resume,
+              jd: activeJd,
+              conciseness,
+              evidenceMode,
+              writingStyle: targetStyle,
+              skillContext,
+            });
+      if (!canApplyDraft(request, project)) return;
+      onUpdateDraft(project.id, rewritten);
+      setDetailTab('draft');
+      onNotify(
+        `已按「${STYLE_SHORT_LABELS[targetStyle]}」重写「${project.name}」正文${project.githubAnalysis ? '（已锁定源码核心模块与算法细节）' : ''}（约 ${countDraftCharacters(rewritten)} 字）。`,
+        'success',
+      );
+    } catch (err) {
+      if (request !== generation.current) return;
+      onNotify(
+        err instanceof Error ? err.message : `按「${STYLE_SHORT_LABELS[targetStyle]}」重写正文失败。`,
+        'error',
+      );
+    } finally {
+      setDeepeningId(null);
     }
   }
 
@@ -1566,7 +1668,7 @@ export function ProjectWorkbenchStep({
                               <span>
                                 {isRescanningThis
                                   ? formatGithubPhaseLabel(githubPhase)
-                                  : '重新拉取源码并重生成'}
+                                  : `重新拉取源码（${STYLE_SHORT_LABELS[writingStyle]}）`}
                               </span>
                             </button>
                           </div>
@@ -2134,44 +2236,107 @@ export function ProjectWorkbenchStep({
                           selectedProject.optimizedDraft.writingStyle ?? 'structured';
                         const isVisikyDraft = draftStyle === 'visiky';
                         const isModularDraft = draftStyle === 'modular';
+                        const styleMismatch = detectDraftStyleMismatch(selectedProject.optimizedDraft);
+                        const isRewritingDraft =
+                          deepeningId === selectedProject.id ||
+                          expandingId === selectedProject.id ||
+                          condensingId === selectedProject.id ||
+                          rescanningGithubId === selectedProject.id;
                         return (
                           <>
-                            {/* Draft format switcher */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 text-[11px]">
-                              <span className="text-[#57534e]">
-                                当前草稿呈现格式：
-                                <strong className="font-semibold text-[#171717]">
-                                  {isVisikyDraft
-                                    ? '大厂真人风（项目描述 + 主要工作 1./2./3.）'
-                                    : isModularDraft
-                                      ? '硬核模块风（项目概述 + 分模块加粗要点）'
-                                      : '标准结构化五段式'}
-                                </strong>
-                              </span>
-                              <div className="inline-flex items-center gap-1">
-                                {(
-                                  [
-                                    { id: 'structured', label: '标准五段' },
-                                    { id: 'visiky', label: '大厂真人风' },
-                                    { id: 'modular', label: '硬核模块风' },
-                                  ] as const
-                                ).map((opt) => (
+                            {/* Draft format switcher (synced with top toolbar + 1-click rewrite) */}
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e5e5e0] bg-[#faf9f6] px-3 py-2 text-[11px]">
+                                <span className="text-[#57534e]">
+                                  当前草稿呈现格式：
+                                  <strong className="font-semibold text-[#171717]">
+                                    {isVisikyDraft
+                                      ? '大厂真人风（项目描述 + 主要工作 1./2./3.）'
+                                      : isModularDraft
+                                        ? '硬核模块风（项目概述 + 分模块加粗要点）'
+                                        : '标准结构化五段式'}
+                                  </strong>
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <div className="inline-flex items-center gap-1">
+                                    {(
+                                      [
+                                        { id: 'structured', label: '标准五段' },
+                                        { id: 'visiky', label: '大厂真人风' },
+                                        { id: 'modular', label: '硬核模块风' },
+                                      ] as const
+                                    ).map((opt) => (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => {
+                                          setWritingStyle(opt.id);
+                                          patchDraft(selectedProject, { writingStyle: opt.id });
+                                        }}
+                                        className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                          draftStyle === opt.id
+                                            ? 'border-[#0f766e] bg-[#0f766e] text-white'
+                                            : 'border-[#e5e5e0] bg-white text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    ))}
+                                  </div>
                                   <button
-                                    key={opt.id}
                                     type="button"
+                                    disabled={isRewritingDraft}
                                     onClick={() =>
-                                      patchDraft(selectedProject, { writingStyle: opt.id })
+                                      void handleRewriteDraftInStyle(selectedProject, draftStyle)
                                     }
-                                    className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                                      draftStyle === opt.id
-                                        ? 'border-[#0f766e] bg-[#0f766e] text-white'
-                                        : 'border-[#e5e5e0] bg-white text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
-                                    }`}
+                                    className="inline-flex items-center gap-1 rounded border border-[#0f766e]/40 bg-white px-2 py-0.5 text-[11px] font-medium text-[#0f766e] transition-colors hover:bg-[#0f766e]/8 disabled:opacity-50"
+                                    title="基于当前项目蓝图与已保存源码审计事实卡，直接按所选风格重写正文（无需重新拉取 GitHub）"
                                   >
-                                    {opt.label}
+                                    {deepeningId === selectedProject.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="h-3 w-3" />
+                                    )}
+                                    <span>
+                                      {deepeningId === selectedProject.id
+                                        ? '正在重写...'
+                                        : `按「${STYLE_SHORT_LABELS[draftStyle]}」重写正文`}
+                                    </span>
                                   </button>
-                                ))}
+                                </div>
                               </div>
+
+                              {styleMismatch && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-3 py-2 text-[11px] text-[#92400e]">
+                                  <div className="flex items-start gap-1.5">
+                                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d97706]" />
+                                    <span>
+                                      <strong className="font-semibold">{styleMismatch}：</strong>
+                                      切换标签只改排版壳，不会自动改写正文；点击右侧按钮立即用「
+                                      {STYLE_SHORT_LABELS[draftStyle]}」重写
+                                      {selectedProject.githubAnalysis
+                                        ? '（自动保留全部已审计源码算法细节，无需重拉仓库）'
+                                        : ''}
+                                      。
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={isRewritingDraft}
+                                    onClick={() =>
+                                      void handleRewriteDraftInStyle(selectedProject, draftStyle)
+                                    }
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#0f766e] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#115e59] disabled:opacity-50"
+                                  >
+                                    {deepeningId === selectedProject.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="h-3 w-3" />
+                                    )}
+                                    <span>一键按「{STYLE_SHORT_LABELS[draftStyle]}」重写正文</span>
+                                  </button>
+                                </div>
+                              )}
                             </div>
 
                             {/* Background / 项目描述 / 项目概述 */}
