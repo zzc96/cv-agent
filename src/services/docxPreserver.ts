@@ -374,6 +374,53 @@ function buildDraftParagraphs(
     return result;
   }
 
+  if (draft.writingStyle === 'modular') {
+    if (draft.background.trim()) {
+      result.push(
+        cloneStyledParagraph(doc, bodyTemplateP, [
+          { text: `${textBullet}项目概述：`, bold: true },
+          { text: draft.background.trim(), bold: false },
+        ]),
+      );
+    }
+
+    const rawItems = [
+      ...(draft.architecture.trim() ? [draft.architecture.trim()] : []),
+      ...draft.challenges,
+      ...draft.outcomes,
+    ]
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    for (const rawItem of rawItems) {
+      const cleaned = rawItem
+        .replace(/^(?:[-•*▪]\s*|\d+\s*[.、)）]\s*)/, '')
+        .replace(
+          /^\*\*([^*]+?)\*\*\s*[:：]?\s*/,
+          (_, g1: string) => `${g1.replace(/[：:]\s*$/, '').trim()}：`,
+        )
+        .trim();
+      const match = /^([^：:\n]{2,22})[：:]\s*(.+)$/s.exec(cleaned);
+      if (match) {
+        result.push(
+          cloneStyledParagraph(doc, bodyTemplateP, [
+            {
+              text: `${textBullet}${match[1].replace(/\*\*/g, '').replace(/[：:]\s*$/, '').trim()}：`,
+              bold: true,
+            },
+            { text: match[2].trim(), bold: false },
+          ]),
+        );
+      } else {
+        result.push(
+          cloneStyledParagraph(doc, bodyTemplateP, [{ text: `${textBullet}${cleaned}`, bold: false }]),
+        );
+      }
+    }
+
+    return result;
+  }
+
   if (draft.background.trim()) {
     result.push(
       cloneStyledParagraph(doc, bodyTemplateP, [

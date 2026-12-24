@@ -570,13 +570,17 @@ export function ProjectWorkbenchStep({
           ? conciseness === 'concise'
             ? '大厂真人风精炼版'
             : '大厂真人风（项目描述+主要工作）'
-          : evidenceMode === 'growth_comparison'
+          : writingStyle === 'modular'
             ? conciseness === 'concise'
-              ? '精炼对比成长版'
-              : '解题对比与成长版'
-            : conciseness === 'concise'
-              ? '精炼紧凑版'
-              : '深度主力版';
+              ? '硬核模块风精炼版'
+              : '硬核模块风（项目概述+分模块要点）'
+            : evidenceMode === 'growth_comparison'
+              ? conciseness === 'concise'
+                ? '精炼对比成长版'
+                : '解题对比与成长版'
+              : conciseness === 'concise'
+                ? '精炼紧凑版'
+                : '深度主力版';
       onNotify(
         `已完成「${project.name}」双层生成：技术实施方案（${blueprint.evolutionStages.length} 阶段）+ ${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
@@ -615,13 +619,17 @@ export function ProjectWorkbenchStep({
           ? conciseness === 'concise'
             ? '大厂真人风精炼版'
             : '大厂真人风（项目描述+主要工作）'
-          : evidenceMode === 'growth_comparison'
+          : writingStyle === 'modular'
             ? conciseness === 'concise'
-              ? '精炼对比成长版'
-              : '解题对比与成长版'
-            : conciseness === 'concise'
-              ? '精炼紧凑版'
-              : '深度主力版';
+              ? '硬核模块风精炼版'
+              : '硬核模块风（项目概述+分模块要点）'
+            : evidenceMode === 'growth_comparison'
+              ? conciseness === 'concise'
+                ? '精炼对比成长版'
+                : '解题对比与成长版'
+              : conciseness === 'concise'
+                ? '精炼紧凑版'
+                : '深度主力版';
       onNotify(
         `已按当前技术实施方案重炼「${project.name}」的${modeLabel}简历正文（约 ${countDraftCharacters(draft)} 字）。`,
         'success',
@@ -654,7 +662,7 @@ export function ProjectWorkbenchStep({
       if (!canApplyDraft(request, project)) return;
       onUpdateDraft(project.id, deepened);
       onNotify(
-        `已完成「${project.name}」${writingStyle === 'visiky' ? '大厂真人风重写与前提排雷' : evidenceMode === 'growth_comparison' ? '解题对比深化与前提排雷' : '前提排雷与底层原理深化'}（约 ${countDraftCharacters(deepened)} 字）。`,
+        `已完成「${project.name}」${writingStyle === 'visiky' ? '大厂真人风重写与前提排雷' : writingStyle === 'modular' ? '硬核模块风重构与口径核对' : evidenceMode === 'growth_comparison' ? '解题对比深化与前提排雷' : '前提排雷与底层原理深化'}（约 ${countDraftCharacters(deepened)} 字）。`,
         'success',
       );
     } catch (err) {
@@ -833,7 +841,21 @@ export function ProjectWorkbenchStep({
                         : 'text-[#57534e] hover:text-[#171717]'
                     }`}
                   >
-                    大厂真人风（项目描述+主要工作）
+                    大厂真人风（描述+主要工作）
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={writingStyle === 'modular'}
+                    onClick={() => setWritingStyle('modular')}
+                    title="借鉴 Adaptive-RAG 工程简历范式：1 句「项目概述」+ 4-6 个加粗技术模块要点（动作 + 具体技术/阈值 + 带口径前后对比结果），最适合硬核 AI/RAG/Agent 主力项目"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      writingStyle === 'modular'
+                        ? 'bg-white text-[#0f766e] shadow-xs'
+                        : 'text-[#57534e] hover:text-[#171717]'
+                    }`}
+                  >
+                    硬核模块风（概述+分模块要点）
                   </button>
                 </div>
 
@@ -910,6 +932,12 @@ export function ProjectWorkbenchStep({
               <div className="rounded-lg border border-[#0f766e]/20 bg-[#0f766e]/[0.04] px-3 py-1.5 text-[11px] leading-relaxed text-[#115e59]">
                 <strong className="font-semibold">大厂真人风项目写法：</strong>
                 只输出「项目描述 + 主要工作（1. / 2. / 3.）」，用克制自然的短句把核心能力建设、顽疾攻克与技术抓手融在人话里，告别 AI 五段报告腔与技术栈墙。
+              </div>
+            )}
+            {writingStyle === 'modular' && (
+              <div className="rounded-lg border border-[#0f766e]/20 bg-[#0f766e]/[0.04] px-3 py-1.5 text-[11px] leading-relaxed text-[#115e59]">
+                <strong className="font-semibold">硬核模块风（Adaptive-RAG 范式）：</strong>
+                1 句「项目概述」+ 4-6 个按子系统拆分的加粗模块要点（如架构设计 / 检索优化 / 上下文压缩 / 兜底与护栏），每条遵循「动作 + 具体技术与阈值 + 带口径前后对比结果」，严守代码与模型名强一致底线。
               </div>
             )}
             {evidenceMode === 'growth_comparison' && (
@@ -1345,6 +1373,11 @@ export function ProjectWorkbenchStep({
                         {project.optimizedDraft?.writingStyle === 'visiky' && (
                           <span className="rounded border border-[#0f766e]/25 bg-[#0f766e]/8 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
                             真人风
+                          </span>
+                        )}
+                        {project.optimizedDraft?.writingStyle === 'modular' && (
+                          <span className="rounded border border-[#0f766e]/25 bg-[#0f766e]/8 px-1.5 py-0.5 text-[10px] font-medium text-[#0f766e]">
+                            模块风
                           </span>
                         )}
                         {project.blueprint && (
@@ -1804,7 +1837,11 @@ export function ProjectWorkbenchStep({
                           ? conciseness === 'concise'
                             ? '双层生成：方案 + 精炼真人风'
                             : '双层生成：方案 + 大厂真人风'
-                          : evidenceMode === 'growth_comparison'
+                          : writingStyle === 'modular'
+                            ? conciseness === 'concise'
+                              ? '双层生成：方案 + 精炼模块风'
+                              : '双层生成：方案 + 硬核模块风'
+                            : evidenceMode === 'growth_comparison'
                             ? conciseness === 'concise'
                               ? '双层生成：方案 + 精炼对比版'
                               : '双层生成：方案 + 对比成长版'
@@ -2093,7 +2130,10 @@ export function ProjectWorkbenchStep({
                   {selectedProject.optimizedDraft ? (
                     <div className="space-y-5">
                       {(() => {
-                        const isVisikyDraft = selectedProject.optimizedDraft.writingStyle === 'visiky';
+                        const draftStyle: ProjectWritingStyle =
+                          selectedProject.optimizedDraft.writingStyle ?? 'structured';
+                        const isVisikyDraft = draftStyle === 'visiky';
+                        const isModularDraft = draftStyle === 'modular';
                         return (
                           <>
                             {/* Draft format switcher */}
@@ -2103,29 +2143,48 @@ export function ProjectWorkbenchStep({
                                 <strong className="font-semibold text-[#171717]">
                                   {isVisikyDraft
                                     ? '大厂真人风（项目描述 + 主要工作 1./2./3.）'
-                                    : '标准结构化五段式'}
+                                    : isModularDraft
+                                      ? '硬核模块风（项目概述 + 分模块加粗要点）'
+                                      : '标准结构化五段式'}
                                 </strong>
                               </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  patchDraft(selectedProject, {
-                                    writingStyle: isVisikyDraft ? 'structured' : 'visiky',
-                                  })
-                                }
-                                className="rounded border border-[#e5e5e0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#0f766e] hover:border-[#0f766e]/40"
-                              >
-                                {isVisikyDraft ? '切换为标准五段标签' : '切换为「项目描述 + 主要工作」导出格式'}
-                              </button>
+                              <div className="inline-flex items-center gap-1">
+                                {(
+                                  [
+                                    { id: 'structured', label: '标准五段' },
+                                    { id: 'visiky', label: '大厂真人风' },
+                                    { id: 'modular', label: '硬核模块风' },
+                                  ] as const
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() =>
+                                      patchDraft(selectedProject, { writingStyle: opt.id })
+                                    }
+                                    className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                      draftStyle === opt.id
+                                        ? 'border-[#0f766e] bg-[#0f766e] text-white'
+                                        : 'border-[#e5e5e0] bg-white text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
 
-                            {/* Background / 项目描述 */}
+                            {/* Background / 项目描述 / 项目概述 */}
                             <div>
                               <label
                                 htmlFor="draft-background"
                                 className="mb-1.5 block text-xs font-semibold text-[#171717]"
                               >
-                                {isVisikyDraft ? '项目描述（1-2 句平实大白话）' : '业务背景与约束'}
+                                {isVisikyDraft
+                                  ? '项目描述（1-2 句平实大白话）'
+                                  : isModularDraft
+                                    ? '项目概述（1 句直击痛点与系统定位）'
+                                    : '业务背景与约束'}
                               </label>
                               <textarea
                                 id="draft-background"
@@ -2137,43 +2196,53 @@ export function ProjectWorkbenchStep({
                                 placeholder={
                                   isVisikyDraft
                                     ? '面向谁、做什么产品/系统、核心功能是什么，可用一句熟知产品类比让人秒懂...'
-                                    : undefined
+                                    : isModularDraft
+                                      ? '针对传统方案的痛点 A 与痛点 B，设计并实现了基于 XXX 的 YYY 系统...'
+                                      : undefined
                                 }
                                 className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
                               />
                             </div>
 
-                            {/* Architecture / 主要工作总领 */}
-                            <div>
-                              <label
-                                htmlFor="draft-architecture"
-                                className="mb-1.5 block text-xs font-semibold text-[#171717]"
-                              >
-                                {isVisikyDraft ? '主要工作总领（可选，1 句定调职责）' : '架构与选型权衡'}
-                              </label>
-                              <textarea
-                                id="draft-architecture"
-                                rows={isVisikyDraft ? 2 : 4}
-                                value={selectedProject.optimizedDraft.architecture}
-                                onChange={(e) =>
-                                  patchDraft(selectedProject, { architecture: e.target.value })
-                                }
-                                placeholder={
-                                  isVisikyDraft
-                                    ? '可选，例如：在该项目中主要负责混合检索建设以及离线评测治理'
-                                    : undefined
-                                }
-                                className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
-                              />
-                            </div>
+                            {/* Architecture / 主要工作总领 (hidden when empty in modular mode) */}
+                            {(!isModularDraft || selectedProject.optimizedDraft.architecture.trim()) && (
+                              <div>
+                                <label
+                                  htmlFor="draft-architecture"
+                                  className="mb-1.5 block text-xs font-semibold text-[#171717]"
+                                >
+                                  {isVisikyDraft
+                                    ? '主要工作总领（可选，1 句定调职责）'
+                                    : isModularDraft
+                                      ? '补充首条模块（导出时排在分模块要点首位，留空即可）'
+                                      : '架构与选型权衡'}
+                                </label>
+                                <textarea
+                                  id="draft-architecture"
+                                  rows={isVisikyDraft || isModularDraft ? 2 : 4}
+                                  value={selectedProject.optimizedDraft.architecture}
+                                  onChange={(e) =>
+                                    patchDraft(selectedProject, { architecture: e.target.value })
+                                  }
+                                  placeholder={
+                                    isVisikyDraft
+                                      ? '可选，例如：在该项目中主要负责混合检索建设以及离线评测治理'
+                                      : undefined
+                                  }
+                                  className="w-full rounded-lg border border-[#e5e5e0] p-3 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
+                                />
+                              </div>
+                            )}
 
-                            {/* Challenges / 主要工作分条 */}
+                            {/* Challenges / 主要工作分条 / 分技术模块要点 */}
                             <div className="space-y-2">
                               <div className="flex items-center justify-between">
                                 <span className="text-xs font-semibold text-[#171717]">
                                   {isVisikyDraft
                                     ? '主要工作分条（导出时自动编号为 1. / 2. / 3.）'
-                                    : '核心工程难点与解法'}
+                                    : isModularDraft
+                                      ? '核心技术模块要点（以「模块名：」开头，导出自动加粗模块标题）'
+                                      : '核心工程难点与解法'}
                                 </span>
                                 <button
                                   type="button"
@@ -2181,7 +2250,13 @@ export function ProjectWorkbenchStep({
                                   className="inline-flex items-center gap-1 text-xs font-medium text-[#0f766e] hover:underline"
                                 >
                                   <Plus className="h-3.5 w-3.5" />
-                                  <span>{isVisikyDraft ? '添加一条主要工作' : '添加一条难点'}</span>
+                                  <span>
+                                    {isVisikyDraft
+                                      ? '添加一条主要工作'
+                                      : isModularDraft
+                                        ? '添加一个技术模块'
+                                        : '添加一条难点'}
+                                  </span>
                                 </button>
                               </div>
                               <div className="space-y-2.5">
@@ -2204,7 +2279,9 @@ export function ProjectWorkbenchStep({
                                           placeholder={
                                             isVisikyDraft
                                               ? '主导搭建什么能力 / 攻克什么具体顽疾 / 建立了什么机制并带来什么落地变化...'
-                                              : '问题现象 -> 定位过程 -> 工程解法与权衡...'
+                                              : isModularDraft
+                                                ? '模块名：动作 + 具体技术/模型/参数阈值 + 前后量化对比与口径（如 检索优化：实现 BM25 + bge-small 混合检索与 RRF 融合...）'
+                                                : '问题现象 -> 定位过程 -> 工程解法与权衡...'
                                           }
                                           className="flex-1 rounded-lg border border-[#e5e5e0] p-2.5 text-xs leading-relaxed text-[#171717] focus:border-[#0f766e] focus:outline-none"
                                         />
@@ -2212,7 +2289,13 @@ export function ProjectWorkbenchStep({
                                           type="button"
                                           onClick={() => removeListItem(selectedProject, 'challenges', idx)}
                                           className="mt-1 rounded p-1.5 text-[#57534e] hover:text-[#be123c]"
-                                          aria-label={isVisikyDraft ? '删除该条工作' : '删除该条难点'}
+                                          aria-label={
+                                            isVisikyDraft
+                                              ? '删除该条工作'
+                                              : isModularDraft
+                                                ? '删除该技术模块'
+                                                : '删除该条难点'
+                                          }
                                         >
                                           <X className="h-3.5 w-3.5" />
                                         </button>
@@ -2236,14 +2319,17 @@ export function ProjectWorkbenchStep({
                               </div>
                             </div>
 
-                            {/* Outcomes (hidden when empty in Visiky style so editor stays minimalist) */}
-                            {(!isVisikyDraft || selectedProject.optimizedDraft.outcomes.some((o) => o.trim())) && (
+                            {/* Outcomes (hidden when empty in Visiky & Modular styles) */}
+                            {((!isVisikyDraft && !isModularDraft) ||
+                              selectedProject.optimizedDraft.outcomes.some((o) => o.trim())) && (
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between">
                                   <span className="text-xs font-semibold text-[#171717]">
                                     {isVisikyDraft
                                       ? '补充成效要点（导出时将顺延接在主要工作后编号）'
-                                      : '工程与业务结果（量化变化或实施前后对比）'}
+                                      : isModularDraft
+                                        ? '补充模块要点（导出时将顺延附在模块列表末尾）'
+                                        : '工程与业务结果（量化变化或实施前后对比）'}
                                   </span>
                                   <button
                                     type="button"
@@ -2303,7 +2389,9 @@ export function ProjectWorkbenchStep({
                               <span className="block text-xs font-semibold text-[#171717]">
                                 {isVisikyDraft
                                   ? '项目技术栈（大厂真人风下仅供面试备考与匹配，导出简历不单列技术栈墙）'
-                                  : '项目技术栈'}
+                                  : isModularDraft
+                                    ? '项目技术栈（硬核模块风下组件已融入各模块条目，此处仅供面试备考与匹配，导出简历不单列）'
+                                    : '项目技术栈'}
                               </span>
                     <div className="flex flex-wrap gap-1.5">
                       {selectedProject.optimizedDraft.techStack.map((tech, idx) => (
@@ -2614,7 +2702,11 @@ function ProjectBlueprintPanel({
                 ? conciseness === 'concise'
                   ? '精炼真人风'
                   : '大厂真人风'
-                : evidenceMode === 'growth_comparison'
+                : writingStyle === 'modular'
+                  ? conciseness === 'concise'
+                    ? '精炼模块风'
+                    : '硬核模块风'
+                  : evidenceMode === 'growth_comparison'
                   ? conciseness === 'concise'
                     ? '精炼对比版'
                     : '对比成长版'

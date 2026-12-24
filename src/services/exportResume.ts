@@ -17,6 +17,35 @@ export function getVisikyMainWorkItems(draft: ProjectStructuredDraft): string[] 
     .filter(Boolean);
 }
 
+export function parseModularBullet(text: string): { title: string; body: string } {
+  const cleaned = text
+    .trim()
+    .replace(/^(?:[-•*▪]\s*|\d+\s*[.、)）]\s*)/, '')
+    .replace(/^\*\*([^*]+?)\*\*\s*[:：]?\s*/, (_, g1: string) => `${g1.replace(/[：:]\s*$/, '').trim()}：`)
+    .trim();
+  const match = /^([^：:\n]{2,22})[：:]\s*(.+)$/s.exec(cleaned);
+  if (match) {
+    return {
+      title: match[1].replace(/\*\*/g, '').replace(/[：:]\s*$/, '').trim(),
+      body: match[2].trim(),
+    };
+  }
+  return { title: '', body: cleaned };
+}
+
+export function getModularWorkItems(
+  draft: ProjectStructuredDraft,
+): Array<{ title: string; body: string }> {
+  return [
+    ...(draft.architecture.trim() ? [draft.architecture.trim()] : []),
+    ...draft.challenges,
+    ...draft.outcomes,
+  ]
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map(parseModularBullet);
+}
+
 export function formatStructuredDraftToMarkdown(
   draft: ProjectStructuredDraft,
   bulletSymbol = '-',
@@ -47,6 +76,20 @@ export function formatStructuredDraftToMarkdown(
   }
 
   const bullet = bulletSymbol.trim() || '-';
+  if (draft.writingStyle === 'modular') {
+    const lines: string[] = [];
+    if (draft.background.trim()) {
+      lines.push(`**项目概述**：${draft.background.trim()}`);
+    }
+    const modules = getModularWorkItems(draft);
+    for (const mod of modules) {
+      lines.push(
+        mod.title ? `${bullet} **${mod.title}：** ${mod.body}` : `${bullet} ${mod.body}`,
+      );
+    }
+    return lines.join('\n');
+  }
+
   const lines: string[] = [];
 
   if (draft.background.trim()) {

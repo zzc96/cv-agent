@@ -12,6 +12,7 @@ import type {
   ProjectAudit,
   ProjectBlueprint,
   ProjectItem,
+  ProjectSpokenPitch,
   ProjectStructuredDraft,
   ResumeDoc,
   ResumeLayoutProfile,
@@ -74,6 +75,7 @@ export type WorkspaceAction =
     }
   | { type: 'UPDATE_PROJECT_BLUEPRINT'; projectId: string; blueprint: ProjectBlueprint | null }
   | { type: 'SET_PROJECT_INTERVIEW_QAS'; projectId: string; qas: InterviewQA[] }
+  | { type: 'SET_PROJECT_SPOKEN_PITCH'; projectId: string; pitch: ProjectSpokenPitch | null }
   | { type: 'SET_TAILORED_DIFF'; diff: TailoredSummaryDiff | null }
   | { type: 'SET_COACH_MODE'; mode: CoachMode }
   | { type: 'APPEND_COACH_MESSAGE'; threadKey: string; message: CoachMessage }
@@ -690,6 +692,14 @@ function reduceWorkspace(state: WorkspaceState, action: WorkspaceAction): Worksp
         ...state,
         projects: state.projects.map((project) =>
           project.id === action.projectId ? { ...project, interviewQAs: action.qas, interviewQAsStale: false } : project,
+        ),
+      };
+
+    case 'SET_PROJECT_SPOKEN_PITCH':
+      return {
+        ...state,
+        projects: state.projects.map((project) =>
+          project.id === action.projectId ? { ...project, spokenPitch: action.pitch } : project,
         ),
       };
 

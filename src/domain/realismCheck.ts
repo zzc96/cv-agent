@@ -37,6 +37,8 @@ const EXTREME_METRIC_PATTERNS: Array<{ label: string; regex: RegExp }> = [
 ];
 
 const VERIFY_MARKER_REGEX = /[\[【]\s*待(?:核实|确认)/;
+const CALIBRATED_EVAL_SCOPE_REGEX =
+  /(?:\d+\s*条(?:评测|测试|查询|样题|样本)|同模型裁判|离线(?:评测|测试)集|覆盖层|评测报告|实测(?:口径|基准))/;
 
 const VAGUE_PHRASE_PATTERNS: Array<{ phrase: string; regex: RegExp }> = [
   { phrase: '负责开发', regex: /负责开发/ },
@@ -136,9 +138,16 @@ export function lintProjectDraft(
 
   // 1. Grounding completeness
   const isVisikyStyle = draft.writingStyle === 'visiky';
+  const isModularStyle = draft.writingStyle === 'modular';
   const missingParts: string[] = [];
   if (draft.background.trim().length < 15) {
-    missingParts.push(isVisikyStyle ? '项目描述过短（少于 15 字）' : '项目背景过短（少于 15 字）');
+    missingParts.push(
+      isVisikyStyle
+        ? '项目描述过短（少于 15 字）'
+        : isModularStyle
+          ? '项目概述过短（少于 15 字）'
+          : '项目背景过短（少于 15 字）',
+    );
   }
   const nonEmptyChallenges = draft.challenges.filter((c) => c.trim().length > 0);
   const nonEmptyOutcomes = draft.outcomes.filter((o) => o.trim().length > 0);
@@ -149,6 +158,10 @@ export function lintProjectDraft(
       draft.architecture.trim().length < 15
     ) {
       missingParts.push('缺少主要工作内容');
+    }
+  } else if (isModularStyle) {
+    if (nonEmptyChallenges.length < 2 && nonEmptyOutcomes.length === 0) {
+      missingParts.push('缺少按技术模块拆分的要点（建议至少 3-6 条）');
     }
   } else {
     if (nonEmptyChallenges.length === 0) {
@@ -166,7 +179,9 @@ export function lintProjectDraft(
       excerpt: draft.background.trim().slice(0, 60) || '(内容为空)',
       suggestion: isVisikyStyle
         ? '补充 1-2 句平实的项目描述，以及 2-4 条包含具体做法、攻克顽疾或落地变化的主要工作分条。'
-        : '补充真实业务背景、至少 1 条具体工程难点，以及带口径的量化结果或实施前后工程对比（未核实数字请用 [待核实] 标注）。',
+        : isModularStyle
+          ? '补充 1 句直击痛点的项目概述，以及 4-6 条「模块名：动作 + 具体技术/阈值 + 前后量化对比或工程结果（带口径）」分条。'
+          : '补充真实业务背景、至少 1 条具体工程难点，以及带口径的量化结果或实施前后工程对比（未核实数字请用 [待核实] 标注）。',
     });
   }
 
@@ -210,7 +225,7 @@ export function lintProjectDraft(
   const sentences = collectSentences(draft);
   const flaggedExtremeExcerpts = new Set<string>();
   for (const sentence of sentences) {
-    if (VERIFY_MARKER_REGEX.test(sentence)) {
+    if (VERIFY_MARKER_REGEX.test(sentence) || CALIBRATED_EVAL_SCOPE_REGEX.test(sentence)) {
       continue;
     }
     for (const pattern of EXTREME_METRIC_PATTERNS) {

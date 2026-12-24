@@ -2237,6 +2237,120 @@ describe('framework official-docs knowledge base skills (RAGFlow anchored)', () 
     expect(deepenReq.messages[0].content).toContain('大厂真人两段式收口');
     expect(deepenReq.messages[0].content).not.toContain('TypedDict State + Annotated Reducer');
   });
+
+  it('supports modular (Adaptive-RAG style) writingStyle and generates 3-minute spoken pitch with limitations & module probes', async () => {
+    const modularPayload = {
+      background:
+        '针对传统 FAQ 客服长尾命中率低与常规 RAG 幻觉严重的痛点，设计并实现了基于 Adaptive-RAG 的多智能体电商客服系统。',
+      architecture: 'ignored-in-modular',
+      challenges: [
+        '- 架构设计：基于 LangGraph 搭建状态机与四路复杂度路由，在 100 条测试集（含歧义覆盖层）上意图识别准确率达 97%。',
+        '检索优化：实现 BM25 与本地 bge-small-zh-v1.5 混合检索并通过 RRF + bge-reranker-base 精排，在 65 条评测集上 P@1 由 76.9% 提升至 89.2%，Recall@3 提升至 97.7%。',
+        '上下文压缩与记忆管理：开发 128k Token 预算管理与三层压缩流水线，利用率 50%~70% 时收紧工具输出体积，>85% 触发自动压缩。',
+        '兜底与护栏机制：服务端实现写操作待确认令牌与幂等指纹，配合 Self-RAG 自纠错在 65 条离线评测集（同模型裁判）上将幻觉率从 20% 压降至 0%。',
+      ],
+      outcomes: [],
+      techStack: ['Python', 'LangGraph', 'BM25', 'bge-small-zh-v1.5', 'bge-reranker-base', 'FastAPI'],
+      metricsToVerify: ['核对 65 条评测集规模与同模型裁判口径'],
+    };
+
+    const spokenPitchPayload = {
+      sections: {
+        background: '我介绍一下基于 Adaptive-RAG 的电商客服系统。传统单链路 RAG 无法区分简单问候、复杂售后和高危写操作。',
+        coreProblem: '核心矛盾在于不同问题的处理成本和误操作代价完全不一致。',
+        solution: '主线是四条路径、两层检索、一层工具隔离：用 BM25 + 向量 RRF 融合而不直接加权求和，因为两路分数量纲不同。',
+        engineeringGuarantee: '通过 LangGraph 单职责节点、依赖分层降级与 65 条离线评测集保障稳定性。',
+        resultsAndLimitation: '在 65 条评测集上 P@1 从 76.9% 提升到 89.2%；局限是评测集规模仍偏小且意图 100% 包含覆盖层。',
+      },
+      timeCompressionTip: '时间紧张时压背景和工程保障，保住解决方案主线与反例取舍。',
+      selfCheckItems: ['是否带了 65 条评测集与同模型裁判口径', '精排模型是否说成 bge-reranker-base 而非 Cohere'],
+      moduleProbes: [
+        {
+          module: '检索优化',
+          question: '为什么用 RRF 而不是 BM25 与向量分数直接加权求和？',
+          briefAnswer: 'BM25 分数无上界而余弦相似度有界，两路量纲不一致，直接相加极易被 BM25 主导。',
+        },
+      ],
+    };
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(modularPayload) } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(spokenPitchPayload) } }] }), {
+          status: 200,
+        }),
+      );
+    globalThis.fetch = fetchMock;
+
+    const proj = {
+      id: 'proj_adaptive_rag',
+      name: 'Adaptive-RAG 多智能体电商客服系统',
+      companyOrContext: '开源项目',
+      period: '2026.01 - 2026.08',
+      role: '核心开发者',
+      source: 'added_by_name' as const,
+      userHint: '',
+      originalText: '',
+      githubAnalysis: {
+        repoUrl: 'https://github.com/JEen-wang/Adaptive-rag',
+        branch: 'main',
+        fetchMode: 'github_api' as const,
+        totalRepoFiles: 120,
+        docFiles: ['README.md', 'eval/MEASURED.md'],
+        sourceFiles: ['app/agents/graph.py', 'app/retrieval/hybrid.py'],
+        verifiedTechStack: ['Python', 'LangGraph', 'FastAPI', 'bge-reranker-base'],
+        coreModules: [],
+        notImplementedBoundaries: ['未接入 Cohere API，精排使用本地 bge-reranker-base'],
+        analyzedAt: '2026-12-24T00:00:00Z',
+      },
+      decision: 'keep' as const,
+      audit: null,
+      optimizedDraft: null,
+      realismFindings: [],
+      interviewQAs: [],
+    };
+
+    const draft = await expandProjectWithLlm(makeSettings(), {
+      project: proj,
+      track: 'agent',
+      resume: null,
+      jd: null,
+      writingStyle: 'modular',
+    });
+
+    expect(draft.writingStyle).toBe('modular');
+    expect(draft.architecture).toBe('');
+    expect(draft.outcomes).toEqual([]);
+    expect(draft.challenges).toHaveLength(4);
+    expect(draft.challenges[0]).toMatch(/^架构设计：/);
+    expect(computeRealismScore(lintProjectDraft(draft, proj.name))).toBe(100);
+
+    const expandReq = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(expandReq.messages[0].content).toContain('硬核模块风项目写法');
+    expect(expandReq.messages[0].content).toContain('数字必须带口径');
+
+    const { generateProjectSpokenPitchWithLlm } = await import('./agentWorkflows');
+    const pitch = await generateProjectSpokenPitchWithLlm(makeSettings(), {
+      project: { ...proj, optimizedDraft: draft },
+      track: 'agent',
+      jd: null,
+    });
+    expect(pitch.fullScript).toContain('四条路径、两层检索、一层工具隔离');
+    expect(pitch.sections.resultsAndLimitation).toContain('局限');
+    expect(pitch.moduleProbes).toHaveLength(1);
+    expect(pitch.selfCheckItems).toHaveLength(2);
+    const pitchReq = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(pitchReq.messages[1].content).toContain('未接入 Cohere API');
+  });
 });
 
 

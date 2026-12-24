@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCopy,
@@ -9,6 +10,7 @@ import {
   Layers,
   Loader2,
   MessageSquare,
+  RefreshCw,
   Send,
   Sparkles,
   Square,
@@ -28,6 +30,7 @@ import type {
   JobDescription,
   LlmSettings,
   ProjectItem,
+  ProjectSpokenPitch,
   ResumeDoc,
   TailoredSummaryDiff,
   TargetTrackId,
@@ -35,6 +38,7 @@ import type {
 import {
   askInterviewCoachWithLlm,
   generateInterviewQAsWithLlm,
+  generateProjectSpokenPitchWithLlm,
   type FrameworkSkillContextInput,
 } from '../services/agentWorkflows';
 
@@ -53,6 +57,7 @@ interface InterviewCoachStepProps {
   onSetCoachMode: (mode: CoachMode) => void;
   coachThreads: Record<string, CoachMessage[]>;
   onSetProjectQAs: (projectId: string, qas: InterviewQA[]) => void;
+  onSetProjectSpokenPitch: (projectId: string, pitch: ProjectSpokenPitch | null) => void;
   onAppendCoachMessage: (threadKey: string, message: CoachMessage) => void;
   onClearCoachThread: (threadKey: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'success' | 'error') => void;
@@ -110,6 +115,7 @@ export function InterviewCoachStep({
   onSetCoachMode,
   coachThreads,
   onSetProjectQAs,
+  onSetProjectSpokenPitch,
   onAppendCoachMessage,
   onClearCoachThread,
   onNotify,
@@ -117,6 +123,9 @@ export function InterviewCoachStep({
   const [categoryFilter, setCategoryFilter] = useState<'all' | InterviewCategory>('all');
   const [expandedQaIds, setExpandedQaIds] = useState<Record<string, boolean>>({});
   const [generatingQas, setGeneratingQas] = useState(false);
+  const [generatingPitch, setGeneratingPitch] = useState(false);
+  const [pitchExpanded, setPitchExpanded] = useState(true);
+  const [pitchViewMode, setPitchViewMode] = useState<'sections' | 'full'>('sections');
   const [chatInput, setChatInput] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
@@ -124,6 +133,7 @@ export function InterviewCoachStep({
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatRef = useRef<HTMLDivElement | null>(null);
   const qaRequest = useRef<AbortController | null>(null);
+  const pitchRequest = useRef<AbortController | null>(null);
 
   const keptProjects = projects.filter((p) => p.decision === 'keep');
   const activeProject =
@@ -192,6 +202,7 @@ export function InterviewCoachStep({
     return () => {
       abortControllerRef.current?.abort();
       qaRequest.current?.abort();
+      pitchRequest.current?.abort();
     };
   }, [targetTrack, activeJd]);
 
@@ -232,6 +243,35 @@ export function InterviewCoachStep({
     } finally {
       qaRequest.current = null;
       setGeneratingQas(false);
+    }
+  }
+
+  async function handleGenerateSpokenPitch() {
+    if (!activeProject) return;
+    const request = new AbortController();
+    pitchRequest.current = request;
+    setGeneratingPitch(true);
+    try {
+      const pitch = await generateProjectSpokenPitchWithLlm(settings, {
+        project: activeProject,
+        track: targetTrack,
+        jd: activeJd,
+        signal: request.signal,
+        skillContext,
+      });
+      if (request.signal.aborted) return;
+      onSetProjectSpokenPitch(activeProject.id, pitch);
+      setPitchExpanded(true);
+      onNotify(
+        `已为「${activeProject.name}」生成约 ${pitch.fullScript.replace(/\s+/g, '').length} 字的三分钟口播自述稿（含带口径结果、主动局限与 ${pitch.moduleProbes.length} 条模块追问）。`,
+        'success',
+      );
+    } catch (err) {
+      if (request.signal.aborted) return;
+      onNotify(err instanceof Error ? err.message : '生成三分钟口播自述失败。', 'error');
+    } finally {
+      pitchRequest.current = null;
+      setGeneratingPitch(false);
     }
   }
 
@@ -355,7 +395,7 @@ export function InterviewCoachStep({
                 <button
                   key={project.id}
                   type="button"
-                  disabled={generatingQas}
+                  disabled={generatingQas || generatingPitch}
                   onClick={() => {
                     onSelectProject(project.id);
                     setCategoryFilter('all');
@@ -367,9 +407,16 @@ export function InterviewCoachStep({
                   }`}
                 >
                   <span className="line-clamp-2 text-xs font-medium">{project.name}</span>
-                  <span className="shrink-0 rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#57534e]">
-                    {project.interviewQAs.length}题
-                  </span>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#57534e]">
+                      {project.interviewQAs.length}题
+                    </span>
+                    {project.spokenPitch && (
+                      <span className="rounded border border-[#0f766e]/25 bg-[#0f766e]/10 px-1 py-0.5 text-[9px] font-medium text-[#0f766e]">
+                        3分钟稿
+                      </span>
+                    )}
+                  </div>
                 </button>
               );
             })}
@@ -393,25 +440,271 @@ export function InterviewCoachStep({
                   <h2 className="text-sm font-semibold text-[#171717]">专业面试官深挖题库</h2>
                   <p className="mt-0.5 text-xs text-[#57534e]">当前项目：{activeProject.name}</p>
                 </div>
-                <button
-                  type="button"
-                  disabled={generatingQas}
-                  onClick={handleGenerateQAs}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-60"
-                >
-                  {generatingQas ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5" />
-                  )}
-                  <span>{generatingQas ? '正在生成深挖题...' : 'AI 生成专业面试题 (5道)'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={generatingPitch || generatingQas}
+                    onClick={() => void handleGenerateSpokenPitch()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#0f766e]/40 bg-[#0f766e]/8 px-3 py-2 text-xs font-medium text-[#0f766e] hover:bg-[#0f766e]/15 disabled:opacity-60"
+                    title="生成五段式约 850 字的三分钟项目口播自述（含解决方案反例取舍、带口径结果、主动局限及按模块追问快答）"
+                  >
+                    {generatingPitch ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <MessageSquare className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {generatingPitch
+                        ? '正在撰写 3 分钟口播...'
+                        : activeProject.spokenPitch
+                          ? '重写 3 分钟口播自述'
+                          : '生成 3 分钟口播自述'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={generatingQas || generatingPitch}
+                    onClick={handleGenerateQAs}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f766e] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#115e59] disabled:opacity-60"
+                  >
+                    {generatingQas ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" />
+                    )}
+                    <span>{generatingQas ? '正在生成深挖题...' : 'AI 生成专业面试题 (5道)'}</span>
+                  </button>
+                </div>
               </div>
 
               {activeProject.interviewQAsStale && (
                 <p className="rounded-lg bg-[#fffbeb] px-3 py-2 text-xs text-[#b45309]">
                   项目内容或目标岗位已更新。以下题目基于旧版本，可重新生成。
                 </p>
+              )}
+
+              {/* 3-Minute Spoken Pitch Card */}
+              {activeProject.spokenPitch && (
+                <section className="rounded-xl border border-[#0f766e]/25 bg-[#0f766e]/[0.03] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <MessageSquare className="h-3.5 w-3.5 text-[#0f766e]" />
+                      <span className="text-xs font-semibold text-[#171717]">
+                        三分钟项目口播自述（五段式 · 含口径与主动局限）
+                      </span>
+                      <span className="rounded border border-[#0f766e]/25 bg-white px-1.5 py-0.5 font-mono text-[10px] text-[#0f766e]">
+                        约 {activeProject.spokenPitch.fullScript.replace(/\s+/g, '').length} 字 ≈ 3 分钟
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopySpoken(activeProject.spokenPitch!.fullScript)}
+                        className="inline-flex items-center gap-1 rounded border border-[#e5e5e0] bg-white px-2 py-0.5 text-[11px] text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e]"
+                      >
+                        <ClipboardCopy className="h-3 w-3" />
+                        <span>复制全文</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={generatingPitch}
+                        onClick={() => void handleGenerateSpokenPitch()}
+                        className="inline-flex items-center gap-1 rounded border border-[#e5e5e0] bg-white px-2 py-0.5 text-[11px] text-[#57534e] hover:border-[#0f766e]/40 hover:text-[#0f766e] disabled:opacity-50"
+                        title="重新生成三分钟口播稿"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>重写</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPitchExpanded((prev) => !prev)}
+                        className="inline-flex items-center gap-0.5 rounded border border-[#e5e5e0] bg-white px-2 py-0.5 text-[11px] font-medium text-[#171717] hover:border-[#0f766e]/40"
+                      >
+                        <span>{pitchExpanded ? '收起' : '展开'}</span>
+                        {pitchExpanded ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetProjectSpokenPitch(activeProject.id, null);
+                          onNotify('已清除该项目的三分钟口播稿。', 'info');
+                        }}
+                        className="rounded p-1 text-[#57534e] hover:bg-white hover:text-[#be123c]"
+                        aria-label="清除三分钟口播稿"
+                        title="清除三分钟口播稿"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {pitchExpanded && (
+                    <div className="mt-3 space-y-3 border-t border-[#0f766e]/15 pt-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex rounded-md border border-[#e5e5e0] bg-white p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setPitchViewMode('sections')}
+                            className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                              pitchViewMode === 'sections'
+                                ? 'bg-[#0f766e] text-white'
+                                : 'text-[#57534e] hover:text-[#171717]'
+                            }`}
+                          >
+                            五段节奏拆解
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPitchViewMode('full')}
+                            className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                              pitchViewMode === 'full'
+                                ? 'bg-[#0f766e] text-white'
+                                : 'text-[#57534e] hover:text-[#171717]'
+                            }`}
+                          >
+                            完整口播稿
+                          </button>
+                        </div>
+                        <span className="text-[11px] text-[#57534e]">
+                          原则：解决方案为重中之重，每个设计补一句反例取舍，结尾主动亮明 1 处局限
+                        </span>
+                      </div>
+
+                      {pitchViewMode === 'full' ? (
+                        <div className="whitespace-pre-wrap rounded-lg border border-[#e5e5e0] bg-white p-3.5 leading-relaxed text-[#292524]">
+                          {activeProject.spokenPitch.fullScript}
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {(
+                            [
+                              {
+                                key: 'background',
+                                duration: '~30s',
+                                title: '1. 业务背景',
+                                text: activeProject.spokenPitch.sections.background,
+                                accent: 'border-[#e5e5e0] bg-white',
+                              },
+                              {
+                                key: 'coreProblem',
+                                duration: '~20s',
+                                title: '2. 核心痛点',
+                                text: activeProject.spokenPitch.sections.coreProblem,
+                                accent: 'border-[#e5e5e0] bg-white',
+                              },
+                              {
+                                key: 'solution',
+                                duration: '~60s · 核心重点',
+                                title: '3. 解决方案主线与反例取舍',
+                                text: activeProject.spokenPitch.sections.solution,
+                                accent: 'border-[#0f766e]/40 bg-white ring-1 ring-[#0f766e]/15',
+                              },
+                              {
+                                key: 'engineeringGuarantee',
+                                duration: '~40s',
+                                title: '4. 工程与评测保障',
+                                text: activeProject.spokenPitch.sections.engineeringGuarantee,
+                                accent: 'border-[#e5e5e0] bg-white',
+                              },
+                              {
+                                key: 'resultsAndLimitation',
+                                duration: '~30s · 口径与局限',
+                                title: '5. 结果口径 + 主动说明一处局限',
+                                text: activeProject.spokenPitch.sections.resultsAndLimitation,
+                                accent: 'border-[#fde68a] bg-[#fffbeb]/60',
+                              },
+                            ] as const
+                          )
+                            .filter((sec) => sec.text.trim())
+                            .map((sec) => (
+                              <div key={sec.key} className={`rounded-lg border p-3 ${sec.accent}`}>
+                                <div className="mb-1 flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-[#171717]">{sec.title}</span>
+                                  <span className="rounded bg-[#faf9f6] px-1.5 py-0.5 font-mono text-[10px] text-[#0f766e]">
+                                    {sec.duration}
+                                  </span>
+                                </div>
+                                <p className="leading-relaxed text-[#292524]">{sec.text}</p>
+                              </div>
+                            ))}
+                        </div>
+                      )}
+
+                      {activeProject.spokenPitch.timeCompressionTip && (
+                        <div className="rounded-lg border border-[#e5e5e0] bg-white px-3 py-2 text-[11px] leading-relaxed text-[#57534e]">
+                          <strong className="font-semibold text-[#171717]">
+                            时间紧张压缩取舍（如压到 1 分钟）：
+                          </strong>
+                          {activeProject.spokenPitch.timeCompressionTip}
+                        </div>
+                      )}
+
+                      {activeProject.spokenPitch.selfCheckItems.length > 0 && (
+                        <div className="rounded-lg border border-[#e5e5e0] bg-white p-3">
+                          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#171717]">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#0f766e]" />
+                            <span>开讲前底线自查（口径 · 反例 · 代码一致性）</span>
+                          </div>
+                          <ul className="space-y-1 text-[11px] text-[#44403c]">
+                            {activeProject.spokenPitch.selfCheckItems.map((item, idx) => (
+                              <li key={`${idx}-${item.slice(0, 14)}`}>· {item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {activeProject.spokenPitch.moduleProbes.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-semibold text-[#171717]">
+                              按简历模块高频追问快答（{activeProject.spokenPitch.moduleProbes.length}）
+                            </span>
+                            <span className="text-[10px] text-[#57534e]">点击可送入右侧私教模拟追问</span>
+                          </div>
+                          <div className="space-y-1.5">
+                            {activeProject.spokenPitch.moduleProbes.map((probe, idx) => (
+                              <div
+                                key={`${idx}-${probe.module}`}
+                                className="rounded-lg border border-[#e5e5e0] bg-white p-2.5 text-[11px]"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="rounded border border-[#0f766e]/25 bg-[#0f766e]/8 px-1.5 py-0.5 text-[10px] font-semibold text-[#0f766e]">
+                                      {probe.module}
+                                    </span>
+                                    <span className="font-semibold text-[#171717]">
+                                      {probe.question}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={sendingChat}
+                                    onClick={() =>
+                                      void sendCoachPrompt(
+                                        `针对本项目「${probe.module}」模块的高频追问：「${probe.question}」，请你作为技术面试官直接开始连续 2-3 轮深挖追问（先问第一个问题，等我回答再点评并继续追问）。`,
+                                        'mock_interview',
+                                      )
+                                    }
+                                    className="shrink-0 text-[10px] font-medium text-[#0f766e] hover:underline disabled:opacity-50"
+                                  >
+                                    送入模拟追问 →
+                                  </button>
+                                </div>
+                                <p className="mt-1 leading-relaxed text-[#57534e]">
+                                  {probe.briefAnswer}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
               )}
 
               {/* Category Filter Pills */}

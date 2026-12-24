@@ -94,7 +94,7 @@ export interface ProjectAudit {
   suggestedAngle: string;
 }
 
-export type ProjectWritingStyle = 'structured' | 'visiky';
+export type ProjectWritingStyle = 'structured' | 'visiky' | 'modular';
 
 export interface ProjectStructuredDraft {
   writingStyle?: ProjectWritingStyle;
@@ -181,6 +181,25 @@ export interface InterviewQA {
   redFlags: string[];
 }
 
+export interface ProjectSpokenPitch {
+  fullScript: string;
+  sections: {
+    background: string;
+    coreProblem: string;
+    solution: string;
+    engineeringGuarantee: string;
+    resultsAndLimitation: string;
+  };
+  timeCompressionTip: string;
+  selfCheckItems: string[];
+  moduleProbes: Array<{
+    module: string;
+    question: string;
+    briefAnswer: string;
+  }>;
+  generatedAt: string;
+}
+
 export interface GithubProjectAnalysisSummary {
   repoUrl: string;
   branch: string;
@@ -215,6 +234,7 @@ export interface ProjectItem {
   optimizedDraft: ProjectStructuredDraft | null;
   realismFindings: RealismFinding[];
   interviewQAs: InterviewQA[];
+  spokenPitch?: ProjectSpokenPitch | null;
   interviewQAsStale?: boolean;
   decisionConfirmed?: boolean;
 }

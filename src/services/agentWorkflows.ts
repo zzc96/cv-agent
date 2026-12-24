@@ -23,6 +23,7 @@ import type {
   ProjectBlueprint,
   ProjectEvidenceMode,
   ProjectItem,
+  ProjectSpokenPitch,
   ProjectStructuredDraft,
   ProjectWritingStyle,
   ResumeDoc,
@@ -462,12 +463,13 @@ export type ProjectConcisenessMode = 'concise' | 'standard';
 export type { ProjectEvidenceMode, ProjectWritingStyle };
 
 export function countDraftCharacters(draft: ProjectStructuredDraft): number {
+  const omitTechStackWall = draft.writingStyle === 'visiky' || draft.writingStyle === 'modular';
   const parts = [
     draft.background.trim(),
     draft.architecture.trim(),
     ...draft.challenges.map((c) => c.trim()),
     ...draft.outcomes.map((o) => o.trim()),
-    ...(draft.writingStyle === 'visiky' ? [] : [draft.techStack.join(' / ').trim()]),
+    ...(omitTechStackWall ? [] : [draft.techStack.join(' / ').trim()]),
   ];
   return parts.filter(Boolean).join('').length;
 }
@@ -522,6 +524,7 @@ export interface GithubCodebaseAudit {
     actualImplementation: string;
   }>;
   engineeringHighlights: string[];
+  verifiedMetrics?: string[];
   notImplementedBoundaries: string[];
   evidenceSummary: string;
 }
@@ -556,6 +559,12 @@ export function formatGithubAuditForPrompt(audit: GithubCodebaseAudit): string {
     lines.push(`【源码中真实存在的工程亮点与容错设计】\n- ${audit.engineeringHighlights.join('\n- ')}`);
   }
 
+  if (audit.verifiedMetrics && audit.verifiedMetrics.length > 0) {
+    lines.push(
+      `【仓库实测评测报告指标与口径（严格按此口径引用，禁止把区间误读为提升幅度）】\n- ${audit.verifiedMetrics.join('\n- ')}`,
+    );
+  }
+
   if (audit.notImplementedBoundaries.length > 0) {
     lines.push(
       `【仓库明确未实现/不存在的边界（严禁写进蓝图或简历！）】\n- ${audit.notImplementedBoundaries.join('\n- ')}`,
@@ -579,12 +588,13 @@ export async function analyzeGithubCodebaseWithLlm(
       role: 'system',
       content: [
         '你是一名极其严谨的代码审计专家兼资深系统架构师。',
-        '你的唯一任务是仔细通读给定 GitHub 仓库的目录树、依赖清单、README 和全部已抓取的核心源码（类/函数大纲与实现片段），输出一份 100% 忠实于真实代码的「源码事实审计卡」。',
+        '你的唯一任务是仔细通读给定 GitHub 仓库的目录树、依赖清单、README、实测评测报告（如 eval/MEASURED.md）和全部已抓取的核心源码（类/函数大纲与实现片段），输出一份 100% 忠实于真实代码的「源码事实审计卡」。',
         '严苛事实红线：',
-        '1. 只能记录你在目录树、依赖清单或源码摘录里亲眼看到的模块、算法、框架和容错机制；绝对禁止猜测、拔高或塞入源码里没有出现的流行框架（例如代码是自己写的 EventBus/状态循环，就不能说成 LangGraph；代码是 FAISS/本地向量库，就不能说成 Qdrant）。',
+        '1. 只能记录你在目录树、依赖清单或源码摘录里亲眼看到的模块、算法、框架和容错机制；绝对禁止猜测、拔高或塞入源码里没有出现的流行框架或商业 API（例如代码是本地 bge-reranker-base 就绝不能写成 Cohere；代码是自研 EventBus 就绝不能说成 LangGraph）。',
         '2. `verifiedTechStack` 必须只包含依赖清单或源码 `import` 中真实出现过的具体语言、框架与核心库（6-14 项）。',
-        '3. `coreModules` 按仓库实际子系统拆出 3-6 个核心模块，每个模块写出对应的真实源码路径与代码里具体是怎么实现的（例如多引擎 OCR 降级、会计科目标准化规则、事件总线派发、知识图谱根因推理、多大模型适配工厂等）。',
-        '4. `notImplementedBoundaries` 务必显式写出该仓库代码里【明确没有】的东西（例如：未引入 LangGraph/CrewAI 等外部 Agent 编排框架、无线上真实业务流量/A/B 指标、仅单机运行无分布式集群等），用于防止后续写简历时越界编造。',
+        '3. `coreModules` 按仓库实际子系统拆出 3-6 个核心模块，每个模块写出对应的真实源码路径与代码里具体是怎么实现的。',
+        '4. `verifiedMetrics`：如果仓库文档/评测报告（如 MEASURED.md）给出了真实离线/端到端评测数字，务必带完整口径提取（包含基线 → 提升后数值、数据集规模、裁判模型或限制条件，严禁把波动区间误读成提升前后）；若仓库没有评测数字，返回空数组 `[]`。',
+        '5. `notImplementedBoundaries` 务必显式写出该仓库代码里【明确没有】的东西（例如：未接入某商业 API/框架、无线上真实大流量指标、评测集规模偏小或仅单机演示等），用于防止后续写简历时越界编造。',
         '请只返回一个严格合法的 JSON 对象：',
         '{',
         '  "projectPurpose": "1-2 句基于真实代码的项目核心功能与目标用户定位",',
@@ -597,6 +607,7 @@ export async function analyzeGithubCodebaseWithLlm(
         '    }',
         '  ],',
         '  "engineeringHighlights": ["3-5 条源码中真实可考证的工程亮点、容错降级、多引擎适配或评测脚本事实"],',
+        '  "verifiedMetrics": ["可选：带完整口径的真实评测指标（例如：Hybrid + bge-reranker-base Precision@1 76.9%→89.2%，Recall@3 90.0%→97.7%，65 条检索评测集）；无则返回空数组"],',
         '  "notImplementedBoundaries": ["2-4 条代码中明确不存在的能力/框架/线上数据边界，防止后续脑补"],',
         '  "evidenceSummary": "120-200 字精炼中文代码事实摘要，概括该仓库真实架构与核心模块供人工快速核对"',
         '}',
@@ -640,6 +651,7 @@ export async function analyzeGithubCodebaseWithLlm(
     verifiedTechStack: asStringArray(parsed.verifiedTechStack).slice(0, 16),
     coreModules,
     engineeringHighlights: asStringArray(parsed.engineeringHighlights).slice(0, 6),
+    verifiedMetrics: asStringArray(parsed.verifiedMetrics).slice(0, 6),
     notImplementedBoundaries: asStringArray(parsed.notImplementedBoundaries).slice(0, 5),
     evidenceSummary: asString(parsed.evidenceSummary),
   };
@@ -677,6 +689,40 @@ const VISIKY_PROJECT_CONTRAST_EXAMPLE = [
   '    - 结合历史告警与预发故障回放建立离线评测闭环，系统对比规则手册、自由规划与受控编排方案的排障效果与调用成本，支撑核心链路持续迭代落地',
   '  · outcomes：[]',
   '  · techStack（仅作后台编辑与面试备考标签，导出简历不单列）：["Python", "LangGraph", "Kubernetes", "Alertmanager", "FastAPI", "Redis"]',
+].join('\n');
+
+const MODULAR_PROJECT_STYLE_RULES = [
+  '【硬核模块风项目写法（项目概述 + 分技术模块要点，借鉴 Adaptive-RAG 工程简历范式，务必严格遵守）】',
+  '目标观感：面向 AI / 算法 / RAG / Agent 主力项目的高信息密度简历写法——先用 1 句话定调项目定位，再按真实子系统拆出 4-6 个加粗模块条目，每条严格遵守「动作 + 具体技术/模型/参数阈值 + 可量化对比或带口径结果」，让面试官 5 秒扫清全链路技术深度且每条都经得起追问！',
+  '1. 【固定两段式结构】',
+  '   - `background`（项目概述，1 句 45-85 字）：采用「针对传统方案的痛点 A 与痛点 B，设计并实现了基于 XXX 的 YYY 系统」的紧凑句式，直击业务场景与核心问题。',
+  '   - `architecture`：必须返回空字符串 `""`（全部技术方案按模块拆进 `challenges`，不写冗余总领段）。',
+  '   - `challenges`（核心技术模块分条，标准版 4-6 条、精炼版 3-4 条，每条 55-105 字）：',
+  '     · 每条必须以 **`模块名：`** 开头（严禁带 `-`、`1.` 或 `**` 符号，渲染层会自动加粗模块名），例如：`架构设计：`、`检索阶段：`、`检索优化：`、`上下文压缩与记忆管理：`、`工具与权限体系：`、`兜底与护栏机制：`、`数据处理与特征工程：`、`模型训练与调优：`；',
+  '     · 每条内部遵循 **「动词动作 + 具体组件/模型名/关键阈值或策略 + 前后量化对比与口径（或明确的工程保障结果）」**。',
+  '   - `outcomes`：必须返回空数组 `[]`（量化结果与对比口径直接融入对应技术模块条目末尾，不再单独拆「量化成果」段落）。',
+  '2. 【三条硬核真实性底线（绝对不可突破）】',
+  '   - 【底线一：数字必须带口径】写指标必须带前后基线变化与条件（如 `Precision@1 由 76.9% 提升至 89.2%（65 条评测集）`、`同模型裁判`、`含规则覆盖层`），严禁写“大幅提升”“显著优化”等空词，严禁孤立甩无基线百分比，更严禁把区间误写成提升幅度；无真实实测数字时，可写明确工程阈值/触发条件、实施前后工程对比或在缺失数字处用简短 `[待核实]`（全项不超过 3 处）并把待核对口径写入 `metricsToVerify`。',
+  '   - 【底线二：模型名/方法名 100% 与代码或真实方案一致】绝不张冠李戴（例如实际用本地 `bge-reranker-base` 绝不能写成 `Cohere`；实际用自研 EventBus 绝不能写成 LangGraph），面试官一旦对照源码追问立刻穿帮。',
+  '   - 【底线三：只写落地逻辑，不写环境部署流水账】每条对应一个高含金量子系统（路由/编排、数据/特征、检索/精排、模型/微调、上下文/记忆、权限/护栏），删去泛化动词与无关杂项。',
+].join('\n');
+
+const MODULAR_PROJECT_CONTRAST_EXAMPLE = [
+  '硬核模块风写法对照（务必对齐【理想正例】，彻底杜绝以下反例）：',
+  '- 反例（空话连篇、数字无口径、模型名张冠李戴 — 极差！）：',
+  '  · 项目概述：开发了一个大模型智能客服系统，效果显著。',
+  '  · 架构设计：负责系统开发与优化，接入了大模型和向量库，大幅提升了回复准确率。',
+  '  · 检索优化：做了混合检索并调用 Cohere 重排序（实际代码是本地 bge-reranker），准确率达到 99.9%。',
+  '- 理想正例（1 句项目概述 + 4-6 个加粗技术模块 + 动作/具体技术阈值/带口径结果）：',
+  '  · background（项目概述）：针对传统 FAQ 客服长尾问题命中率低、人工介入成本高，以及常规 RAG 多跳推理弱、幻觉率高的痛点，设计并实现了基于 Adaptive-RAG 的多智能体电商客服系统。',
+  '  · architecture：""',
+  '  · challenges（渲染时自动加粗模块名）：',
+  '    - 架构设计：基于 LangGraph 搭建状态机、规划器与执行器，统一接入业务工具层并实现流式输出与指数退避重试；构建复杂度路由按意图分流 Direct / Single / Multi / Agent 四条路径，在 100 条测试集上（含歧义覆盖层）意图识别准确率达 97%。',
+  '    - 检索优化：实现 BM25 与本地 bge-small-zh-v1.5 混合检索并通过 RRF 融合，接入本地 Cross-Encoder（bge-reranker-base）精排，在 65 条评测集 / 39 篇文档上将 Precision@1 由 76.9% 提升至 89.2%，Recall@3 由 90.0% 提升至 97.7%。',
+  '    - 上下文压缩与记忆管理：开发 128k Token 预算管理（滑动窗口 + 动态摘要）与三层压缩流水线，在上下文利用率达 50%~70% 时自动收紧工具输出体积，超过 85% 时触发全量压缩，避免长会话上下文膨胀。',
+  '    - 工具权限与兜底护栏：为退款、取消订单等写操作在服务端设计待确认动作、确认令牌与幂等指纹防止越权执行；结合 Self-RAG 自纠错与忠实度校验，在同模型裁判评测集上将无检索基线 20% 的幻觉率压降至 4% 以下。',
+  '  · outcomes：[]',
+  '  · techStack（后台编辑与面试备考标签，导出简历不单列）：["Python", "LangGraph", "BM25", "bge-small-zh-v1.5", "bge-reranker-base", "FastAPI", "Redis"]',
 ].join('\n');
 
 const BLUEPRINT_SOLUTION_GRANULARITY_RULES = [
@@ -1013,6 +1059,22 @@ function buildConcisenessRules(
     ];
   }
 
+  if (writingStyle === 'modular') {
+    const isConcise = mode === 'concise';
+    return [
+      `篇幅与叙事约束（硬核模块风 · 项目概述 + 分模块加粗要点 · ${isConcise ? '精炼版 260-360 字，3-4 个模块' : '主力版 380-520 字，4-6 个模块'}）：高信息密度、按真实技术子系统拆分，每条严格遵循「模块名：动作 + 具体技术/模型/参数阈值 + 带口径对比结果」。`,
+      '请只返回一个合法 JSON 对象：',
+      '{',
+      '  "background": "项目概述（1 句 45-85 字）：针对传统方案的核心痛点，设计并实现了基于 XXX 的 YYY 系统",',
+      '  "architecture": "",',
+      `  "challenges": ["严格 ${isConcise ? '3-4' : '4-6'} 条技术模块分条，每条 ${isConcise ? '55-85' : '60-105'} 字，必须以「模块名：」开头（如 架构设计： / 数据处理： / 检索优化： / 模型训练与调优： / 上下文与记忆管理： / 兜底与护栏机制：，严禁带 - 或 ** 或数字编号），遵循 动作 + 具体技术/模型/阈值 + 带口径前后对比结果（严禁模型名与源码不符、严禁无口径孤立百分比或大幅提升）"],`,
+      '  "outcomes": [],',
+      `  "techStack": ["${isConcise ? '5-6' : '5-8'} 项具体工程组件/模型名（后台编辑与面试备考用，导出简历不单列；严禁写 向量数据库/大模型/RAG 等大类统称）"],`,
+      '  "metricsToVerify": ["面试前需逐项核对的指标口径（数据集规模、基线数值、裁判模型或模型版本一致性清单）"]',
+      '}',
+    ];
+  }
+
   if (mode === 'standard') {
     if (isGrowthMode) {
       return [
@@ -1097,6 +1159,7 @@ async function expandProjectWithLlmInternal(
   const writingStyle: ProjectWritingStyle =
     params.writingStyle ?? params.project.optimizedDraft?.writingStyle ?? 'structured';
   const isVisikyStyle = writingStyle === 'visiky';
+  const isModularStyle = writingStyle === 'modular';
   const githubContext = params.githubContext ?? null;
   const githubAudit = params.githubAudit ?? null;
   const isNameOnly =
@@ -1141,7 +1204,32 @@ async function expandProjectWithLlmInternal(
               ? ['补充字段：请在同一个 JSON 对象中增加 `"suggestedName": "专业简历项目名称（10-24字）"`。']
               : []),
           ].join('\n')
-        : [
+        : isModularStyle
+          ? [
+              '你是一名一线大厂资深 AI / 算法 / Agent 架构师兼技术面试官，擅长将复杂主力项目写成高信息密度的「项目概述 + 分技术模块要点」简历条目，确保每一个模型名、阈值和指标口径都经得起逐行源码追问。',
+              buildTrackGuardrails(params.track),
+              '',
+              MODULAR_PROJECT_STYLE_RULES,
+              ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
+              ...(githubContext ? ['', GITHUB_REPO_GROUNDING_RULES] : []),
+              '',
+              ...(githubContext
+                ? []
+                : [depthGuidance.promptBlock, ...(skillPromptBlock ? ['', skillPromptBlock] : [])]),
+              '',
+              MODULAR_PROJECT_CONTRAST_EXAMPLE,
+              '',
+              githubContext
+                ? '当前场景（GitHub 真实仓库 → 硬核模块风简历）：请严格以「已核实源码事实卡」和仓库实测评测报告为准，按仓库真实子系统拆出 4-6 个模块条目，模型名/方法名 100% 与代码一致，指标严格带实测口径（无实测数据绝不编造）；同时在返回 JSON 中增加 `"suggestedName"`（10-24 字专业中文/双语简历项目名）。'
+                : activeBlueprint
+                  ? '当前场景（基于技术实施方案蓝图 → 提炼硬核模块风简历）：把实施方案拆解为「1 句项目概述 + 4-6 个按子系统划分的加粗模块条目」，每条落到「动作 + 具体技术/模型/参数阈值 + 带口径前后对比结果」，彻底告别空泛口号与无口径百分比。'
+                  : '当前场景（硬核模块风项目撰写/深化）：确保数据前提真实可落地，按核心子系统拆分 4-6 个加粗模块要点，突出硬核技术抓手、参数阈值与带基线口径的结果变化。',
+              ...buildConcisenessRules(mode, evidenceMode, 'modular'),
+              ...(githubContext
+                ? ['补充字段：请在同一个 JSON 对象中增加 `"suggestedName": "专业简历项目名称（10-24字）"`。']
+                : []),
+            ].join('\n')
+          : [
             '你是一名一线大厂 AI/算法架构师兼资深技术面试官，擅长把一份扎实的技术实施方案与演进故事浓缩成逻辑严密、层层递进、经得起 3 轮深挖的高密度 A4 简历条目。',
             buildTrackGuardrails(params.track),
             '',
@@ -1216,22 +1304,41 @@ async function expandProjectWithLlmInternal(
     signal: params.signal,
   });
 
-  const maxChallenges = isVisikyStyle ? (mode === 'concise' ? 3 : 4) : mode === 'concise' ? 2 : 3;
+  const maxChallenges = isModularStyle
+    ? mode === 'concise'
+      ? 4
+      : 6
+    : isVisikyStyle
+      ? mode === 'concise'
+        ? 3
+        : 4
+      : mode === 'concise'
+        ? 2
+        : 3;
   const maxOutcomes = 2;
   const maxTechStack = mode === 'concise' ? 6 : 8;
   const rawChallenges = asStringArray(parsed.challenges);
   const rawOutcomes = asStringArray(parsed.outcomes);
   const normalizedChallenges = isVisikyStyle
     ? [...rawChallenges, ...rawOutcomes].map(stripLeadingListNumber).filter(Boolean).slice(0, maxChallenges)
-    : rawChallenges.slice(0, maxChallenges);
+    : isModularStyle
+      ? [...rawChallenges, ...rawOutcomes]
+          .map((item) => item.replace(/^(?:[-•*▪]\s*|\d+\s*[.、)）]\s*)/, '').trim())
+          .filter(Boolean)
+          .slice(0, maxChallenges)
+      : rawChallenges.slice(0, maxChallenges);
 
   return {
     draft: {
-      ...(isVisikyStyle ? { writingStyle: 'visiky' as const } : {}),
+      ...(isVisikyStyle
+        ? { writingStyle: 'visiky' as const }
+        : isModularStyle
+          ? { writingStyle: 'modular' as const }
+          : {}),
       background: asString(parsed.background),
-      architecture: asString(parsed.architecture),
+      architecture: isModularStyle ? '' : asString(parsed.architecture),
       challenges: normalizedChallenges,
-      outcomes: isVisikyStyle ? [] : rawOutcomes.slice(0, maxOutcomes),
+      outcomes: isVisikyStyle || isModularStyle ? [] : rawOutcomes.slice(0, maxOutcomes),
       techStack: asStringArray(parsed.techStack).slice(0, maxTechStack),
       metricsToVerify: asStringArray(parsed.metricsToVerify),
     },
@@ -1469,6 +1576,7 @@ export async function deepenProjectDraftWithLlm(
     params.writingStyle ?? params.draft.writingStyle ?? 'structured';
   const isGrowthMode = evidenceMode === 'growth_comparison';
   const isVisikyStyle = writingStyle === 'visiky';
+  const isModularStyle = writingStyle === 'modular';
   const depthGuidance = selectRelevantDepthGuidance(params.track, params.jd, projectWithDraft);
   const skillPromptBlock = buildFrameworkSkillPromptBlock(
     params.skillContext,
@@ -1495,7 +1603,26 @@ export async function deepenProjectDraftWithLlm(
             '4. `techStack` 保留 4-7 个具体组件名（仅作后台编辑与面试备考用，禁止宽泛统称）。',
             '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [], "techStack": [...], "metricsToVerify": [...] }',
           ].join('\n')
-        : [
+        : isModularStyle
+          ? [
+              '你是一名一线大厂资深 AI/算法/Agent 面试官。你的任务是对当前项目草稿做「前提排雷 + 指标口径核对 + 硬核模块化深度重构」，按真实技术子系统输出「项目概述 + 4-6 条模块要点」。',
+              buildTrackGuardrails(params.track),
+              '',
+              MODULAR_PROJECT_STYLE_RULES,
+              ...(isGrowthMode ? ['', GROWTH_COMPARISON_RULES] : []),
+              '',
+              depthGuidance.promptBlock,
+              ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+              '',
+              MODULAR_PROJECT_CONTRAST_EXAMPLE,
+              '',
+              '深度重构硬性要求：',
+              '1. 【前提排雷 + 代码一致性核对】修正不现实前提（如大规模专家标注），排查并替换任何与真实组件冲突或过于宽泛的技术名词；每条模块都必须落到具体框架机制、阈值参数或工程护栏。',
+              '2. 【模块化收口】`background` 为 1 句 45-85 字项目概述；`architecture` 返回 `""`；`challenges` 严格 4-6 条、每条以 `模块名：` 开头（60-105 字）且遵循「动作 + 具体技术/阈值 + 前后对比带口径结果」；`outcomes` 返回 `[]`。',
+              '3. 【指标口径底线】彻底删去“大幅提升”等空话与无口径百分比，核对口径统一写入 `metricsToVerify`；`techStack` 保留 5-8 个具体组件名。',
+              '请只返回合法 JSON：{ "background": "...", "architecture": "", "challenges": [...], "outcomes": [], "techStack": [...], "metricsToVerify": [...] }',
+            ].join('\n')
+          : [
             '你是一名一线大厂资深 AI/算法技术面试官。你的任务是对一份偏浅、前提存疑或逻辑跳跃的项目草稿做「前提排雷 + 演进叙事 + 底层原理与框架深度重构」，让招聘方能直接看到候选人对真实工程约束与 JD 技术栈的底层掌控力。',
             buildTrackGuardrails(params.track),
             '',
@@ -1552,13 +1679,22 @@ export async function deepenProjectDraftWithLlm(
   const rawChallenges = asStringArray(parsed.challenges);
   const rawOutcomes = asStringArray(parsed.outcomes);
   return {
-    ...(isVisikyStyle ? { writingStyle: 'visiky' as const } : {}),
+    ...(isVisikyStyle
+      ? { writingStyle: 'visiky' as const }
+      : isModularStyle
+        ? { writingStyle: 'modular' as const }
+        : {}),
     background: asString(parsed.background),
-    architecture: asString(parsed.architecture),
+    architecture: isModularStyle ? '' : asString(parsed.architecture),
     challenges: isVisikyStyle
       ? [...rawChallenges, ...rawOutcomes].map(stripLeadingListNumber).filter(Boolean).slice(0, 4)
-      : rawChallenges.slice(0, 3),
-    outcomes: isVisikyStyle ? [] : rawOutcomes.slice(0, 2),
+      : isModularStyle
+        ? [...rawChallenges, ...rawOutcomes]
+            .map((item) => item.replace(/^(?:[-•*▪]\s*|\d+\s*[.、)）]\s*)/, '').trim())
+            .filter(Boolean)
+            .slice(0, 6)
+        : rawChallenges.slice(0, 3),
+    outcomes: isVisikyStyle || isModularStyle ? [] : rawOutcomes.slice(0, 2),
     techStack: asStringArray(parsed.techStack).slice(0, 8),
     metricsToVerify: asStringArray(parsed.metricsToVerify),
   };
@@ -1580,6 +1716,7 @@ export async function condenseProjectDraftWithLlm(
   const writingStyle: ProjectWritingStyle =
     params.writingStyle ?? params.draft.writingStyle ?? 'structured';
   const isVisikyStyle = writingStyle === 'visiky';
+  const isModularStyle = writingStyle === 'modular';
   const messages: ChatMessage[] = [
     {
       role: 'system',
@@ -1596,7 +1733,19 @@ export async function condenseProjectDraftWithLlm(
             '- techStack：4-6 个具体工程组件名。',
             '请只返回合法 JSON：{ "background": "...", "architecture": "...", "challenges": [...], "outcomes": [], "techStack": [...], "metricsToVerify": [...] }',
           ].join('\n')
-        : [
+        : isModularStyle
+          ? [
+              '你是一名资深技术简历精修编辑，擅长将硬核模块化项目草稿压紧到 240-340 字内，同时保留全部具体模型名、关键阈值与带口径对比结果。',
+              buildTrackGuardrails(params.track),
+              '压缩硬规则（硬核模块风）：',
+              '- background（项目概述）：1 句紧凑短句（35-60 字）。',
+              '- architecture：返回 ""。',
+              '- challenges：精选最有分量的 3-4 个模块，每条 50-80 字，必须以「模块名：」开头并保留「动作 + 具体技术/阈值 + 带口径结果」。',
+              '- outcomes：返回 []。',
+              '- techStack：4-6 个具体工程组件名。',
+              '请只返回合法 JSON：{ "background": "...", "architecture": "", "challenges": [...], "outcomes": [], "techStack": [...], "metricsToVerify": [...] }',
+            ].join('\n')
+          : [
             '你是一名资深技术简历精修编辑。你的唯一任务是在不丢失具体框架底层机制、核心算法参数策略、工程权衡和真实数据的前提下，把一段偏长的项目草稿压成极度精炼的 A4 简历条目。',
             buildTrackGuardrails(params.track),
             '压缩硬规则：',
@@ -1627,13 +1776,22 @@ export async function condenseProjectDraftWithLlm(
   const rawChallenges = asStringArray(parsed.challenges);
   const rawOutcomes = asStringArray(parsed.outcomes);
   return {
-    ...(isVisikyStyle ? { writingStyle: 'visiky' as const } : {}),
+    ...(isVisikyStyle
+      ? { writingStyle: 'visiky' as const }
+      : isModularStyle
+        ? { writingStyle: 'modular' as const }
+        : {}),
     background: asString(parsed.background),
-    architecture: asString(parsed.architecture),
+    architecture: isModularStyle ? '' : asString(parsed.architecture),
     challenges: isVisikyStyle
       ? [...rawChallenges, ...rawOutcomes].map(stripLeadingListNumber).filter(Boolean).slice(0, 3)
-      : rawChallenges.slice(0, 2),
-    outcomes: isVisikyStyle ? [] : rawOutcomes.slice(0, 2),
+      : isModularStyle
+        ? [...rawChallenges, ...rawOutcomes]
+            .map((item) => item.replace(/^(?:[-•*▪]\s*|\d+\s*[.、)）]\s*)/, '').trim())
+            .filter(Boolean)
+            .slice(0, 4)
+        : rawChallenges.slice(0, 2),
+    outcomes: isVisikyStyle || isModularStyle ? [] : rawOutcomes.slice(0, 2),
     techStack: asStringArray(parsed.techStack).slice(0, 6),
     metricsToVerify: asStringArray(parsed.metricsToVerify),
   };
@@ -1664,7 +1822,13 @@ export async function tailorSummaryAndSkillsWithLlm(
     role: p.role,
     techStack: p.optimizedDraft?.techStack ?? [],
     summary: p.optimizedDraft
-      ? `${p.optimizedDraft.background}\n${p.optimizedDraft.architecture}`
+      ? [
+          p.optimizedDraft.background,
+          p.optimizedDraft.architecture,
+          ...p.optimizedDraft.challenges.slice(0, 3),
+        ]
+          .filter(Boolean)
+          .join('\n')
       : projectBody(p).slice(0, 600),
   }));
   const jdFrameworks = detectMentionedFrameworks(params.jd);
@@ -1853,6 +2017,141 @@ export async function generateInterviewQAsWithLlm(
       redFlags: asStringArray(item.redFlags),
     };
   });
+}
+
+function isRawProjectSpokenPitch(val: unknown): val is Record<string, unknown> {
+  return isRecord(val) && isRecord(val.sections) && typeof val.sections.solution === 'string';
+}
+
+export async function generateProjectSpokenPitchWithLlm(
+  settings: LlmSettings,
+  params: {
+    project: ProjectItem;
+    track: TargetTrackId;
+    jd: JobDescription | null;
+    signal?: AbortSignal;
+    skillContext?: FrameworkSkillContextInput;
+  },
+): Promise<ProjectSpokenPitch> {
+  const skillPromptBlock = buildFrameworkSkillPromptBlock(
+    params.skillContext,
+    params.jd,
+    params.project,
+  );
+  const githubGuardNote = params.project.githubAnalysis
+    ? [
+        '【GitHub 真实源码与未实现边界（口播稿必须严格对齐，严禁张冠李戴模型名或编造未实现能力）】',
+        `已核实技术栈白名单：${params.project.githubAnalysis.verifiedTechStack.join(' / ')}`,
+        params.project.githubAnalysis.notImplementedBoundaries.length > 0
+          ? `明确未实现边界（可直接选其中 1 项作为结尾“主动说明的一处局限”）：${params.project.githubAnalysis.notImplementedBoundaries.join('；')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content: [
+        '你是一线互联网/AI 公司资深技术面试导师，擅长为候选人撰写「经得起追问、有主线、有取舍、带口径、会主动亮明局限」的 3 分钟项目口播自述稿（约 780-950 字，按正常语速讲述约 3 分钟）及按简历模块对应的快答追问清单。',
+        buildTrackGuardrails(params.track),
+        ...(skillPromptBlock ? ['', skillPromptBlock] : []),
+        '',
+        INTERVIEW_FACTS,
+        '五段式口播结构与硬要求：',
+        '1. 【五段节奏分配】',
+        '   - `background`（~30s 业务背景，110-160 字）：用自然第一人称交代这是什么系统、面对哪几类真实请求/数据，以及为什么传统单一链路搞不定。',
+        '   - `coreProblem`（~20s 核心痛点，80-120 字）：一句话点破本质矛盾（例如不同问题的处理成本、精度要求与误操作风险不一致）。',
+        '   - `solution`（~60s 解决方案主线 — 全文核心重点，260-340 字）：绝不堆砌十几个英文名词！先提炼一条好记的主线骨架（如“四条路径、两层检索、一层工具隔离”），逐层讲清核心模块设计，并在每个关键选型后补一句**反例取舍**（“为什么选 A 而不是 B”）。',
+        '   - `engineeringGuarantee`（~40s 工程与评测保障，150-210 字）：讲清数据处理/防穿越、降级兜底、离线/回放评测或可观测机制。',
+        '   - `resultsAndLimitation`（~30s 结果口径 + 主动说明一处局限，130-190 字）：所有指标必须带上基线、评测集规模或口径条件（未核实数字不可硬编，用“目前离线回放/核对口径是…”诚实表达）；并在末尾**主动说明一处真实局限或边界**（如样本规模偏小、含规则覆盖层、未接入某生产能力），既显严谨又能提前化解质疑。',
+        '2. 【三条口播底线】数字带口径、表述给反例取舍、模型名/方法名 100% 与简历及源码事实一致。',
+        '3. `timeCompressionTip`：给出被面试官压缩到 1 分钟时的取舍原则（例如保解决方案主线与核心取舍，压背景与工程保障）。',
+        '4. `selfCheckItems`：4-5 条开讲前自查要点（检查口径、局限、模型名一致性、是否补了反例）。',
+        '5. `moduleProbes`：按本项目简历中的核心技术模块，拆出 4-5 条「模块名 + 面试官最常顺口追问的 1 个尖锐问题 + 40-80 字直击要害的一句话快答」。',
+        '请只返回一个严格合法的 JSON 对象：',
+        '{',
+        '  "sections": {',
+        '    "background": "约 30 秒口语化第一人称业务背景...",',
+        '    "coreProblem": "约 20 秒核心矛盾点破...",',
+        '    "solution": "约 60 秒核心解决方案主线与关键反例取舍（重点）...",',
+        '    "engineeringGuarantee": "约 40 秒工程、评测与降级保障...",',
+        '    "resultsAndLimitation": "约 30 秒带口径结果 + 主动说明一处真实局限..."',
+        '  },',
+        '  "timeCompressionTip": "时间紧张时的压缩取舍建议（30-60 字）",',
+        '  "selfCheckItems": ["开讲前自查要点1", "要点2", "要点3", "要点4"],',
+        '  "moduleProbes": [',
+        '    {',
+        '      "module": "对应简历模块名（如 检索优化 / 架构路由 / 权限与护栏）",',
+        '      "question": "面试官针对该模块最容易追问的尖锐问题",',
+        '      "briefAnswer": "40-80 字直击底层原因与反例取舍的口语快答"',
+        '    }',
+        '  ]',
+        '}',
+      ].join('\n'),
+    },
+    {
+      role: 'user',
+      content: [
+        formatJdContext(params.jd),
+        githubGuardNote,
+        `项目详细内容：\n${formatInterviewProject(params.project)}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    },
+  ];
+
+  const parsed = await chatCompletionJson(
+    settings,
+    messages,
+    isRawProjectSpokenPitch,
+    '三分钟项目口播自述生成',
+    { temperature: 0.35, signal: params.signal },
+  );
+
+  const rawSections = isRecord(parsed.sections) ? parsed.sections : {};
+  const sections = {
+    background: asString(rawSections.background),
+    coreProblem: asString(rawSections.coreProblem),
+    solution: asString(rawSections.solution),
+    engineeringGuarantee: asString(rawSections.engineeringGuarantee),
+    resultsAndLimitation: asString(rawSections.resultsAndLimitation),
+  };
+
+  const fullScript = [
+    sections.background,
+    sections.coreProblem,
+    sections.solution,
+    sections.engineeringGuarantee,
+    sections.resultsAndLimitation,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const moduleProbes = Array.isArray(parsed.moduleProbes)
+    ? parsed.moduleProbes
+        .filter(isRecord)
+        .map((item) => ({
+          module: asString(item.module),
+          question: asString(item.question),
+          briefAnswer: asString(item.briefAnswer),
+        }))
+        .filter((p) => p.module && p.question && p.briefAnswer)
+        .slice(0, 6)
+    : [];
+
+  return {
+    fullScript,
+    sections,
+    timeCompressionTip:
+      asString(parsed.timeCompressionTip) ||
+      '时间紧张时优先压缩业务背景和工程保障，务必保住“解决方案主线 + 关键选型反例取舍”与“带口径结果 + 一处真实局限”。',
+    selfCheckItems: asStringArray(parsed.selfCheckItems).slice(0, 6),
+    moduleProbes,
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 export async function askInterviewCoachWithLlm(

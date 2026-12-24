@@ -46,7 +46,7 @@ export interface GithubProjectContext {
 }
 
 const ROLE_LABELS: Record<ProjectRepoFileRole, string> = {
-  readme: '项目文档/架构说明',
+  readme: '项目文档/架构与评测说明',
   manifest: '依赖与构建清单',
   source: '核心源码实现',
   eval_config: '评测/训练/配置脚本',
@@ -179,6 +179,7 @@ export function selectGithubProjectFiles(
   const preferredLangDir = detectPreferredLanguageDir(visiblePaths, focusHint);
 
   const readmes: SelectedProjectRepoFile[] = [];
+  const evalDocs: SelectedProjectRepoFile[] = [];
   const manifests: SelectedProjectRepoFile[] = [];
   const sources: SelectedProjectRepoFile[] = [];
   const evalConfigs: SelectedProjectRepoFile[] = [];
@@ -211,8 +212,23 @@ export function selectGithubProjectFiles(
 
     const langBias = preferredLangDir && topDir === preferredLangDir ? 24 : 0;
 
-    // 1. README & architecture docs
+    // 1. README, architecture docs, and measured evaluation / benchmark reports
     if (/\.mdx?$/i.test(baseName)) {
+      if (
+        /(?:^|\/)(?:eval|evals|evaluation|benchmark|benchmarks)\//i.test(relPath) ||
+        /^(?:measured|evaluation[-_]?report|benchmark[-_]?report|metrics)\.md$/i.test(baseName) ||
+        /(?:^|\/)docs?\/[^/]*(?:evaluation[-_]?report|benchmark|measured)[^/]*\.md$/i.test(relPath)
+      ) {
+        const evalScore =
+          /measured/i.test(baseName)
+            ? 98
+            : /evaluation[-_]?report|benchmark[-_]?report/i.test(baseName)
+              ? 92
+              : 84;
+        evalDocs.push({ path: fullPath, role: 'readme', score: evalScore, rawUrl, blobUrl });
+        continue;
+      }
+
       let score = 0;
       if (/^readme(?:\.zh(?:[-_]cn)?|_zh(?:[-_]cn)?)?\.md$/i.test(relPath)) {
         score = baseName.includes('zh') ? 105 : 100;
@@ -306,6 +322,7 @@ export function selectGithubProjectFiles(
   const sortDesc = (a: SelectedProjectRepoFile, b: SelectedProjectRepoFile) =>
     b.score - a.score || a.path.localeCompare(b.path);
   readmes.sort(sortDesc);
+  evalDocs.sort(sortDesc);
   manifests.sort(sortDesc);
   evalConfigs.sort(sortDesc);
   sources.sort(sortDesc);
@@ -320,8 +337,10 @@ export function selectGithubProjectFiles(
   };
 
   // Reserve slots so docs/manifests don't crowd out source code:
-  // max 2 README/architecture docs, max 3 manifests, then broad round-robin across ALL source subdirectories
+  // max 2 README/architecture docs, max 2 measured eval/benchmark reports, max 3 manifests,
+  // then broad round-robin across ALL source subdirectories
   for (const item of readmes.slice(0, 2)) pushItem(item);
+  for (const item of evalDocs.slice(0, 2)) pushItem(item);
   for (const item of manifests.slice(0, 3)) pushItem(item);
 
   // Group all source & eval files by their subsystem directory (up to 3 path segments, e.g. src/utils/pdf_parser, src/rag, python/core, python/agents)

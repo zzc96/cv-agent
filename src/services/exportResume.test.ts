@@ -124,4 +124,43 @@ describe('exportResume', () => {
     expect(md).not.toContain('**量化成果**');
     expect(md).not.toContain('**技术栈**');
   });
+
+  it('formats modular writingStyle drafts as 项目概述 + bold module bullets without separate techStack wall and never leaks spokenPitch', () => {
+    const md = formatStructuredDraftToMarkdown({
+      writingStyle: 'modular',
+      background: '针对传统 FAQ 客服长尾命中率低与常规 RAG 幻觉严重的痛点，设计并实现了 Adaptive-RAG 客服系统。',
+      architecture: '',
+      challenges: [
+        '- **架构设计：** 基于 LangGraph 搭建状态机与四路复杂度路由，100 条测试集准确率 97%。',
+        '检索优化：实现 BM25 与 bge-small 混合检索并经 RRF + bge-reranker-base 精排，P@1 76.9%→89.2%。',
+      ],
+      outcomes: [],
+      techStack: ['Python', 'LangGraph', 'BM25', 'bge-reranker-base'],
+      metricsToVerify: [],
+    });
+
+    expect(md).toContain('**项目概述**：针对传统 FAQ 客服长尾命中率低');
+    expect(md).toContain('\n- **架构设计：** 基于 LangGraph 搭建状态机与四路复杂度路由');
+    expect(md).toContain('\n- **检索优化：** 实现 BM25 与 bge-small 混合检索');
+    expect(md).not.toContain('**核心架构与方案**');
+    expect(md).not.toContain('**量化成果**');
+    expect(md).not.toContain('**技术栈**');
+
+    const demo = createDemoState();
+    demo.projects[0].spokenPitch = {
+      fullScript: 'PRIVATE_SPOKEN_PITCH_DO_NOT_EXPORT',
+      sections: {
+        background: 'b',
+        coreProblem: 'p',
+        solution: 's',
+        engineeringGuarantee: 'e',
+        resultsAndLimitation: 'r',
+      },
+      timeCompressionTip: 'tip',
+      selfCheckItems: [],
+      moduleProbes: [],
+      generatedAt: '2026-12-24T00:00:00Z',
+    };
+    expect(renderResumeMarkdown(demo)).not.toContain('PRIVATE_SPOKEN_PITCH_DO_NOT_EXPORT');
+  });
 });

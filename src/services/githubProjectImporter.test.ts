@@ -134,6 +134,36 @@ describe('githubProjectImporter', () => {
     expect(multiPicked).toContain('python/core/event_bus.py');
     expect(multiPicked).not.toContain('docs/interview/baguwen.md');
 
+    // Prioritizes eval/MEASURED.md & evaluation reports alongside README and source files
+    const adaptiveRagPaths = [
+      'README.md',
+      'pyproject.toml',
+      'eval/MEASURED.md',
+      'docs/14-evaluation-report.md',
+      'docs/03-architecture.md',
+      'app/agents/graph.py',
+      'app/retrieval/adaptive.py',
+      'app/retrieval/hybrid.py',
+      'app/retrieval/reranker.py',
+      'app/memory/compression.py',
+    ];
+    const adaptiveSelected = selectGithubProjectFiles(
+      adaptiveRagPaths,
+      'JEen-wang',
+      'Adaptive-rag',
+      'main',
+      '',
+      12,
+      'agent',
+    );
+    const adaptivePaths = adaptiveSelected.map((f) => f.path);
+    expect(adaptivePaths).toContain('README.md');
+    expect(adaptivePaths).toContain('eval/MEASURED.md');
+    expect(adaptivePaths).toContain('docs/14-evaluation-report.md');
+    expect(adaptivePaths).toContain('app/agents/graph.py');
+    expect(adaptivePaths).toContain('app/retrieval/adaptive.py');
+    expect(adaptiveSelected.find((f) => f.path === 'eval/MEASURED.md')?.role).toBe('readme');
+
     expect(buildSuggestedPeriod('2025-03-12T08:00:00Z', '2026-02-20T10:00:00Z')).toBe('2025.03 - 2026.02');
     expect(buildDirectorySummary(leasingLikePaths)).not.toContain('.trae/documents');
   });

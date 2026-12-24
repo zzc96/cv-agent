@@ -324,6 +324,9 @@ export default function App() {
             onSetProjectQAs={(projectId, qas) =>
               dispatch({ type: 'SET_PROJECT_INTERVIEW_QAS', projectId, qas })
             }
+            onSetProjectSpokenPitch={(projectId, pitch) =>
+              dispatch({ type: 'SET_PROJECT_SPOKEN_PITCH', projectId, pitch })
+            }
             onAppendCoachMessage={(threadKey, message) =>
               dispatch({ type: 'APPEND_COACH_MESSAGE', threadKey, message })
             }

@@ -288,5 +288,40 @@ describe('realismCheck', () => {
       ),
     ).toBe(true);
   });
+
+  it('scores grounded modular (Adaptive-RAG style) drafts at 100 including calibrated offline metrics while catching hollow modular drafts', () => {
+    const modularDraft: ProjectStructuredDraft = {
+      writingStyle: 'modular',
+      background:
+        '针对传统 FAQ 客服长尾命中率低与常规 RAG 多跳推理弱、幻觉严重的痛点，设计并实现了基于 Adaptive-RAG 的多智能体电商客服系统。',
+      architecture: '',
+      challenges: [
+        '架构设计：基于 LangGraph 搭建状态机、规划器与执行器，统一接入工具层并按复杂度分流 Direct/Single/Multi/Agent 四条路径，在 100 条测试集（含歧义覆盖层）上意图识别准确率达 97%。',
+        '检索优化：实现 BM25 与本地 bge-small-zh-v1.5 混合检索并通过 RRF 融合，接入本地 Cross-Encoder（bge-reranker-base）精排，在 65 条评测集上将 Precision@1 由 76.9% 提升至 89.2%，Recall@3 由 90.0% 提升至 97.7%。',
+        '上下文压缩与记忆管理：开发 128k Token 预算管理与三层压缩流水线，在上下文利用率达 50%~70% 时自动收紧工具输出体积，>85% 时触发自动压缩，避免长会话上下文膨胀。',
+        '兜底与护栏机制：为写操作在服务端设计待确认动作、确认令牌与幂等指纹防止越权执行，结合 Self-RAG 自纠错在 65 条离线评测集（同模型裁判）上将忠实度由 80% 提升至 100%、幻觉率从 20% 压降至 0%。',
+      ],
+      outcomes: [],
+      techStack: ['Python', 'LangGraph', 'BM25', 'bge-small-zh-v1.5', 'bge-reranker-base', 'FastAPI', 'Redis'],
+      metricsToVerify: [],
+    };
+    expect(lintProjectDraft(modularDraft, '基于 Adaptive-RAG 的多智能体电商客服系统')).toEqual([]);
+    expect(computeRealismScore(lintProjectDraft(modularDraft, '基于 Adaptive-RAG 的多智能体电商客服系统'))).toBe(100);
+
+    const hollowModular: ProjectStructuredDraft = {
+      writingStyle: 'modular',
+      background: '太短了',
+      architecture: '',
+      challenges: ['架构设计：只有一条'],
+      outcomes: [],
+      techStack: [],
+      metricsToVerify: [],
+    };
+    expect(
+      lintProjectDraft(hollowModular).some(
+        (f) => f.ruleId === 'missing_grounding' && f.message.includes('缺少按技术模块拆分的要点'),
+      ),
+    ).toBe(true);
+  });
 });
 

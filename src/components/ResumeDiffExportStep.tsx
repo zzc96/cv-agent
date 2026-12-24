@@ -40,6 +40,7 @@ import { tailorSummaryAndSkillsWithLlm } from '../services/agentWorkflows';
 import {
   buildProjectDiffSummary,
   downloadTextFile,
+  getModularWorkItems,
   getVisikyMainWorkItems,
   renderResumeMarkdown,
 } from '../services/exportResume';
@@ -769,6 +770,33 @@ export function ResumeDiffExportStep({
                           );
                         })()}
                       </div>
+                    ) : project.optimizedDraft.writingStyle === 'modular' ? (
+                      <div className="mt-1 space-y-1 text-[12.5px] leading-relaxed text-[#292524]">
+                        {project.optimizedDraft.background.trim() && (
+                          <p>
+                            <strong className="font-semibold text-[#171717]">项目概述：</strong>
+                            {project.optimizedDraft.background.trim()}
+                          </p>
+                        )}
+                        {(() => {
+                          const modules = getModularWorkItems(project.optimizedDraft);
+                          if (modules.length === 0) return null;
+                          return (
+                            <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+                              {modules.map((mod, idx) => (
+                                <li key={idx}>
+                                  {mod.title && (
+                                    <strong className="font-semibold text-[#171717]">
+                                      {mod.title}：
+                                    </strong>
+                                  )}
+                                  {mod.body}
+                                </li>
+                              ))}
+                            </ul>
+                          );
+                        })()}
+                      </div>
                     ) : layout.projectStyle === 'bullets' ? (
                       <ul className="mt-1 list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed text-[#171717]">
                         {project.optimizedDraft.background.trim() && (
@@ -1278,6 +1306,31 @@ export function ResumeDiffExportStep({
                                     </ol>
                                   )}
                                 </div>
+                              );
+                            })()}
+                          </div>
+                        ) : project.optimizedDraft.writingStyle === 'modular' ? (
+                          <div className="space-y-2 text-xs leading-relaxed text-[#171717]">
+                            {project.optimizedDraft.background.trim() && (
+                              <p>
+                                <span className="font-semibold">项目概述：</span>
+                                {project.optimizedDraft.background.trim()}
+                              </p>
+                            )}
+                            {(() => {
+                              const modules = getModularWorkItems(project.optimizedDraft);
+                              if (modules.length === 0) return null;
+                              return (
+                                <ul className="list-disc space-y-1 pl-4">
+                                  {modules.map((mod, idx) => (
+                                    <li key={`${idx}-${mod.title}-${mod.body.slice(0, 12)}`}>
+                                      {mod.title && (
+                                        <span className="font-semibold">{mod.title}：</span>
+                                      )}
+                                      {mod.body}
+                                    </li>
+                                  ))}
+                                </ul>
                               );
                             })()}
                           </div>
